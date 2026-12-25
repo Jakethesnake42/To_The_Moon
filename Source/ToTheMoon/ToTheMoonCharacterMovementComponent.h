@@ -481,8 +481,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry")
 	FVector CrewCarryOffset = FVector(-10.f, 30.f, 55.f);
 
+	/** V5 fireman's carry: belly down on the shoulder, the torso hanging 30 deg down the carrier's back, head behind and
+	 *  down, legs in front (they dangle as ragdoll). V2 was (0, 90, 80): the torso level, lying on its side. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry")
-	FRotator CrewCarryRotation = FRotator(0.f, 90.f, 80.f);
+	FRotator CrewCarryRotation = FRotator(-30.f, 0.f, 180.f);
 
 	/** Set-down: in front of the carrier this far (cm, from the carrier's centre); the search tries the sides and behind. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry", meta=(ClampMin="30"))
@@ -545,6 +547,57 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
 	float LimpCameraMinHeightCm = 25.f;
+
+	// ---- V5 poses (Docs/Art/Brief_Stage17V5_Vitals.md section 5). Applied to the cosmetic ragdoll at runtime: the
+	// physics asset's limits are only ever tightened (each limit is the smaller of the asset's and these) ----
+
+	/** Asleep, never broken: the knees and elbows (calf, lowerarm) keep at most this total bend range on their hinge axis
+	 *  (deg; the asset's widest axis) and RagdollHingeSideLimitDeg on the other two. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="10", ClampMax="180"))
+	float RagdollHingeRangeDeg = 120.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0", ClampMax="45"))
+	float RagdollHingeSideLimitDeg = 5.f;
+
+	/** The neck (neck_01, neck_02, head) and each spine joint (spine_02..05): plus or minus this on every axis (deg). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="5", ClampMax="90"))
+	float RagdollNeckLimitDeg = 30.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="5", ClampMax="90"))
+	float RagdollSpineLimitDeg = 20.f;
+
+	/** Inside (and the toss): each bone's angular damping, and every joint's damping (a velocity drive to zero, 1/s): the
+	 *  body settles like a laundry sack in under a second, no twitching. Linear damping is left alone (it still slides). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
+	float RagdollAngularDamping = 4.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
+	float RagdollJointDamping = 8.f;
+
+	/** Outside (zero g): a slow drift, never a tumble. Every bone spins at most this fast (deg/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="1"))
+	float OutsideSpinMaxDegS = 20.f;
+
+	/** Outside: the arms (upperarm_l/r joints) drift toward the skeleton's reference A-pose, up from the sides, on a soft
+	 *  spring (1/s^2) with this joint damping; the other joints only damp (OutsideJointDamping) and bones OutsideAngularDamping. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
+	float OutsideArmDriveStiffness = 6.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
+	float OutsideArmDriveDamping = 5.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
+	float OutsideJointDamping = 4.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
+	float OutsideAngularDamping = 1.f;
+
+	/** Carried: the dangling limbs' bone and joint damping. Lower swings more (the comedy); higher hangs stiller. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
+	float CarryLimbAngularDamping = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
+	float CarryLimbJointDamping = 3.f;
 
 	/** Any side, for tests: the ragdoll's carried pose is on (the torso posed on the shoulder). */
 	bool IsCrewCarryPoseOn() const { return bCrewCarryPose; }
@@ -1326,6 +1379,10 @@ private:
 	FTransform CrewLiftFromMesh = FTransform::Identity;
 	FTransform CrewCarryMeshRelative = FTransform::Identity;
 	bool bCrewCarryLimbsLoose = false;
+	/** V5: the ragdoll pose profile applied now (TTMCrewBodyLocal::ECrewRagdollProfile; 0 = none yet). */
+	uint8 CrewRagdollProfile = 0;
+	void ApplyCrewRagdollLimits();
+	void ApplyCrewRagdollProfile(uint8 Profile);
 	/** The owner's camera, held off the head bone while the ragdoll is on: where it was attached, to put it back. */
 	TWeakObjectPtr<USceneComponent> CrewCamera;
 	TWeakObjectPtr<USceneComponent> CrewCameraParent;

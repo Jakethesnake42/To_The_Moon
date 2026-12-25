@@ -29,6 +29,8 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "PhysicsEngine/ConstraintInstance.h"
+#include "PhysicsEngine/PhysicsSettings.h"
 #include "Engine/SkeletalMesh.h"
 #include "ReferenceSkeleton.h"
 #include "Camera/CameraComponent.h"
@@ -75,6 +77,53 @@ namespace TTMCrewBodyLocal
 	constexpr float TTMCrewBodyRepossessSettleCm = 150.0f;
 	/** The ragdoll starts with at most this speed (cm/s) of the capsule's. */
 	constexpr float TTMCrewBodyRagdollStartMaxCmS = 200.0f;
+
+	/** V5 pose profiles of the cosmetic ragdoll (CrewRagdollProfile). */
+	enum class ECrewRagdollProfile : uint8 { None, Inside, Outside, Carried };
+
+	/** The Manny skeleton's joints, by child bone: hinges (knees, elbows), neck, spine, and the arms the outside drive lifts. */
+	const FName TTMCrewBodyHingeBones[] = { TEXT("calf_l"), TEXT("calf_r"), TEXT("lowerarm_l"), TEXT("lowerarm_r") };
+	const FName TTMCrewBodyNeckBones[] = { TEXT("neck_01"), TEXT("neck_02"), TEXT("head") };
+	const FName TTMCrewBodySpineBones[] = { TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05") };
+	const FName TTMCrewBodyFloatArmBones[] = { TEXT("upperarm_l"), TEXT("upperarm_r") };
+
+	template <int32 N>
+	bool TTMCrewBodyBoneIn(const FName& Bone, const FName (&List)[N])
+	{
+		for (const FName& Name : List)
+		{
+			if (Name == Bone)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** An angular axis's limit as a number (deg): locked 0, free 180. */
+	float TTMCrewBodyAxisLimit(EAngularConstraintMotion Motion, float Limit)
+	{
+		return Motion == ACM_Locked ? 0.0f : (Motion == ACM_Free ? 180.0f : Limit);
+	}
+
+	/** Tighten one axis to at most Cap (deg); never loosens, never unlocks. True if it changed. */
+	bool TTMCrewBodyCapAxis(FConstraintInstance& C, int32 Axis, float Cap)
+	{
+		const EAngularConstraintMotion Motion = Axis == 0 ? C.GetAngularSwing1Motion() : (Axis == 1 ? C.GetAngularSwing2Motion() : C.GetAngularTwistMotion());
+		const float Limit = Axis == 0 ? C.GetAngularSwing1Limit() : (Axis == 1 ? C.GetAngularSwing2Limit() : C.GetAngularTwistLimit());
+		if (Motion == ACM_Locked || TTMCrewBodyAxisLimit(Motion, Limit) <= Cap + 0.01f)
+		{
+			return false;
+		}
+		const EAngularConstraintMotion NewMotion = Cap <= 0.0f ? ACM_Locked : ACM_Limited;
+		switch (Axis)
+		{
+		case 0:	C.SetAngularSwing1Limit(NewMotion, Cap); break;
+		case 1:	C.SetAngularSwing2Limit(NewMotion, Cap); break;
+		default: C.SetAngularTwistLimit(NewMotion, Cap); break;
+		}
+		return true;
+	}
 
 	/** A bone's reference-pose transform in component space (identity when the mesh or bone is missing). */
 	FTransform TTMCrewBodyRefBoneCS(const USkeletalMeshComponent* Mesh, FName Bone)
@@ -1089,6 +1138,8 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 			bCrewCarryPose = false;
 			CrewLiftBlendLeft = 0.0f;
 			bCrewCarryLimbsLoose = false;
+			ApplyCrewRagdollLimits();
+			CrewRagdollProfile = static_cast<uint8>(TTMCrewBodyLocal::ECrewRagdollProfile::None);
 			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on (%d bodies)."), *GetNameSafe(CharacterOwner), Mesh->Bodies.Num());
 		}
 		if (!bCrewCarryPose)
@@ -1174,6 +1225,16 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	if (bCarried != bCrewCarryPose && CrewRagdollBlendOut <= 0.0f)
 	{
 		SetCrewCarryPose(bCarried);
+	}
+
+	// V5 poses: inside asleep (tight, damped), outside a slow zero-g drift (arms up, spin capped), carried limbs dangling
+	{
+		using TTMCrewBodyLocal::ECrewRagdollProfile;
+		const ECrewRagdollProfile Want = bCrewCarryPose ? ECrewRagdollProfile::Carried : (bGravity ? ECrewRagdollProfile::Inside : ECrewRagdollProfile::Outside);
+		if (CrewRagdollProfile != static_cast<uint8>(Want))
+		{
+			ApplyCrewRagdollProfile(static_cast<uint8>(Want));
+		}
 	}
 
 	// The owner's camera: off the head bone, inside the capsule
@@ -1274,6 +1335,133 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	const float C = 2.0f * RagdollLeashDampingRatio * FMath::Sqrt(K);
 	const FVector Accel = (Offset * K + (TargetVelocity - Pelvis->GetUnrealWorldVelocity()) * C).GetClampedToMaxSize(TTMCrewBodyLocal::TTMCrewBodyLeashMaxAccel);
 	Pelvis->AddForce(Accel, true, true);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Every machine: the V5 ragdoll poses (cosmetic: the mesh only, never the capsule or anything that replicates)
+
+void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollLimits()
+{
+	using namespace TTMCrewBodyLocal;
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	// Only ever tightened (min of the asset's and the knob's), so this is the same every time the ragdoll comes on
+	int32 Joints = 0;
+	int32 Changed = 0;
+	for (FConstraintInstance* C : Mesh->Constraints)
+	{
+		if (!C)
+		{
+			continue;
+		}
+		const FName Bone = C->GetChildBoneName();
+		bool bAny = false;
+		if (TTMCrewBodyBoneIn(Bone, TTMCrewBodyHingeBones))
+		{
+			// The hinge is the asset's widest axis; the other two are held nearly still. The asset's limits are symmetric
+			// about its reference frame: a one-way knee (0 to 120, not -60 to 60) is the asset's frame (editor-operator)
+			const float Limits[3] = {
+				TTMCrewBodyAxisLimit(C->GetAngularSwing1Motion(), C->GetAngularSwing1Limit()),
+				TTMCrewBodyAxisLimit(C->GetAngularSwing2Motion(), C->GetAngularSwing2Limit()),
+				TTMCrewBodyAxisLimit(C->GetAngularTwistMotion(), C->GetAngularTwistLimit()) };
+			int32 Hinge = 0;
+			for (int32 Axis = 1; Axis < 3; ++Axis)
+			{
+				Hinge = Limits[Axis] > Limits[Hinge] ? Axis : Hinge;
+			}
+			for (int32 Axis = 0; Axis < 3; ++Axis)
+			{
+				bAny |= TTMCrewBodyCapAxis(*C, Axis, Axis == Hinge ? RagdollHingeRangeDeg * 0.5f : RagdollHingeSideLimitDeg);
+			}
+		}
+		else if (TTMCrewBodyBoneIn(Bone, TTMCrewBodyNeckBones) || TTMCrewBodyBoneIn(Bone, TTMCrewBodySpineBones))
+		{
+			const float Cap = TTMCrewBodyBoneIn(Bone, TTMCrewBodyNeckBones) ? RagdollNeckLimitDeg : RagdollSpineLimitDeg;
+			for (int32 Axis = 0; Axis < 3; ++Axis)
+			{
+				bAny |= TTMCrewBodyCapAxis(*C, Axis, Cap);
+			}
+		}
+		else
+		{
+			continue;
+		}
+		++Joints;
+		Changed += bAny ? 1 : 0;
+		if (bAny)
+		{
+			UE_LOG(LogCargoPhysics, Verbose, TEXT("[CrewBody] %s joint %s limits now swing1 %.0f swing2 %.0f twist %.0f."), *GetNameSafe(CharacterOwner),
+				*Bone.ToString(), C->GetAngularSwing1Limit(), C->GetAngularSwing2Limit(), C->GetAngularTwistLimit());
+		}
+	}
+	if (Changed > 0)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll limits: %d of %d knee, elbow, neck and spine joints tightened."),
+			*GetNameSafe(CharacterOwner), Changed, Joints);
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollProfile(uint8 InProfile)
+{
+	using namespace TTMCrewBodyLocal;
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	CrewRagdollProfile = InProfile;
+	const ECrewRagdollProfile Profile = static_cast<ECrewRagdollProfile>(InProfile);
+	const bool bOutside = Profile == ECrewRagdollProfile::Outside;
+	const bool bCarried = Profile == ECrewRagdollProfile::Carried;
+	const float BoneDamping = bCarried ? CarryLimbAngularDamping : (bOutside ? OutsideAngularDamping : RagdollAngularDamping);
+	const float JointDamping = bCarried ? CarryLimbJointDamping : (bOutside ? OutsideJointDamping : RagdollJointDamping);
+	// The spin cap outside; the project's normal cap otherwise
+	const UPhysicsSettings* Settings = UPhysicsSettings::Get();
+	const float MaxSpinRad = FMath::DegreesToRadians(bOutside ? OutsideSpinMaxDegS : (Settings ? Settings->MaxAngularVelocity : 3600.0f));
+	for (FBodyInstance* Body : Mesh->Bodies)
+	{
+		if (!Body || !Body->IsValidBodyInstance())
+		{
+			continue;
+		}
+		Body->AngularDamping = BoneDamping;
+		Body->UpdateDampingProperties();
+		Body->SetMaxAngularVelocityInRadians(MaxSpinRad, false, bOutside);
+		if (bOutside)
+		{
+			// Already spinning faster (a catch, a blowout): down to the cap now, not over the next seconds
+			const FVector Spin = Body->GetUnrealWorldAngularVelocityInRadians();
+			if (Spin.SizeSquared() > FMath::Square(MaxSpinRad))
+			{
+				Body->SetAngularVelocityInRadians(Spin.GetSafeNormal() * MaxSpinRad, false, false);
+			}
+		}
+	}
+	for (FConstraintInstance* C : Mesh->Constraints)
+	{
+		if (!C)
+		{
+			continue;
+		}
+		const bool bArm = bOutside && TTMCrewBodyBoneIn(C->GetChildBoneName(), TTMCrewBodyFloatArmBones);
+		C->SetAngularDriveMode(EAngularDriveMode::SLERP);
+		// The velocity drive to zero is the joint's damping; the arms' orientation drive (outside) pulls toward the
+		// reference pose (the constraint frames' identity: Manny's A-pose, arms up from the sides)
+		C->SetAngularVelocityTarget(FVector::ZeroVector);
+		C->SetAngularVelocityDriveSLERP(JointDamping > 0.0f);
+		C->SetOrientationDriveSLERP(bArm && OutsideArmDriveStiffness > 0.0f);
+		if (bArm)
+		{
+			C->SetAngularOrientationTarget(FQuat::Identity);
+		}
+		C->SetAngularDriveParams(bArm ? OutsideArmDriveStiffness : 0.0f, bArm ? OutsideArmDriveDamping : JointDamping, 0.0f);
+	}
+	static const TCHAR* const ProfileNames[] = { TEXT("none"), TEXT("inside"), TEXT("outside"), TEXT("carried") };
+	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll pose: %s (bone damping %.1f, joint damping %.1f, spin cap %.0f deg/s)."),
+		*GetNameSafe(CharacterOwner), ProfileNames[FMath::Min<int32>(InProfile, 3)], BoneDamping, JointDamping, FMath::RadiansToDegrees(MaxSpinRad));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
