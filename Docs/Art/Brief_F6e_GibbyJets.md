@@ -178,3 +178,29 @@ question 14).
 - `NS_GibbyJet` firing forward, strafe right, up, and sputter; the cut-out.
 - The valve head-on at 0.8 m and on the wall beside the CYCLE panel.
 - Every render also in `_Gray`.
+
+## Review 1: renders 55 and 56, in-game shots `Saved/Shots/F6e3/` (art-director, 24 Dec 2026)
+
+**Verdict: pass with five fixes (J1 to J5).** The pack reads at once from the door: the orange cowl and the decal, the
+chrome bottles, the orange fins, and the nozzles at the corners. Each player's suit colour still shows. The valve is a
+proper 60s hose bib, and the stowed pack in the locker is a nice touch.
+
+**Departures, all accepted:**
+- the cowl at 40 x 22;
+- the nozzles moved onto real surfaces;
+- the Ink outline on the decal rocket (it helps the read);
+- the dial at r 4.2, Y +5.3;
+- the locker suit carrying a stowed pack.
+
+### Fixes
+
+| # | What | Exact change | Who |
+| --- | --- | --- | --- |
+| J1 | **The steady puffs read small and grey from behind** | `NS_GibbyJet` steady: spawn **24 per s** (was 18), max **8 per nozzle**, scale **0.12 to 0.55** then to 0 (was 0.08 to 0.35), life **0.30 s**, speed 220 cm/s. Mix **90 % `SM_FX_Puff_Light`, 10 % `SM_FX_Puff`** (was 80/20): the grey came from the slate share. Add **1 `SM_FX_Streak` per nozzle every 0.15 s** (life 0.12 s, 380 cm/s), so the direction reads. Onset burst: 4 puffs at scale 0.4. The cap is still 8 a nozzle, about 48 a suit | pipeline-artist (Niagara builder) |
+| J2 | **The sputter cough barely shows** (3 particles, scale 0.15-0.18, 0.2 s) | Per on-pulse: **4 `SM_FX_Puff_Light` at scale 0.35 and 2 `SM_FX_Puff_Ink` at scale 0.30** (the dark puffs say "something's wrong"), speed 160 cm/s, life **0.35 s**, plus 1 streak. Max 6 per nozzle | pipeline-artist |
+| J3 | **The cut-out wisp is lost on space** | Cough: **6 `SM_FX_Puff` at scale 0.45**, 150 cm/s, life 0.4 s. Wisp: **8 puffs (70 % `_Light`, 30 % slate), scale 0.25 growing to 0.45**, 25 cm/s, curl 40 deg/s, life **2.0 s**. Cap 14 | pipeline-artist |
+| J4 | **The wearer never sees their own braking puffs** | It matters: overshoot is the core comedy, and the brake should be seen as well as heard. Re-aim **`Jet_Fwd_L` and `Jet_Fwd_R` to 30 deg outward** (was 45) and **10 deg down**, so the plume runs forward into the edge of the view. The thrust is code-side, so this is cosmetic. For the owner only, `NS_GibbyJet` on the Fwd sockets uses **life 0.45 s**, which carries the puffs about 1 m ahead. Check in the wearer view with S held: 2-4 puffs at the left and right edges of the frame, never over the centre | pipeline-artist (sockets, owner-life parameter); editor-operator (the wearer-view shot) |
+| J5 | **The stencil reads thin; the valve plaque is missing in game** | Stencil: **cap 1.8 bold**, plate 16 x 3.6. Valve: in both in-game shots (`valve_cycle`, `valve_cargo`) the **JET TOP-UP plaque does not show** (the render has it). editor-operator first checks the placed actor's rotation and that the plaque's material slot is set. If the mesh lost it, pipeline-artist re-exports with the plaque 2 mm proud on +Z | editor-operator, then pipeline-artist |
+
+**Re-shoot after the fixes:** `pack_W`, `pack_D`, `cough8`, `cutout`, the wearer with S held, and both valve shots.
+
