@@ -141,8 +141,16 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Suit Locker|Sound")
 	TObjectPtr<USoundBase> SuitOffSound;
 
+	/** F6e-3: played at the locker when a refill fills the Gibby Jets (every machine). Default SFX_FullDing. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Suit Locker|Sound")
+	TObjectPtr<USoundBase> JetsFullSound;
+
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastSuitClunk();
+
+	/** F6e-3: a refill here filled someone's Gibby Jets (JetsFullSound at the locker). */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastJetsFullDing();
 
 	/** Mode 1 = the suit-up hold started, 2 = the suit-off hold started, 0 = a hold was let go (stop the sound). */
 	UFUNCTION(NetMulticast, Unreliable)

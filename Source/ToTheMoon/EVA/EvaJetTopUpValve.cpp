@@ -106,6 +106,11 @@ void AEvaJetTopUpValve::BeginPlay()
 	if (!DialTickSound) { DialTickSound = TTMEva::LoadEvaSfx(TEXT("SFX_ValveDialTick")); }
 	if (!FullSound) { FullSound = TTMEva::LoadEvaSfx(TEXT("SFX_FullDing")); }
 	Super::BeginPlay();
+	// A late joiner: someone was already holding it (the PressedCount OnRep came before the sounds were loaded)
+	if (IsPressed())
+	{
+		OnPressedChanged();
+	}
 }
 
 void AEvaJetTopUpValve::EndPlay(const EEndPlayReason::Type EndPlayReason)

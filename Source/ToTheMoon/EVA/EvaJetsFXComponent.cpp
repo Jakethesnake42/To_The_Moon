@@ -66,6 +66,17 @@ namespace TTMEvaJetsFXLocal
 		return !PackageName.IsEmpty() && FPackageName::DoesPackageExist(PackageName) ? Asset.LoadSynchronous() : nullptr;
 	}
 
+	/** The helmet's low-pass on a sound not yet playing. The setters only reach a sound already playing (UE 5.8): Play()
+	 *  copies the component's own fields, so those are set here. */
+	void EvaJetsFXMuffle(UAudioComponent* Audio, float Hz)
+	{
+		if (Audio)
+		{
+			Audio->bEnableLowPassFilter = true;
+			Audio->LowPassFilterFrequency = Hz;
+		}
+	}
+
 	bool EvaJetsFXDraws(const UWorld* World)
 	{
 		return World && World->IsGameWorld() && World->GetNetMode() != NM_DedicatedServer;
@@ -291,8 +302,7 @@ void UEvaJetsFXComponent::UpdateLoop(USceneComponent* Parent, uint8 Mask, bool b
 			LoopAudio = UGameplayStatics::CreateSound2D(this, LoopSound, 1.0f, 1.0f, 0.0f, nullptr, false, /*bAutoDestroy*/ false);
 			if (LoopAudio)
 			{
-				LoopAudio->SetLowPassFilterEnabled(true);
-				LoopAudio->SetLowPassFilterFrequency(WearerLowPassHz);
+				TTMEvaJetsFXLocal::EvaJetsFXMuffle(LoopAudio, WearerLowPassHz);
 			}
 		}
 		else
@@ -397,8 +407,7 @@ void UEvaJetsFXComponent::PlayOneShot(USoundBase* Sound, USceneComponent* Parent
 		{
 			if (bMuffle)
 			{
-				Audio->SetLowPassFilterEnabled(true);
-				Audio->SetLowPassFilterFrequency(WearerLowPassHz);
+				TTMEvaJetsFXLocal::EvaJetsFXMuffle(Audio, WearerLowPassHz);
 			}
 			Audio->Play();
 		}

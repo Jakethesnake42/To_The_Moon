@@ -1374,7 +1374,9 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
       - Sounds: `SFX_ValveHissLoop` while anyone holds it (every machine). `SFX_ValveDialTick` every `ValveRefillSeconds` / 10 held, timed locally rather than from the tank.
       - `SFX_FullDing` when a tank fills, multicast from the server (unreliable).
       - **[Claude, 24 Dec 2026]** The ticks follow hold time, not the tank, so other players hear them without the tank being replicated finely.
-    - The suit locker's refill has no ding yet (the brief's "Full" row also names it); it can reuse the valve's multicast pattern.
+    - The suit locker's refill plays `SFX_FullDing` at the locker too (`MulticastJetsFullDing`, every machine).
+    - A late joiner hears the valve's hiss if someone is already holding it (BeginPlay replays the press).
+    - The wearer's muffle sets the audio component's `bEnableLowPassFilter` / `LowPassFilterFrequency` before `Play()`: the setters only reach a sound already playing.
 
 ### Test checklist (2-player PIE, listen server + 1 client; the client is the spacewalker unless it says otherwise)
 
