@@ -6,6 +6,7 @@
 #include "Components/ActorComponent.h"
 #include "Mission/MissionTypes.h"
 #include "Vitals/CrewVitalsTypes.h"
+#include "Physics/CrewBodyBridge.h"
 #include "CrewVitalsComponent.generated.h"
 
 class APawn;
@@ -120,8 +121,8 @@ public:
 	/** V2 debug Revive: Air and Warmth 100, Health at least 25, up at once (no woozy). False when not down. */
 	bool ServerRevive(const TCHAR* Why);
 
-	/** V2: the Gopher Recovery Tug set this person down (the step notices it from the outside state; the outside state may
-	 *  call it too): a blacked-out person's Air and Warmth to at least TugWakeFloor. */
+	/** V2.4: the Gopher Recovery Tug set this person down (UOutsideStateComponent::ServerTugPickup calls it, the immediate
+	 *  tug too): a blacked-out person's Air and Warmth to at least TugWakeFloor. */
 	void ServerOnTugPickup();
 
 	/** V2: a full air canister from By: Air and Warmth to at least CanisterFloor, a suit tank +CanisterSuitTankAdd. Only
@@ -172,6 +173,10 @@ protected:
 	UPROPERTY(Replicated)
 	FCrewVitalsPublicNet PublicNet;
 
+	/** V2, everyone: the player's name, kept on the body (the label still reads it after BodyUnpossess or a leave). */
+	UPROPERTY(Replicated)
+	FString CrewName;
+
 private:
 
 	void ServerStep(float DeltaSeconds);
@@ -194,6 +199,10 @@ private:
 	void ServerStepWakePhase(float DeltaSeconds);
 	void SendPublicSample(bool bForce);
 	void CacheIdentity();
+
+	/** V2: OnCrewCarryEnded (this pawn the carrier): a body set down at the rear door plane gets the carrier's hint. */
+	void HandleCrewCarryEnded(ACharacter* Carrier, ACharacter* Body, TTMCrewBody::ECarryEnd How);
+	FDelegateHandle CrewCarryEndedHandle;
 	EVitalState ComputeV1State(const FTTMAirReading& Reading, bool bSuited, bool bDrainsOn) const;
 
 	// Server values
@@ -229,8 +238,6 @@ private:
 	double LastPublicSentAt = -1000.0;
 	/** The death record index on UCrewVitalsRecords (recovered flag), INDEX_NONE before a death. */
 	int32 DeathRecordIndex = INDEX_NONE;
-	/** The outside state's tug was on its way last step (the pickup shows as the tug flag going with the person inside). */
-	bool bTugWasCalled = false;
 	bool bMissionStartingBound = false;
 	FDelegateHandle MissionStartingHandle;
 	/** Cached for the records when the pawn goes (the player state may be gone by EndPlay). */

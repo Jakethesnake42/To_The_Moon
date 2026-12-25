@@ -5,6 +5,7 @@
 #include "Vitals/AirCanister.h"
 #include "Physics/CrewBodyBridge.h"
 #include "Physics/GrabberComponent.h"
+#include "Physics/GrabbableComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "Camera/CameraTypes.h"
 #include "CanvasItem.h"
@@ -158,6 +159,14 @@ ACharacter* TTMVitalsView::FindAimedCrew(const APawn* Viewer, const FVector& Vie
 		TArray<AActor*> Attached;
 		Viewer->GetAttachedActors(Attached);
 		Params.AddIgnoredActors(Attached);
+		// What the viewer holds (the canister itself, a crate on the physics hold) never blocks the sight line
+		if (const UGrabberComponent* Grabber = Viewer->FindComponentByClass<UGrabberComponent>())
+		{
+			if (const UGrabbableComponent* Held = Grabber->GetHeldGrabbable())
+			{
+				Params.AddIgnoredActor(Held->GetOwner());
+			}
+		}
 		if (World->LineTraceTestByChannel(ViewLocation, Point, ECC_Visibility, Params))
 		{
 			continue;

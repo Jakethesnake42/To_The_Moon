@@ -36,6 +36,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "Physics/CrewBodyBridge.h"
 
 #define LOCTEXT_NAMESPACE "PassengerManifest"
 
@@ -1752,7 +1753,8 @@ void UPassengerManifestComponent::HandlePassengerAction(APlayerController* User,
 		return;
 	}
 	const UGrabberComponent* Grabber = Crew->FindComponentByClass<UGrabberComponent>();
-	if (Grabber && Grabber->IsHolding())
+	// Stage 17 V2.6: a crewmate over the shoulder fills the hands too (taking a hand would swap the carry's x0.5 for Leading)
+	if ((Grabber && Grabber->IsHolding()) || TTMCrewBody::GetCarriedCrew(Cast<ACharacter>(Crew)))
 	{
 		ReplyToUser(User, TEXT("Your hands are full."));
 		return;

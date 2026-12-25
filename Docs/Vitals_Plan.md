@@ -704,12 +704,12 @@ queries (physics provides `IsBeingCarried`, gameplay reads the rest from built g
   `UCrewVitalsRecords`, not on the game state. It has the same server lifetime and leaves the game state alone. A dead
   body's recovered flag follows it every step (true while it lies in the hold or fore). A body whose player left is
   recorded as not recovered. [Claude, 24 Dec 2026]
-- **Deviation: the tug.** The vitals step sees the pickup itself: last step the person was outside with the tug called
-  or hidden, now they are inside. `OutsideStateComponent` is unchanged; it can call `ServerOnTugPickup` later if wanted.
-  [Claude, 24 Dec 2026]
+- **The tug.** `UOutsideStateComponent::ServerTugPickup` calls `ServerOnTugPickup` itself, as V2.4 says (the immediate
+  tug too). An earlier build inferred the pickup in the vitals step and woke anyone towed or ringed inside before the tug
+  came; fixed after review.
 - **MissionStart order.** `UMissionDirectorComponent::OnMissionStarting` is a new native delegate, broadcast just before
   `OnMissionStarted` (dynamic delegates run in no fixed order). The vitals bind it. It ends any carry or tow, takes off
-  limp and woozy, moves a down person to the crew quarters (spread 60 cm by player id), fills everyone up and clears the
+  limp and woozy, moves a down person to the crew quarters (each crew pawn its own spot, 60 cm apart), fills everyone up and clears the
   records. All of this happens before the airlock's set-down.
 - **The canister is its own Use target**, like the extinguisher. While held and aimed at a crewmate (a cone round the view
   plus a sight trace, because crew capsules don't block Visibility) or at a passenger, the use trace returns it, so it
@@ -724,6 +724,9 @@ queries (physics provides `IsBeingCarried`, gameplay reads the rest from built g
     along the view.
 - **Down guards.** A blacked-out, waking or dead player can't Use (client and server), Grab, Throw, take a passenger's
   hand or look around.
+- **Hands full.** Carrying a crewmate refuses taking a passenger's hand or carrying one ("Your hands are full."), the
+  pilot seat and the jump seats, and a grab (server side). A carry that ends at the rear door plane tells the carrier
+  "Grab their hand outside." The body keeps its player's name (a replicated `CrewName`) after BodyUnpossess.
 - **Pilot tag.** The tag goes on the CREW OUTSIDE names only (`Zib, BLACKED OUT 0:09`, `Zib, DECEASED`). An inside crew
   member who is down has no pilot line yet.
 - **Debug Blackout** sets Air to 0 and blacks out at once, with drains on or off. With drains off the gate wakes them on the

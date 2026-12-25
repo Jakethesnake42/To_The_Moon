@@ -15,6 +15,7 @@
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "ToTheMoonPlayerController.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
 #include "GameFramework/Character.h"
@@ -146,6 +147,7 @@ void UCrewVitalsComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>&
 	DOREPLIFETIME_CONDITION(UCrewVitalsComponent, OwnerNet, COND_OwnerOnly);
 	DOREPLIFETIME(UCrewVitalsComponent, OutsideTankStep);
 	DOREPLIFETIME(UCrewVitalsComponent, PublicNet);
+	DOREPLIFETIME(UCrewVitalsComponent, CrewName);
 }
 
 void UCrewVitalsComponent::BeginPlay()
@@ -159,8 +161,22 @@ void UCrewVitalsComponent::BeginPlay()
 	}
 	bLastSuited = TTMEvaAccessSuited(GetOwner());
 	TryBindMission();
+	CrewCarryEndedHandle = TTMCrewBody::OnCrewCarryEnded().AddUObject(this, &UCrewVitalsComponent::HandleCrewCarryEnded);
 	SendOwnerSample(true);
 	SendPublicSample(true);
+}
+
+void UCrewVitalsComponent::HandleCrewCarryEnded(ACharacter* Carrier, ACharacter* Body, TTMCrewBody::ECarryEnd How)
+{
+	// V2.6: the inside carry stops at the rear door plane; outside it is a hand (the F6c tow)
+	if (How != TTMCrewBody::ECarryEnd::DoorPlane || !IsValid(Carrier) || Carrier != GetOwner())
+	{
+		return;
+	}
+	if (APlayerController* PC = Cast<APlayerController>(Carrier->GetController()))
+	{
+		PC->ClientMessage(TEXT("[Ship] Grab their hand outside."));
+	}
 }
 
 bool UCrewVitalsComponent::IsDown(const AActor* Character)
@@ -176,6 +192,10 @@ void UCrewVitalsComponent::CacheIdentity()
 	if (PS)
 	{
 		CachedName = PS->GetPlayerName();
+		if (CrewName != CachedName)
+		{
+			CrewName = CachedName;
+		}
 		CachedNetId = PS->GetUniqueId().IsValid() ? PS->GetUniqueId().ToString() : FString();
 	}
 	else if (CachedName.IsEmpty())
@@ -218,6 +238,11 @@ void UCrewVitalsComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		{
 			TTMCrewBody::EndCrewCarry(Carried, TTMCrewBody::ECarryEnd::DropInPlace);
 		}
+	}
+	if (CrewCarryEndedHandle.IsValid())
+	{
+		TTMCrewBody::OnCrewCarryEnded().Remove(CrewCarryEndedHandle);
+		CrewCarryEndedHandle.Reset();
 	}
 	if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this))
 	{
@@ -388,6 +413,11 @@ void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 	using namespace TTMCrewVitalsLocal;
 	TryBindMission();
 	AActor* Owner = GetOwner();
+	// The name stays on the body (the label after BodyUnpossess); a changed player name follows
+	if (const APawn* NamePawn = Cast<APawn>(Owner); NamePawn && NamePawn->GetPlayerState() && NamePawn->GetPlayerState()->GetPlayerName() != CrewName)
+	{
+		CacheIdentity();
+	}
 	const bool bSuited = TTMEvaAccessSuited(Owner);
 	if (bSuited && !bLastSuited)
 	{
@@ -400,15 +430,6 @@ void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 	}
 	const FTTMAirReading Reading = bTestAirOverride ? TestAirOverride : TTMShipAir::Read(Owner);
 	const bool bDrainsOn = AreDrainsOn(this);
-
-	// V2: the tug's pickup shows as the tug flag going while the person is inside again
-	const UOutsideStateComponent* OutsideState = UOutsideStateComponent::Get(Owner);
-	const bool bTugCalled = OutsideState && OutsideState->IsOutside() && (OutsideState->IsTugCalled() || OutsideState->IsHiddenByTug());
-	if (bTugWasCalled && !bTugCalled && OutsideState && !OutsideState->IsOutside())
-	{
-		ServerOnTugPickup();
-	}
-	bTugWasCalled = bTugCalled;
 
 	if (State == EVitalState::Dead)
 	{
@@ -903,7 +924,7 @@ FString UCrewVitalsComponent::BuildDownLabel() const
 {
 	const APawn* Pawn = Cast<APawn>(GetOwner());
 	const APlayerState* PS = Pawn ? Pawn->GetPlayerState() : nullptr;
-	const FString Name = PS ? PS->GetPlayerName() : (CachedName.IsEmpty() ? FString(TEXT("Crew")) : CachedName);
+	const FString Name = PS ? PS->GetPlayerName() : (!CrewName.IsEmpty() ? CrewName : (CachedName.IsEmpty() ? FString(TEXT("Crew")) : CachedName));
 	if (State == EVitalState::Dead)
 	{
 		return FString::Printf(TEXT("%s (deceased)"), *Name);
@@ -1245,10 +1266,22 @@ void UCrewVitalsComponent::ServerResetToFull(const TCHAR* Why, bool bMoveIfDown)
 	{
 		if (const AActor* Quarters = ULaunchSequenceComponent::FindCrewQuarters(this))
 		{
-			// Spread a little by the player's index, so two bodies don't land in one spot
-			const APlayerState* PS = Character->GetPlayerState();
-			const int32 Slot = PS ? FMath::Abs(PS->GetPlayerId()) % 4 : 0;
-			const FVector Spot = Quarters->GetActorLocation() + Quarters->GetActorRightVector() * (Slot * CrewVitalsQuartersSpreadCm);
+			// Each crew body its own spot: its index among the crew pawns (possessed or not), 0, +1, -1, +2 ... across
+			int32 Slot = 0;
+			for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
+			{
+				if (*It == Character)
+				{
+					break;
+				}
+				if (Get(*It))
+				{
+					++Slot;
+				}
+			}
+			const float Side = (Slot % 2 == 1) ? 1.0f : -1.0f;
+			const float Offset = Side * static_cast<float>((Slot + 1) / 2) * CrewVitalsQuartersSpreadCm;
+			const FVector Spot = Quarters->GetActorLocation() + Quarters->GetActorRightVector() * Offset;
 			Character->TeleportTo(Spot, Quarters->GetActorRotation(), false, true);
 		}
 	}
