@@ -23,7 +23,9 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "EVA/OutsideStateComponent.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Passengers/InFlightEventComponent.h"
 
 #if !UE_BUILD_SHIPPING
 
@@ -96,7 +98,14 @@ namespace TTMVitalsTestLocal
 		void CheckRates(UCrewVitalsComponent* Vitals, const TCHAR* Name, const FTTMAirReading& Reading, float WantAir, float WantWarmth,
 			const TCHAR* WantCause)
 		{
-			Vitals->TestSetAirOverride(&Reading);
+			CheckRatesWith(Vitals, Name, &Reading, WantAir, WantWarmth, WantCause);
+		}
+
+		/** Reading null: the world's own air (TTMShipAir::Read). */
+		void CheckRatesWith(UCrewVitalsComponent* Vitals, const TCHAR* Name, const FTTMAirReading* Reading, float WantAir, float WantWarmth,
+			const TCHAR* WantCause)
+		{
+			Vitals->TestSetAirOverride(Reading);
 			Vitals->ServerSetVital(TEXT("Air"), 50.0f);
 			Vitals->ServerSetVital(TEXT("Warmth"), 50.0f);
 			Vitals->TestStep(0.1f);
@@ -185,9 +194,9 @@ namespace TTMVitalsTestLocal
 				CheckRates(Vitals, TEXT("gate: good air still refills"), MakeReading(ETTMAirSpace::Fore, ETTMAirCondition::Good),
 					T.GoodAirRefillPerSecond, T.GoodWarmthRefillPerSecond, TEXT(""));
 			}
-			UCrewVitalsComponent::GodMode() = true;
-			Check(!UCrewVitalsComponent::AreDrainsOn(W), TEXT("VitalsGod: drains off"));
-			UCrewVitalsComponent::GodMode() = false;
+			UCrewVitalsComponent::SetGodMode(W, true);
+			Check(!UCrewVitalsComponent::AreDrainsOn(W) && UCrewVitalsComponent::IsGodMode(W), TEXT("VitalsGod: drains off"));
+			UCrewVitalsComponent::SetGodMode(W, false);
 
 			// Every unsuited air space (drains forced on)
 			UCrewVitalsComponent::TestForceDrains() = true;
@@ -292,6 +301,22 @@ namespace TTMVitalsTestLocal
 						-T.SuitEmptyAirDrainPerSecond, After.Warmth));
 				UCrewVitalsComponent::BuildVitalsRow(Character, false, Row, bRed, bDim);
 				Check(Row.StartsWith(TEXT("AIR 0:")) && Row.Contains(TEXT("outside")), FString::Printf(TEXT("row tank empty: \"%s\""), *Row));
+				// Low holds through the tank running dry (Air still above 30): no flicker to Fine
+				Check(After.Air > T.LowVitalBelow && Vitals->GetVitalState() == EVitalState::Low,
+					FString::Printf(TEXT("tank empty, Air %.0f: still Low"), After.Air));
+			}
+			// Tank empty, back in good air: the row shows Air coming back, then hides (no dim "AIR 0:00")
+			Vitals->TestSetAirOverride(&Good);
+			Vitals->ServerSetVital(TEXT("Air"), 40.0f);
+			Vitals->TestStep(0.1f);
+			{
+				const bool bShown = UCrewVitalsComponent::BuildVitalsRow(Character, false, Row, bRed, bDim);
+				Check(bShown && Row.StartsWith(TEXT("AIR 4")) && !Row.Contains(TEXT(":")) && !bDim && Vitals->GetVitalState() == EVitalState::Fine,
+					FString::Printf(TEXT("tank empty in good air, refilling: \"%s\", state %d"), *Row, static_cast<int32>(Vitals->GetVitalState())));
+				StepSeconds(Vitals, 4.0f);
+				FString FullRow;
+				const bool bFullShown = UCrewVitalsComponent::BuildVitalsRow(Character, false, FullRow, bRed, bDim);
+				Check(!bFullShown, FString::Printf(TEXT("tank empty in good air, Air full: row hidden (\"%s\")"), bFullShown ? *FullRow : TEXT("")));
 			}
 
 			// The locker: prompts and one hold for both tanks
@@ -347,6 +372,35 @@ namespace TTMVitalsTestLocal
 			Vitals->TestStep(0.1f);
 			float Dropped = 0.0f;
 			Check(!UCrewVitalsComponent::GetSuitTankPercent(Character, Dropped) && !ViewOf(Vitals).bSuited, TEXT("suit off: no tank"));
+
+			// The real outside state, unsuited (CrewEject): a lever ejection gets the hood's slower rates, walking or
+			// unclipping out (Self) the bare 10 s / 30 s ones
+			if (UInFlightEventComponent* Events = UInFlightEventComponent::Get(W))
+			{
+				TArray<FString> Lines;
+				Events->RunDebugCommand(PC, TEXT("CrewEject"), TEXT("me Lever"), Lines);
+				const UOutsideStateComponent* OutsideState = UOutsideStateComponent::Get(Character);
+				const FTTMAirReading Real = TTMShipAir::Read(Character);
+				Check(OutsideState && OutsideState->IsOutside() && Real.Space == ETTMAirSpace::Outside && Real.bFloatRing,
+					FString::Printf(TEXT("CrewEject Lever, unsuited: %s (%s)"), *TTMShipAir::Describe(Real), Lines.Num() > 0 ? *Lines[0] : TEXT("")));
+				CheckRatesWith(Vitals, TEXT("real: lever ejection, hood"), nullptr, -T.RingAirDrainPerSecond, -T.RingWarmthDrainPerSecond,
+					TEXT("outside, no suit"));
+				Lines.Reset();
+				Events->RunDebugCommand(PC, TEXT("CrewEject"), TEXT("me Self"), Lines);
+				const FTTMAirReading RealSelf = TTMShipAir::Read(Character);
+				Check(OutsideState && OutsideState->GetNetState().bFloatRing && OutsideState->GetCause() == EOutsideCause::Self && !RealSelf.bFloatRing,
+					FString::Printf(TEXT("CrewEject Self: float ring %d, %s (no hood)"), OutsideState && OutsideState->GetNetState().bFloatRing ? 1 : 0,
+						*TTMShipAir::Describe(RealSelf)));
+				CheckRatesWith(Vitals, TEXT("real: out on their own, no hood"), nullptr, -T.OutsideAirDrainPerSecond, -T.OutsideWarmthDrainPerSecond,
+					TEXT("outside, no suit"));
+			}
+			else
+			{
+				Check(false, TEXT("no UInFlightEventComponent for CrewEject"));
+			}
+			Check(TTMShipAir::HasEconomyHood(true, EOutsideCause::Event) && TTMShipAir::HasEconomyHood(true, EOutsideCause::Consequence)
+				&& TTMShipAir::HasEconomyHood(true, EOutsideCause::Interlock) && !TTMShipAir::HasEconomyHood(true, EOutsideCause::Self)
+				&& !TTMShipAir::HasEconomyHood(false, EOutsideCause::Lever), TEXT("hood causes: Event, Consequence, Lever, Interlock; not Self"));
 
 			// Back to the world
 			Vitals->TestSetAirOverride(nullptr);

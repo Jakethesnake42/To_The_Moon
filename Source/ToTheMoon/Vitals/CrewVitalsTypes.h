@@ -13,7 +13,7 @@ UENUM(BlueprintType)
 enum class EVitalState : uint8
 {
 	Fine,
-	/** Any vital under 30, or the suit tank under 25 % while in use. */
+	/** Any vital under 30, or suited in bad air with drains on and the tank under 25 % (empty included). */
 	Low,
 	/** V2. */
 	BlackedOut,

@@ -7,19 +7,26 @@
 
 class AActor;
 class UWorld;
+enum class EOutsideCause : uint8;
 
 /**
  *  Stage 17 V1: the air a crew member breathes (Docs/Vitals_Plan.md "Rooms and air"). Any side: it reads only state
  *  that already replicates (outside state, the airlock and hold door, the leaks, the ship interior volume, nav mode),
  *  so every machine shows the same cause. Nothing here replicates.
- *   - Outside (UOutsideStateComponent not Inside, or the EVA bridge says outside): Space; ring from the float ring.
- *   - Hold (the airlock room): Vented, else Drafted (rear door open in flight), else Holed (CargoHold leaking), else Good.
+ *   - Outside (UOutsideStateComponent not Inside, or the EVA bridge says outside): Space; the ring (the economy hood's
+ *     slower rates) only for a blowout ejection's float ring (HasEconomyHood), not for walking or unclipping out (Self).
+ *   - Hold (the airlock room): Vented, else Drafted (rear door open in Flight or Docking), else Holed (CargoHold
+ *     leaking), else Good.
  *   - Fore (the ship interior, not the hold): Drafted when the hold is Vented or Drafted and the inner door is open, else
  *     Holed (Nose, CabinPort, CabinStarboard leaking), else Good.
  *   - Off ship: Good.
  */
 namespace TTMShipAir
 {
+	/** The unsuited outside rates use the bubble hood only when the float ring came from a blowout ejection (any cause
+	 *  but None and Self). */
+	TOTHEMOON_API bool HasEconomyHood(bool bFloatRing, EOutsideCause Cause);
+
 	/** Where Person breathes now and how that air is. */
 	TOTHEMOON_API FTTMAirReading Read(const AActor* Person);
 

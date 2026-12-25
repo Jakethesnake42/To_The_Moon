@@ -158,15 +158,31 @@ void UCrewVitalsComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	}
 }
 
-bool& UCrewVitalsComponent::GodMode()
+namespace TTMCrewVitalsLocal
 {
-	static bool bGod = false;
-	return bGod;
+	/** VitalsGod's world: the switch counts only there, so it never carries into the next PIE session. */
+	TWeakObjectPtr<const UWorld>& CrewVitalsGodWorld()
+	{
+		static TWeakObjectPtr<const UWorld> GodWorld;
+		return GodWorld;
+	}
+}
+
+bool UCrewVitalsComponent::IsGodMode(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	return World && TTMCrewVitalsLocal::CrewVitalsGodWorld().Get() == World;
+}
+
+void UCrewVitalsComponent::SetGodMode(const UObject* WorldContextObject, bool bOn)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	TTMCrewVitalsLocal::CrewVitalsGodWorld() = bOn ? World : nullptr;
 }
 
 bool UCrewVitalsComponent::AreDrainsOn(const UObject* WorldContextObject)
 {
-	if (GodMode())
+	if (IsGodMode(WorldContextObject))
 	{
 		return false;
 	}
@@ -301,7 +317,10 @@ void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 	}
 
 	const float Low = Tuning.LowVitalBelow;
-	const bool bLow = Air < Low || Warmth < Low || Health < Low || (bSuited && TankRate < 0.0f && SuitTank < Tuning.LowTankBelowPercent);
+	// The tank counts while it is your air: in bad air with drains on, under 25 % or empty (no flicker to Fine when it
+	// runs dry and Air is still above 30)
+	const bool bTankLow = bSuited && Reading.IsBad() && bDrainsOn && SuitTank < Tuning.LowTankBelowPercent;
+	const bool bLow = Air < Low || Warmth < Low || Health < Low || bTankLow;
 	const EVitalState NewState = bLow ? EVitalState::Low : EVitalState::Fine;
 	if (NewState != State)
 	{
@@ -455,6 +474,15 @@ bool UCrewVitalsComponent::BuildVitalsRow(const APawn* Pawn, bool bSeatedPilot, 
 		Sections.Add(FString::Printf(TEXT("AIR %s  |  %s"), *CrewVitalsClock(Seconds), *Cause));
 		bSolidRed = View.Air < T.LowVitalBelow ? false : true;
 		bLowRed = View.Air < T.LowVitalBelow;
+	}
+	else if (View.bSuited && View.SuitTank <= 0.0f)
+	{
+		// The tank is empty but you breathe ship air: Air getting back to full, then nothing (the locker prompt says refill)
+		if (View.Air < CrewVitalsFullBelow)
+		{
+			Sections.Add(FString::Printf(TEXT("AIR %d"), FMath::FloorToInt(View.Air)));
+			bLowRed = View.Air < T.LowVitalBelow;
+		}
 	}
 	else if (View.bSuited)
 	{
@@ -642,7 +670,7 @@ void UCrewVitalsComponent::RunDebugCommand(APlayerController* PC, const FString&
 		}
 		OutLines.Add(Describe(Target));
 		OutLines.Add(FString::Printf(TEXT("drains %s (VitalsGod %s)"), AreDrainsOn(World) ? TEXT("on") : TEXT("off"),
-			GodMode() ? TEXT("on") : TEXT("off")));
+			IsGodMode(World) ? TEXT("on") : TEXT("off")));
 		OutLines.Add(FString::Printf(TEXT("hold: %s | fore: %s"), *TTMShipAir::Describe(TTMShipAir::ReadSpace(World, ETTMAirSpace::Hold)),
 			*TTMShipAir::Describe(TTMShipAir::ReadSpace(World, ETTMAirSpace::Fore))));
 		return;
@@ -670,10 +698,12 @@ void UCrewVitalsComponent::RunDebugCommand(APlayerController* PC, const FString&
 	if (Command.Equals(TEXT("VitalsGod"), ESearchCase::IgnoreCase))
 	{
 		const FString Word = Words.Num() > 0 ? Words[0] : FString();
-		GodMode() = Word.Equals(TEXT("on"), ESearchCase::IgnoreCase) ? true : Word.Equals(TEXT("off"), ESearchCase::IgnoreCase) ? false : !GodMode();
-		UE_LOG(LogVitals, Log, TEXT("[Vitals] VitalsGod %s."), GodMode() ? TEXT("on") : TEXT("off"));
-		OutLines.Add(FString::Printf(TEXT("VitalsGod %s: %s"), GodMode() ? TEXT("on") : TEXT("off"),
-			GodMode() ? TEXT("no drains for anyone") : TEXT("drains back to the rules")));
+		const bool bOn = Word.Equals(TEXT("on"), ESearchCase::IgnoreCase) ? true
+			: Word.Equals(TEXT("off"), ESearchCase::IgnoreCase) ? false : !IsGodMode(World);
+		SetGodMode(World, bOn);
+		UE_LOG(LogVitals, Log, TEXT("[Vitals] VitalsGod %s."), bOn ? TEXT("on") : TEXT("off"));
+		OutLines.Add(FString::Printf(TEXT("VitalsGod %s: %s"), bOn ? TEXT("on") : TEXT("off"),
+			bOn ? TEXT("no drains for anyone (this session)") : TEXT("drains back to the rules")));
 		return;
 	}
 	OutLines.Add(TEXT("unknown vitals command."));

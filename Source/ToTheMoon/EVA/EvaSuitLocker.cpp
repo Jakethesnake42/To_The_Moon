@@ -55,6 +55,9 @@ namespace TTMEvaLockerLocal
 	/** F6e-2: under this the tank counts as not full (percent; the owner's figure is whole percent). */
 	constexpr float EvaLockerTankFullPercent = 99.5f;
 
+	/** Stage 17 V1: under this the suit air tank counts as not full (percent, on the 0.5 steps both sides share). */
+	constexpr float EvaLockerAirFullPercent = 99.0f;
+
 	/** F6e-2 and stage 17 V1, any side (the server, or the user's own machine for the prompt): the suited hold here is a
 	 *  refill: the Gibby Jets tank (OutPercent) or the suit air tank (OutAirPercent, UCrewVitalsComponent) is under full.
 	 *  One hold (LockerRefillSeconds) fills both. bOutAirLow: the air tank is the one (or one of them) under full. */
@@ -73,7 +76,11 @@ namespace TTMEvaLockerLocal
 		}
 		bOutJetsKnown = TTMEvaPhysicsBridge::GetJetTankPercent(Character, OutPercent, bInfinite) && !bInfinite;
 		const bool bJetsLow = bOutJetsKnown && OutPercent < EvaLockerTankFullPercent;
-		bOutAirLow = UCrewVitalsComponent::GetSuitTankPercent(Character, OutAirPercent) && OutAirPercent < EvaLockerTankFullPercent;
+		// The air tank in the owner's 0.5 steps on both sides (the server's exact value rounded the way the owner gets it), so
+		// the prompt and the server's hold never disagree near full
+		const bool bHaveAir = UCrewVitalsComponent::GetSuitTankPercent(Character, OutAirPercent);
+		OutAirPercent = FMath::RoundToFloat(OutAirPercent * 2.0f) * 0.5f;
+		bOutAirLow = bHaveAir && OutAirPercent < EvaLockerAirFullPercent;
 		return bJetsLow || bOutAirLow;
 	}
 
@@ -679,7 +686,7 @@ void AEvaSuitLocker::OnUseCompleted(APlayerController* User)
 			return;
 		}
 		float AirTank = 100.0f;
-		const bool bAirWasLow = UCrewVitalsComponent::GetSuitTankPercent(Character, AirTank) && AirTank < TTMEvaLockerLocal::EvaLockerTankFullPercent;
+		const bool bAirWasLow = UCrewVitalsComponent::GetSuitTankPercent(Character, AirTank) && AirTank < TTMEvaLockerLocal::EvaLockerAirFullPercent;
 		if (UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Character))
 		{
 			Vitals->ServerFillSuitTank(TEXT("suit locker refill"));

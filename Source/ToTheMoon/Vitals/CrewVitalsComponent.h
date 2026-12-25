@@ -82,8 +82,10 @@ public:
 	/** Everyone full and Fine, the tank full (MissionStart; also the debug). */
 	void ServerResetToFull(const TCHAR* Why);
 
-	/** Debug VitalsGod: no drain for anyone on this server. */
-	static bool& GodMode();
+	/** Debug VitalsGod: no drain for anyone on this server, in this world only (a new PIE session or map starts with it
+	 *  off). */
+	static bool IsGodMode(const UObject* WorldContextObject);
+	static void SetGodMode(const UObject* WorldContextObject, bool bOn);
 
 	/** Server: drains are allowed now (a running mission, nav mode Flight or Docking, not VitalsGod). */
 	static bool AreDrainsOn(const UObject* WorldContextObject);

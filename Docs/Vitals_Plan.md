@@ -369,13 +369,22 @@ owner-only state; nothing in the movement or prediction changes (the jets tank s
   gated and suited flags, the server time of the sample; resent on any rate, air or suit change and at least once a
   second), `State` (everyone), `OutsideTankStep` (everyone, one byte: an outside spacewalker's tank time / 10 s, 255 =
   not outside). The owner's row counts the sample forward on `GetServerWorldTimeSeconds` (at most 5 s).
-- The tank is read "low" for the locker under 99.5 %, like the jets, so any use of the tank brings up "Refill your suit
+- The tank is read "low" for the locker under 99 % (see below), so any use of the tank brings up "Refill your suit
   (air N%, jets M%)"; jets only: the old "Refill your Gibby Jets (72%)". With infinite jets: "Refill your suit (air N%)".
   One locker hold fills both; the ding plays once. [Claude, 24 Dec 2026]
 - The row's suited time is the tank's time at the nominal 4 min rate (`AIR 3:50` dim in good air with a 96 % tank).
   Draining Air (tank empty or unsuited in bad air) shows the seconds to 0 at the current rate, red, blinking under 30.
   Unsuited with Air not full and nothing draining: `AIR 64`. The seated pilot sees the row only when it isn't dim.
   [Claude, 24 Dec 2026]
+- **The economy hood only comes with a blowout ejection** [Claude, 24 Dec 2026, the coordinator's call after review]:
+  stage 11 gives every unsuited person adrift the float ring (`bFloatRing`), including crew who walk out of an open
+  rear door. The vitals use the ring's slower rates (30 s Air, 45 s Warmth) only when the outside cause is a blowout
+  ejection (Event, Consequence, Lever, Interlock; `TTMShipAir::HasEconomyHood`); out on your own (Self) is the bare
+  `outside, no suit` rate (10 s, 30 s). The physical float ring is unchanged.
+- Low stays on while the tank is your air: suited in bad air with drains on and the tank under 25 % or empty (no flicker
+  to Fine when it runs dry). Drafted counts with the rear door open in Flight or Docking (the drain gate's modes).
+  VitalsGod lasts only for the world it was set in. Tank empty in good air: the row shows `AIR 64` coming back, then
+  hides. The locker reads the air tank on the owner's 0.5 steps on both sides, "low" under 99 %.
 - The suit tank fills to 100 on suit-up whatever it was (a suit from the locker is a full one). The gate also stops
   drains in `VitalsGod`. The HUD debug line is shown with `AirShow` (one switch for both). [Claude, 24 Dec 2026]
 

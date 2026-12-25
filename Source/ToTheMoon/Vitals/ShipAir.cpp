@@ -9,12 +9,30 @@
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/OutsideStateComponent.h"
 #include "Engine/World.h"
+#include "Flight/ShipNavComponent.h"
+#include "Flight/ShipNavTypes.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Character.h"
 #include "Physics/ShipInteriorVolume.h"
+#include "Preflight/HoldDoor.h"
 
 namespace TTMShipAirLocal
 {
+	/** The rear door is not fully shut while the ship flies or docks (the vitals drain gate's two modes; the EVA rule
+	 *  TTMEvaAccess::IsRearDoorOpenInFlight is Flight only). */
+	bool ShipAirRearDoorOpenAloft(const UObject* WorldContextObject)
+	{
+		const AEvaAirlock* Airlock = AEvaAirlock::Get(WorldContextObject);
+		const AHoldDoor* Door = Airlock ? Airlock->GetOuterDoor() : nullptr;
+		if (!Door || Door->IsFullyClosed())
+		{
+			return false;
+		}
+		const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject);
+		const EShipNavMode Mode = Nav ? Nav->GetNavMode() : EShipNavMode::Parked;
+		return Mode == EShipNavMode::Flight || Mode == EShipNavMode::Docking;
+	}
+
 	int32 ShipAirCountLeaks(const UObject* WorldContextObject, std::initializer_list<EShipDamageZone> Zones)
 	{
 		const UAirLeakComponent* Leaks = UAirLeakComponent::Get(WorldContextObject);
@@ -38,7 +56,7 @@ namespace TTMShipAirLocal
 		{
 			Out.Condition = ETTMAirCondition::Vented;
 		}
-		else if (TTMEvaAccess::IsRearDoorOpenInFlight(WorldContextObject))
+		else if (ShipAirRearDoorOpenAloft(WorldContextObject))
 		{
 			Out.Condition = ETTMAirCondition::Drafted;
 		}
@@ -122,7 +140,7 @@ FTTMAirReading TTMShipAir::Read(const AActor* Person)
 	{
 		Out.Space = ETTMAirSpace::Outside;
 		Out.Condition = ETTMAirCondition::Space;
-		Out.bFloatRing = OutsideState && OutsideState->GetNetState().bFloatRing;
+		Out.bFloatRing = OutsideState && HasEconomyHood(OutsideState->GetNetState().bFloatRing, OutsideState->GetCause());
 		return Out;
 	}
 	const FVector At = Person->GetActorLocation();
@@ -181,6 +199,13 @@ FString TTMShipAir::Describe(const FTTMAirReading& Reading)
 		Out += TEXT(", ring");
 	}
 	return Out;
+}
+
+bool TTMShipAir::HasEconomyHood(bool bFloatRing, EOutsideCause Cause)
+{
+	// [Coordinator, 24 Dec 2026] the crew economy hood comes only with a blowout ejection (the burst, the door pop, the
+	// lever, the interlock); someone who walked or unclipped out unsuited (Self) has the float ring but no hood
+	return bFloatRing && Cause != EOutsideCause::None && Cause != EOutsideCause::Self;
 }
 
 bool& TTMShipAir::AirShowEnabled()
