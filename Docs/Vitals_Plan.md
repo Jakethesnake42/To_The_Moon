@@ -346,7 +346,7 @@ owner-only state; nothing in the movement or prediction changes (the jets tank s
   `cabin draft` at the 60 s rate; host seals the wheel: Fore goes Good and Air refills. Client ejected with the ring:
   `outside` at 30 s; ring rescue back inside: refills. Passengers: nothing changes (hood, ring, tug as built).
 - [ ] Unsuited client walks out of an open rear door without a ring: 10 s rate, `outside, no suit`.
-- [ ] Hole in `CargoHold` (debug), unsuited in the hold: `hull hole` at the 3 min rate; two holes: double. Plate or tape
+- [ ] Hole in `CargoHold` (debug), unsuited in the hold: `hull hole` at the 3 min rate (the hold is one zone, so one hole at most there). Two holes fore (two of Nose, CabinPort, CabinStarboard), unsuited in the cabin: `2 hull holes` at double. Plate or tape
   on it: Good. Suited in the holed hold: the tank is used, Air stays full.
 - [ ] No drain with the rear door open while Docked, on Earth (Taxi, climb) and in Shore Leave.
 - [ ] F6c: client unclips and drifts; the beacon, tug pickup and fees are unchanged; the tank keeps draining until the
