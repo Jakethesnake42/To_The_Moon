@@ -1,5 +1,5 @@
 # Stages 5/6 assets (editor-operator). Re-runnable: existing assets are updated, not recreated.
-# /Game/Refuel: M_RefuelLamp + MI_RefuelLamp_{Off,Green,Amber} (+ _Red from make_refuel_lamp_red.py, used if present), BP_DepotNozzle, BP_FuelPumpStation, BP_FuelPumpHandle,
+# /Game/Refuel: M_RefuelLamp + MI_RefuelLamp_{Off,Green,Amber,Red} (Red = make_refuel_lamp_red.py's values), BP_DepotNozzle, BP_FuelPumpStation, BP_FuelPumpHandle,
 # BP_FuelPumpClip. Also: BP_FuelPort ring lamp + dial, crate type DeliveryPay.
 L = []
 at = unreal.AssetToolsHelpers.get_asset_tools()
@@ -78,7 +78,13 @@ MEL.connect_material_property(rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
 MEL.recompile_material(mat); eal.save_loaded_asset(mat, False)
 lamps = {}
 # Green = GoGreen_Lamp in linear at Glow 0.6 (R3-M1, Docs/Art/RewardLoop_Brief.md: sampled in PIE so the ring reads green, not mint)
-for n, c, g in (('Off', (0.04, 0.04, 0.045), 0.0), ('Green', (0.012, 0.434, 0.195), 0.6), ('Amber', (1.0, 0.42, 0.02), 8.0)):
+# Red = Hazard Red #E63946 in linear at Glow 0.5, the surge warning (R3.6; the same values as Art/FirstPlayable/make_refuel_lamp_red.py,
+# built here too so a re-run always keeps the red warning). Amber stays for anything else that names it.
+def _rp_srgb_to_linear(v):
+    v /= 255.0
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+_rp_red = tuple(_rp_srgb_to_linear(v) for v in (0xE6, 0x39, 0x46))
+for n, c, g in (('Off', (0.04, 0.04, 0.045), 0.0), ('Green', (0.012, 0.434, 0.195), 0.6), ('Amber', (1.0, 0.42, 0.02), 8.0), ('Red', _rp_red, 0.5)):
     mi = get_or_create(P, 'MI_RefuelLamp_' + n, unreal.MaterialInstanceConstantFactoryNew(), unreal.MaterialInstanceConstant)
     MEL.set_material_instance_parent(mi, mat)
     MEL.set_material_instance_vector_parameter_value(mi, 'Color', unreal.LinearColor(c[0], c[1], c[2], 1))
@@ -115,13 +121,9 @@ for comp, z, size in (('TankReadout', 158, 11.0), ('PumpReadout', 144, 9.0)):
     tr = c.get_editor_property(comp)
     tr.set_editor_property('relative_location', V(8, 37, z)); tr.set_editor_property('relative_rotation', R(0, 90, 0))
     tr.set_editor_property('world_size', size); tr.set_editor_property('text_render_color', unreal.Color(r=250, g=244, b=228, a=255))
-c.set_editor_property('LampOffMaterial', lamps['Off']); c.set_editor_property('LampGreenMaterial', lamps['Green']); c.set_editor_property('LampAmberMaterial', lamps['Amber'])
-# Reward loop R3: the surge warning is Hazard Red at 2 Hz (MI_RefuelLamp_Red, Art/FirstPlayable/make_refuel_lamp_red.py)
-red = unreal.load_asset(P + '/MI_RefuelLamp_Red') if eal.does_asset_exist(P + '/MI_RefuelLamp_Red') else None
-if red:
-    c.set_editor_property('LampAmberMaterial', red); c.set_editor_property('WarningBlinkHz', 2.0)
-else:
-    L.append('NOTE MI_RefuelLamp_Red missing: warning lamp stays MI_RefuelLamp_Amber at 4 Hz (run make_refuel_lamp_red.py)')
+# Reward loop R3: the surge warning (LampAmberMaterial, named before R3) is Hazard Red at 2 Hz: MI_RefuelLamp_Red, built above
+c.set_editor_property('LampOffMaterial', lamps['Off']); c.set_editor_property('LampGreenMaterial', lamps['Green']); c.set_editor_property('LampAmberMaterial', lamps['Red'])
+c.set_editor_property('WarningBlinkHz', 2.0)
 c.set_editor_property('NozzleSpoutTipLocal', V(0, 0, 0))   # see the report: the port's NozzleSocket is the stage 3 grip point, 60 cm out of the hull
 ht = c.get_editor_property('HoseTether')
 if ht:

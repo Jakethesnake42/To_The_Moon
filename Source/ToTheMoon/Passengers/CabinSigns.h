@@ -10,6 +10,7 @@ class USceneComponent;
 class USoundBase;
 class UStaticMeshComponent;
 class UTextRenderComponent;
+class UMaterialInterface;
 
 /**
  *  The gate's departure board (Docs/PassengerRuns_Plan.md, stage 7): BOARDING / FINAL CALL / GATE CLOSED / DEPARTED and
@@ -99,6 +100,13 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Board", meta = (EditCondition = "bColourByFace"))
 	FColor BackTextColor = FColor(224, 86, 16);
+
+	/** R3 editor round [Claude, 25 Dec 2026]: both faces' text material, M_SignText_Unlit by default (unlit, the text
+	 *  colour x EyeAdaptationInverse: it reads the same in the deck's shade as in sun; on the lit default the cream came
+	 *  out about 5 grey above the cards). Built by Tools/Tests/passengers/make_sign_text_material.py. Unset or missing:
+	 *  the Blueprint's text material. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Board")
+	TSoftObjectPtr<UMaterialInterface> FaceTextMaterial;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Board")
 	TObjectPtr<UTextRenderComponent> BackHeaderText;

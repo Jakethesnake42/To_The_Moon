@@ -6,6 +6,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "Kismet/GameplayStatics.h"
@@ -49,6 +50,8 @@ ADepartureBoard::ADepartureBoard()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = false;
+	// Its folder is in DirectoriesToAlwaysCook (Config/DefaultGame.ini)
+	FaceTextMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Art/FirstPlayable/Materials/M_SignText_Unlit.M_SignText_Unlit")));
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
@@ -114,6 +117,13 @@ void ADepartureBoard::MirrorBackFaces(bool bLog)
 	{
 		return;
 	}
+	// Both faces' text: the unlit sign material when it exists, else the Blueprint's
+	UMaterialInterface* FaceMaterial = FaceTextMaterial.IsNull() ? nullptr : FaceTextMaterial.LoadSynchronous();
+	if (bLog)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("[Board] %s text material: %s"), *GetName(),
+			FaceMaterial ? *FaceMaterial->GetName() : *FString::Printf(TEXT("the Blueprint's (%s missing)"), *FaceTextMaterial.ToString()));
+	}
 	// A text component reads from its +X: the Blueprint's front text gives the front face's outward normal
 	const FRotator FrontRotation = DesignHeader->GetRelativeRotation();
 	const FVector Normal = FrontRotation.Vector().GetSafeNormal2D();
@@ -148,9 +158,9 @@ void ADepartureBoard::MirrorBackFaces(bool bLog)
 		{
 			Back->SetFont(From->Font);
 		}
-		if (From->TextMaterial)
+		if (UMaterialInterface* Material = FaceMaterial ? FaceMaterial : From->TextMaterial.Get())
 		{
-			Back->SetTextMaterial(From->TextMaterial);
+			Back->SetTextMaterial(Material);
 		}
 		if (bLog)
 		{
@@ -182,9 +192,9 @@ void ADepartureBoard::MirrorBackFaces(bool bLog)
 		{
 			Line->SetFont(DesignHeader->Font);
 		}
-		if (DesignHeader->TextMaterial)
+		if (UMaterialInterface* Material = FaceMaterial ? FaceMaterial : DesignHeader->TextMaterial.Get())
 		{
-			Line->SetTextMaterial(DesignHeader->TextMaterial);
+			Line->SetTextMaterial(Material);
 		}
 		FitFrontLine(Line);
 	}
