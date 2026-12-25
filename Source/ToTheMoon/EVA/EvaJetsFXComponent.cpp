@@ -263,7 +263,7 @@ void UEvaJetsFXComponent::UpdateLoop(USceneComponent* Parent, uint8 Mask, bool b
 	using namespace TTMEvaJetsFXLocal;
 
 	// Sputtering is pulses of pft, not the steady hiss
-	const int32 Directions = bSputter ? 0 : FMath::CountBits(static_cast<uint64>(Mask));
+	const int32 Directions = bSputter ? 0 : FMath::CountBits(static_cast<uint32>(Mask));
 	if (Directions == 0)
 	{
 		if (LoopAudio && LoopDirections > 0)
