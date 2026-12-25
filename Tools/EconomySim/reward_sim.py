@@ -214,9 +214,10 @@ def r2_checks(cfg, cat, pool, P, a, check):
           f"in {rows['clean'] * 100:.0f}% of runs (>= 95%), a sloppy one in {rows['sloppy'] * 100:.0f}% (>= 60%)")
     bob = cat["DECOR_Bobblehead"]
     check("W11", bob["Price"] == 0 and bob["UnlockType"] == "RunsCompleted" and bob["UnlockCount"] == 1
-          and set(shop) == {"DECOR_LavaLamp", "DECOR_Bobblehead"},
+          and set(shop) == {"DECOR_LavaLamp", "DECOR_Bobblehead",
+                                "UPG_QuickRatchet", "UPG_LongHose", "UPG_PaddedSeats"},
           f"the bobblehead is free after the first run (price {bob['Price']:.0f}, {bob['UnlockType']} "
-          f"{bob['UnlockCount']}); only the two R2 items are InShop")
+          f"{bob['UnlockCount']}); only the R2 decor and the three R3 upgrades are InShop")
     # CREDIT HOLD after a TOTAL LOSS: from the floor, runs until the bank is back to ShopClosedBelow
     floor = cfg["Bank.DebtFloorSolo"] if P == 1 else cfg["Bank.DebtFloor"]
     rate, mini = cfg["Bank.EasyCreditRate"] / 100.0, cfg["Bank.EasyCreditMinimum"]
