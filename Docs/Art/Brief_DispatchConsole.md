@@ -1,6 +1,7 @@
 # Art brief: S3, the Gibby Dispatch Console (look and sound)
 
-**From:** art-director, 25 Dec 2026. **Status:** brief; nothing built.
+**From:** art-director, 25 Dec 2026. **Status:** built; Review 1 (renders 63 and 64) passed with fixes, see the end.
+The accepted departures from the build are folded into sections 1 to 3 below.
 **For:**
 - pipeline-artist: meshes, card base texture, sounds;
 - gameplay-coder: the card render targets, key states and hooks (`Mission/DispatchConsole`);
@@ -57,7 +58,7 @@ World notes from `r2_place.py`:
 | --- | --- |
 | **Spot** | About **(-440, 880, 35), yaw -90** (the lever's yaw: the front faces the deck side, toward the ship). That puts the console about 2.3 m beyond the lever, on the side away from the gate, so the host stands with the lever on their left and the console in front |
 | **Footprint** | 150 W (130 cabinet plus a 20 cm bell shelf on the far end from the lever) x 60 D. With yaw -90 that is X -515 to -365, Y 850 to 910 |
-| **Height** | 170 overall: the key bed's front edge at 92, the card tops at 148, the fascia to 170. The lectern is 168 and the lever post 147, so it stands in line with both |
+| **Height** | 170 overall: the key bed's front edge at 92, the hood to 148, the fascia to 170. The card tops sit at about 139 (accepted, Review 1): the lamp bosses and the fine print fit between the cards and the fascia. The lectern is 168 and the lever post 147, so it stands in line with both |
 | **Clear zones** | (a) The entrance corridor X -155 to 155 from Y 1000 down to the queue: untouched. (b) The puller's place in front of the lever (to about Y 780): untouched, at least 100 cm from the console's side. (c) 100 cm of free deck in front of the console for the host, and 60 cm to walk behind them. (d) The queue (X -150 plus or minus 60, Y -40 to 400) and the cargo route (X 0 to 300, Y -408 to 300): 4 m and more away. (e) The deck rail: at least 20 cm clear. editor-operator checks it with `get_actor_bounds` and moves the spot along Y (not toward the corridor) if a rail post or the canopy post is in the way |
 | **View test** | From the hold door (0, -408) the orange fascia reads at about 13 m. From the host's place (about 1 m in front) every card line reads. From 3 m, where the other crew wait, the key words, the card headers and the field band read |
 
@@ -67,14 +68,14 @@ The pivot is on the floor at the cabinet's front centre, +X toward the player (t
 
 | Mesh | Build (cm) | Swatch | Tris |
 | --- | --- | --- | --- |
-| `SM_Dispatch_Console` | **Cabinet:** 130 W x 60 D x 92 H, rounded vertical corners r 8, on four short chrome tapered feet (6 tall). A chrome trim strip round the top edge. **Key bed:** sloping 15 deg toward the player, from 92 at the front to 100 at the back, with three key wells. **Hood:** a cream riser from 100 to 148, tilted back 20 deg, with three card windows 36 x 40 at a pitch of 38, framed in chrome (1 wide), and a lamp boss above each window. **Fascia:** an orange band on top, 130 x 22, carrying **GIBBY DISPATCH** (Righteous, cap 8, cream on orange) on the front and again on the back (printed correctly on each face, not one text seen through). Under the fascia, on the front: `Pick a run. The host has the final say.` (Nunito, cap 1.6, Ink on cream). **Bell shelf:** a walnut shelf 20 W x 30 D at 92 high on the far end, on a chrome bracket. **Back and sides:** plain walnut, with no text | `WalnutVeneer`, `ChromeTrim`, `HullCream`, `ShuttleOrange`, Ink | 2,400 |
+| `SM_Dispatch_Console` | **Cabinet:** 130 W x 60 D x 92 H, rounded vertical corners r 8, on four short chrome tapered feet (6 tall). A chrome trim strip round the top edge. **Key bed:** sloping 15 deg toward the player, from 92 at the front to 100 at the back, with three key wells. **Hood:** a cream riser from 100 to 148, tilted back 20 deg, with three card windows 36 x 40 at a pitch of 38, framed in chrome (1 wide), and a lamp boss above each window. **Fascia:** an orange band on top, 130 x 22, carrying **GIBBY DISPATCH** (Righteous, cap 8, cream on orange) on the front and again on the back (printed correctly on each face, not one text seen through). Under the fascia, on the front: `Pick a run. The host has the final say.` (Nunito, cap 1.6, Ink on cream). **Bell shelf:** a walnut shelf 20 W x 30 D at 92 high on the far end, on a chrome bracket. **Back and sides:** plain walnut, with no text | `WalnutVeneer`, `ChromeTrim`, `HullCream`, `ShuttleOrange`, Ink | 1,259 as built (accepted; budget was 2,400) |
 | `SM_Dispatch_Key` | A piano key, 32 W x 30 D x 8 H, rounded r 1.5. The body is the key's colour (material slot picked per key, or three mesh variants `_Freight`, `_Passengers`, `_Combo`). The **Hi-Vis cap** is the front 10 cm, wrapping the top and the front face, 1.5x the size a real key would need | Body per call 4, cap `HiVisYellow` | 260 each |
 | `SM_Dispatch_KeyLabel_Freight`, `_Passengers`, `_Combo` | Mesh decals 1 mm proud on the cap. **Front face:** the word (FREIGHT / PASSENGERS / COMBO; Nunito Black, **cap 3.0**, Ink, max 26 wide). **Top face:** an icon, 5 cm: a crate cube; a seat; a crate and a seat | Ink | 150 each |
 | `SM_Dispatch_CardFace` | A flat card 36 x 40, one quad pair, UV 0-1 over the face, in the window 0.5 cm behind the chrome frame. It carries the card material (section 3). It flips about its horizontal centre axis | `M_DispatchCard` | 4 |
 | `SM_Dispatch_CardBack` | The card's back face (seen mid-flip only): Starlight with a printed round G badge | `Starlight` | 4 |
 | `SM_Dispatch_Lamp_Off` / `_On` | A diamond lens 5 x 5, on the boss above each card. Off: `PanelSlate`. On: `SignalBlue_Glow` on `MI_Palette_Lamp` | as stated | 60 each |
 | `SM_Dispatch_LockTape` | A strip of tape 40 x 6, laid across the key cap at 8 deg, with its ends folded under the cap's edges. Shuttle Orange tape with cream round G badges every 8 cm, and **NOT YET!** (Righteous, cap 2.2, Ink) on a cream label in the middle | `ShuttleOrange`, `HullCream`, Ink | 80 |
-| `SM_Dispatch_Bell` + `SM_Dispatch_BellPlunger` | A chrome hotel-desk bell, dome r 6 x 5 high on a walnut base r 7.5 x 1.5. The plunger is a separate mesh (r 0.8 stem, r 1.6 knob) that dips 0.8 cm when it rings. A small tent card beside it, 8 x 5: `CREW SUGGESTIONS · RING ONCE` (Nunito, cap 0.9, Ink on cream) | `ChromeTrim`, `WalnutVeneer`, `HullCream` | 320 |
+| `SM_Dispatch_Bell` + `SM_Dispatch_BellPlunger` | A chrome hotel-desk bell, dome r 6 x 5 high on a walnut base r 7.5 x 1.5. The plunger is a separate mesh (r 0.8 stem, r 1.6 knob) that dips 0.8 cm when it rings. A tent card beside it, 12 x 5 (accepted; was 8 x 5): `CREW SUGGESTIONS` / `RING ONCE` on two lines (Ink on cream) | `ChromeTrim`, `WalnutVeneer`, `HullCream` | 320 |
 
 **Sockets on `SM_Dispatch_Console`** (+X out of the surface unless noted):
 
@@ -87,11 +88,12 @@ The pivot is on the floor at the cabinet's front centre, +X toward the player (t
 | `Bell` | The bell base's centre on the shelf |
 | `Use_0`, `Use_1`, `Use_2` | Each key cap's centre, for the use trace and the prompt anchor |
 
-**Collision:** one UCX box for the cabinet, and a box per key well (the keys themselves need none; `Use_*` is the
-trace target). The hood and fascia are covered by the cabinet box extended up to 148.
+**Collision (as built, accepted):** two convex hulls, one for the body and key bed (the wells filled to the bed
+surface, so a trace stops just under each key cap) and one for the hood, plus the fascia and shelf boxes the build
+script adds. The keys need none; `Use_*` is the trace target.
 
-**Total:** about 4,300 tris (cabinet 2,400, keys and labels 1,230, cards 24, lamps 360, tape 240 when all are taped,
-bell 320).
+**Total:** about 3,400 tris (cabinet 1,259, keys and labels 1,230, cards 24, lamps 360, tape 240 when all are taped,
+bell about 320).
 
 ## 3. The cards: material and layout (gameplay-coder draws them; pipeline-artist makes the base texture)
 
@@ -99,8 +101,14 @@ bell 320).
 - unlit; emissive = the card's render target x `EyeAdaptationInverse` x `Brightness` (1.0 for the selected card, 0.7
   for the others, 0.6 for a locked one);
 - no translucency;
-- **pass test in game:** the face's empty area reads 215-245 grey, and body text under 60, from the host's place on
-  both machines. If the face clips to pure white or the text greys out, tune `Brightness`, never the text colour.
+- **pass test in game** (grey of the face's empty area, from the host's place on both machines; Review 1):
+  - selected: **225 to 245**;
+  - unlocked, not selected: **195 to 215** (renders: 209);
+  - locked: **160 to 180** (renders: 168);
+  - each step at least 25 grey below the one above, so the three states separate in grey;
+  - body text under 60 on all three, and at least 110 grey under its own face.
+
+  If the face clips to pure white or the text greys out, tune `Brightness`, never the text colour.
 
 **Render target:** `UCanvasRenderTarget2D`, **720 x 800 px** per card (20 px per cm), one per card, redrawn only when its
 contents change (a selection, a lock or an unlock, MissionStart). The **base texture** `T_Dispatch_CardBase` (720 x
@@ -118,12 +126,12 @@ ever leaves its box.**
 | Row | Box (cm from the card top) | Content | Text size (cap height) | Colour on surface |
 | --- | --- | --- | --- | --- |
 | Header band | 0 to 7.0 | The run type: FREIGHT / PASSENGERS / COMBO | **4.2 cm** (reads at 3 m) | The band is the key's colour. The text is whichever of cream or Ink differs from the band by 100 grey or more: **cream on slate, cream on teal, Ink on orange** |
-| 1 | 7.5 to 12.0 | Contract name (`ContractDisplayName`), max 22 characters | **2.2 cm**, bold | Ink on Starlight |
+| 1 | 7.5 to 12.0 | Contract name (`ContractDisplayName`), max 22 characters (the passenger run is **Depot Shuttle 001**, Review 1) | **2.2 cm**, bold | Ink on Starlight |
 | Rule | 12.2 | A printed Ink rule, 0.15 cm | | |
 | 2 | 12.5 to 16.5 | What's aboard (`AboardText`), max 30 characters, with a 2.4 cm icon at the left (the key's icon) | **1.8 cm** | Ink on Starlight |
 | 3 | 16.5 to 21.0 | Pay: `Pays up to 2,500` | **2.4 cm**, bold (the money is the second-biggest line) | Ink on Starlight |
 | 4 to 5 | 21.0 to 29.0 | Crew advice (`CrewAdvice`), up to two lines of 30 characters, with a 2.4 cm "crew" icon (1-4 little round heads, from the advice's best crew size) | **1.8 cm** | Ink on Starlight |
-| Field band | 30.0 to 36.0 (full width, inside a 0.3 cm Ink frame) | **Field:** a `HazardRed` band, a cream outlined triangle and `ASTEROID AREA · HAZARD PAY` (or `LIGHT ASTEROID AREA`). **No field:** a `StationPanel` band, a `GoGreen` circle with a check and `CLEAR SKIES` | **1.8 cm**, bold | Cream on Hazard Red (about 140 grey apart); Ink on Station Panel |
+| Field band | 30.0 to 36.0 (full width, inside a 0.3 cm Ink frame) | **Field:** a `HazardRed` band, a cream outlined triangle and `ASTEROID AREA` over `HAZARD PAY` on two lines (accepted, Review 1; both lines bold, inside the band), or `LIGHT ASTEROID AREA` on one line. **No field:** a `StationPanel` band, a `GoGreen` circle with a check and `CLEAR SKIES` | **1.8 cm**, bold | Cream on Hazard Red (about 140 grey apart); Ink on Station Panel |
 | Footer | 37.5 to 39.5 | Printed footer (base texture) | 0.8 cm | Ink on Starlight |
 
 **Text lengths are data rules** (gameplay-coder checks them in the template loader with a warning, economy-designer
@@ -209,3 +217,85 @@ flip for a late joiner's first read: they get the end state.
 4. Mid-flip on a card, and a locked press.
 5. The longest template name and advice we have, on the card and on the board: no line leaves its row.
 6. A grey copy of shot 2: Ink text under 60, the face 215-245, the field band's cream text clear of the red.
+
+## Review 1: renders 63 and 64 (art-director, 25 Dec 2026)
+
+Renders in `Art/FirstPlayable/Renders/`: `64_Dispatch_Host1m.png`, `64_Dispatch_Crew3m.png`, `64_DispatchConsole.png`
+and `63_DispatchCards.png`, with `_Gray` copies of the last two. The accepted departures are folded into sections 1 to
+3 above:
+- the cabinet at 1,259 tris;
+- two convex collision hulls;
+- the card tops at about 139;
+- the bigger tent card (12 x 5, two lines).
+
+**Verdict: pass with one fix.** The console reads as the lectern's sibling, and the cards do the job the departure
+board took three passes to do:
+- **Host at 1 m:** every row reads, and nothing leaves its box.
+- **Crew at 3 m:** the headers, key words, NOT YET! tape and field bands read; the body lines are small but not needed
+  from there.
+- **Hold door:** the fascia reads at distance (sheet row 1, panel 3).
+
+**Style checklist:**
+1. **Palette:** every colour is a swatch.
+   - Hazard Red appears only on the asteroid band with its triangle, and Go Green only on the CLEAR SKIES circle.
+   - Signal Blue appears only on the selected lamp and the unlock diamond.
+   - The Hi-Vis caps are the only use targets, and the bell has no Hi-Vis.
+2. **Grey:** passes.
+   - The header text keeps 100 or more grey from its band: cream on slate (82) and teal, Ink on orange (153) and on the
+     locked Regolith band (152).
+   - The two field bands separate in grey (the light Station Panel band, the dark red one), each with its shape.
+   - The selected lamp is the brightest diamond.
+3. **Shapes:** a square cabinet, round bell and keys, and the triangle only on danger.
+4. **Silhouette:** the cabinet, the bell and the keys read; not grabbable.
+5. **Low poly:** smooth bevels on the cabinet corners and keys.
+6. **Retro-future:** a radio console, piano keys, a hotel bell, Gibby tape. No modern screen look: the cards read as
+   printed card behind glass.
+7. **First person:** passes.
+   - The key caps are 1.5x size.
+   - The key words are at cap 3.0 and readable at 3 m (`64_Dispatch_Crew3m`).
+   - The tent card now reads at 1 m.
+8. **Roughness and emissive:** the cards are unlit on purpose (lit faces, section 0 call 3). Only the selected lamp
+   glows.
+
+**The joke is visible:** the footer `SUBJECT TO CHANGE WITHOUT NOTICE`, `PICK A RUN. THE HOST HAS THE FINAL SAY.`,
+`Bring snacks too!` and NOT YET! tape on a key that costs nothing to unlock.
+
+### The three calls [Claude, 25 Dec 2026] (Jake is away; any can be overruled)
+
+1. **The hazard line goes on two lines: accepted.** `ASTEROID AREA` over `HAZARD PAY` fits the band with room at both
+   sides, keeps the 1.8 cm bold size and stays clear of the triangle (`63_DispatchCards`, Combo_Selected and
+   Longest_Realistic). `LIGHT ASTEROID AREA` stays on one line. The rule for the code: a field line that does not fit
+   one line at full size breaks at the agreed point. It never shrinks below 80 %, and never runs to a third line.
+2. **The passenger contract is `Depot Shuttle 001` (17 characters).** It replaces `Gibby Scenic Shuttle 001` (24, which
+   shrank and then truncated to `Gibby Scenic Shuttle 1` on the locked card). It is the passenger run's name everywhere
+   else already:
+   - `Docs/Economy.md` and the passenger plans (`ContractName` in `Docs/PassengerRuns_Plan.md`);
+   - the departure board in game (`DEPOT SHUTTLE 001 · BOARDING`, `Saved/Shots/RewardR3/i6_boarding_pages.png`).
+
+   One name for one run, on the card and on the board, is better than a second "scenic" name. If game-designer later
+   wants a sightseeing run of its own, it is a new template with its own name of 22 characters or fewer.
+3. **The grey targets** for the card faces are now in section 3:
+   - selected 225-245;
+   - unselected 195-215;
+   - locked 160-180;
+   - steps of at least 25 between them;
+   - text under 60.
+
+   As rendered (245, 209 and 168), all three pass. The point of the steps: the chosen run is the brightest card even in
+   the grey copy, and a locked card looks switched off, not just shaded.
+
+### Must fix before merge
+
+| # | What | Exact change | Who |
+| --- | --- | --- | --- |
+| D1 | **The passenger card's name is 24 characters,** over the 22-character data rule, so the locked card truncates it | Use `Depot Shuttle 001` for the passenger template's `ContractDisplayName` wherever the S3 cards take it from. Update the sample cards in `Art/UI/Dispatch/build_dispatch_cards.py` (`Passengers_Unselected`, `Passengers_Locked`) and the example list in `Docs/SwitchOn_Plan.md` section 6.2. Re-render `63_DispatchCards` | gameplay-coder (template data); pipeline-artist (sample sheet); game-designer (plan text) |
+
+### Nice to have
+
+| # | What | Change | Who |
+| --- | --- | --- | --- |
+| DN1 | **Mid-flip, the card window reads as a black hole** (`64_DispatchConsole`, row 3, panel 1: about (54, 57, 58) where the card has swung out). For 0.35 s a third of the hood goes black | Give each window's recess a back wall in `HullCream`, the hood's own colour, so a turning card shows an empty cream window | pipeline-artist |
+| DN2 | **No frame shows `SM_Dispatch_CardBack`** (Starlight with the G badge) | One more mid-flip frame, past 90 deg, so the back is seen. If it renders dark, it is the card face's back side showing instead of the back mesh | editor-operator (shot); gameplay-coder if the back mesh isn't attached |
+| DN3 | **The departure board** must show the same name as the card | Once D1 lands, select the passenger run and check that the Hangar board reads `GATE 3 · DEPOT SHUTTLE 001 · BOARDING SOON`, the card's name. One check shot | editor-operator |
+
+**Re-shoot after the fixes:** `63_DispatchCards` with D1, and one mid-flip frame for DN1 and DN2.
