@@ -26,6 +26,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
+#include "UObject/GCObject.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -113,6 +114,32 @@ namespace TTMVitalsFxLocal
 		return Cache;
 	}
 
+	/** Strong references to everything VitalsFxFind loaded (the cache above is weak): without them a packaged build can
+	 *  collect a HUD texture or sound between uses and sync-load it again mid-draw. Kept for the process (a few small
+	 *  textures and sounds); RunResultsWidget's glyphs come through here too. */
+	class FVitalsFxAssetRefs : public FGCObject
+	{
+	public:
+		TArray<TObjectPtr<UObject>> Assets;
+
+		virtual void AddReferencedObjects(FReferenceCollector& Collector) override
+		{
+			Collector.AddReferencedObjects(Assets);
+		}
+
+		virtual FString GetReferencerName() const override
+		{
+			return TEXT("FVitalsFxAssetRefs");
+		}
+	};
+
+	FVitalsFxAssetRefs& VitalsFxAssetRefs()
+	{
+		// Never destroyed: a static FGCObject torn down after the GC at exit is a known trap
+		static FVitalsFxAssetRefs* Refs = new FVitalsFxAssetRefs();
+		return *Refs;
+	}
+
 	/** Name in the first of Folders that has it; cached, retried every VitalsFxRetrySeconds, never a warning. */
 	UObject* VitalsFxFind(const TCHAR* Name, std::initializer_list<const TCHAR*> Folders)
 	{
@@ -139,6 +166,7 @@ namespace TTMVitalsFxLocal
 				if (UObject* Loaded = LoadObject<UObject>(nullptr, *FString::Printf(TEXT("%s.%s"), *Package, Name)))
 				{
 					Entry.Object = Loaded;
+					VitalsFxAssetRefs().Assets.AddUnique(Loaded);
 					return Loaded;
 				}
 			}

@@ -415,9 +415,9 @@ bool UCrewSpectateComponent::ServerDoHecklePing()
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(CrewHecklePing), false, Watched);
 	FHitResult Hit;
 	const FVector Point = World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params) ? FVector(Hit.ImpactPoint) : End;
-	FActorSpawnParameters SpawnParams;
-	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	AHecklePingMarker* Marker = World->SpawnActor<AHecklePingMarker>(AHecklePingMarker::StaticClass(), Point, FRotator::ZeroRotator, SpawnParams);
+	// Deferred: the fields are set before BeginPlay, so the listen host's BeginPlay sees a fresh SpawnServerTime (the boop)
+	AHecklePingMarker* Marker = World->SpawnActorDeferred<AHecklePingMarker>(AHecklePingMarker::StaticClass(), FTransform(Point), nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (!Marker)
 	{
 		return false;
@@ -426,6 +426,7 @@ bool UCrewSpectateComponent::ServerDoHecklePing()
 	Marker->Label = FString::Printf(TEXT("%s says: look!"), *Name);
 	Marker->SpawnServerTime = Now;
 	Marker->LifeSeconds = FMath::Max(0.1f, T.HeckleMarkerSeconds);
+	Marker->FinishSpawning(FTransform(Point));
 	Marker->SetLifeSpan(Marker->LifeSeconds);
 	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] %s heckles at %s (watching %s)."), *Name, *Point.ToCompactString(), *GetNameSafe(Watched));
 	return true;
