@@ -233,13 +233,15 @@ Full reasoning, tables and sim results: `Docs/Economy.md`, "Vitals and death: th
 - **Canister:** refill free; lost overboard **50**, confirmed.
 - **Gibby's Lone Crew Policy:** **500**, one line replacing the death lines; adrift adds the crew tow. Dearer than the
   dearest co-op death (it gives the hand back) and than the 70 s it can save adrift at the best solo pay plus a late
-  fee (439).
+  fee (439). [Jake, 25 Dec 2026] three solo lives: **500 per use**, one line each (two uses at the most).
 - **EXEMPLARY:** blocked by any death record (Lone Crew Policy, left mid-nap, last leaver).
 - **TOTAL LOSS pays nothing and bills everything.** No contract pay, fares and walk-up fares refunded, **no hazard
   pay, no bonuses** (By the book included). Bills every fee so far, fuel actually pumped, the death lines, everything
   not delivered returned to sender **wherever the ship is**, and in flight the **4,500** tow that replaces the repair
   bill (as built). **No emergency fuel top-up** (the pad's 1,750 goes). Always SEE ME.
 - **Quitting:** leaving mid-nap and the last leaver bill as a death with no body (400). **New: the abandoned flight.**
+  [Jake, 25 Dec 2026] solo, it bills every life still left: the uses left x 500, then 400 (1,400 / 900 / 400 after
+  0 / 1 / 2 uses). Co-op stays 400 per living crew member.
   A host who quits after lift-off gets the TOTAL LOSS bill, with no body recovered, as a statement on the next load.
   It is kept in the save from lift-off and refreshed at every phase change. A save shape change: see Economy.md.
 - **The leftovers:** the out-of-fuel tow stays **400** and moves to Accidents and recovery. The EVA trip is re-timed
@@ -1007,15 +1009,28 @@ count **connected crew who are alive** (have a pawn and are not Dead; blacked ou
    (V3.9).
 
 **Gibby's Lone Crew Policy (the solo near-death, default; flagged for Jake as open question 4):**
-- Solo only (exactly one connected crew member at the moment of death), once per mission.
+- Solo only (exactly one connected crew member at the moment of death). [Jake, 25 Dec 2026] **A solo crew member has 3
+  lives a mission** (`FCrewVitalsTuning::LoneCrewLives` 3 = `Data/Milestone5_Vitals.csv` LoneCrewLives): deaths 1 and 2
+  each apply the policy, death 3 is the all-dead end (TOTAL LOSS). (Was: once per mission.)
+- [Claude, 25 Dec 2026] The uses are a count on `UCrewVitalsRecords` (`GetLoneCrewPolicyUses`, cleared at MissionStart);
+  the policy applies while uses < LoneCrewLives - 1. The death's record is flagged as a policy use at the death, not after
+  the 2 s delay (off the dead list at once; a debug CrewLostNow in the delay, or a body that is someone else's pawn by
+  then, puts it back on the list).
+- [Claude, 25 Dec 2026] The solo player's vitals row ends with **LIVES 2** and three pips (filled for the lives left,
+  this one included; faint for the used ones), from Boarding to Payout, only while solo with the policy on. Alone in the
+  row it is drawn dim and the seated pilot does not see it. Server: `UCrewLossSubsystem::GetLoneCrewLivesLeft`; it goes
+  to the owner only in the owner-only vitals sample (`LoneCrewLives`, `LoneCrewLivesMax`).
 - Instead of becoming a spectator, after the 2 s deceased cam the screen fades and you are **respawned alive in the
   crew quarters** at Air and Warmth 25 and Health 50, woozy for 3 s, with no suit. Your old body is removed (so there is
   no body to recover). PA: "Gibby's Lone Crew Policy has been applied. Please try harder."
+  [Claude, 25 Dec 2026] with the lives left: "Gibby's Lone Crew Policy has been applied. 2 lives left. Please try
+  harder." after the first, "... That was your last spare. Please try much harder." after the second.
 - The death record stays (cause and place as usual) with a `LoneCrewPolicy` flag; the results line reads
   `Kit: {cause line} Revived under Gibby's Lone Crew Policy.` V4 decides whether it costs money.
-- A second solo death that mission is the all-dead end.
-- If a second player joins later, the policy is already spent or not, as it was; with two or more connected crew it
-  never applies.
+- ~~A second solo death that mission is the all-dead end.~~ The third ([Jake, 25 Dec 2026]). Every use has its own
+  results line (`... Revived under Gibby's Lone Crew Policy.`) and its own 500 bill line.
+- If a second player joins later, the uses so far stay with the mission (and come back if they leave again); with two or
+  more connected crew it never applies and LIVES is hidden.
 - Why: solo has nobody to revive you; one death ending a long solo run felt too harsh to ship as the default, but a
   second death still ends it, so the danger stays real.
 
@@ -1122,7 +1137,7 @@ Inside the V2 `OnMissionStarting` handler (before the airlock's set-downs), for 
 | `CrewLostDelaySeconds` | 3 s (last death to the end), card 3 s |
 | SHOULDER view | 250 cm behind, 60 cm up, spring arm |
 | Heckle ping | 3 s marker, 1 per 3 s, 20 m trace |
-| Lone Crew Policy respawn | Air 25, Warmth 25, Health 50, woozy 3 s, once per mission, solo only |
+| Lone Crew Policy respawn | Air 25, Warmth 25, Health 50, woozy 3 s, solo only; `LoneCrewLives` 3 a mission (two uses) [Jake, 25 Dec 2026] |
 | Watch list re-target | within 0.5 s |
 
 ### V3 as built (gameplay-coder, 25 Dec 2026; awaiting the Editor build and the 2P tests)
@@ -1257,7 +1272,9 @@ company bank matches the bill; regression: a clean run still gets EXEMPLARY.
   once frozen, the tow in flight outside the docked phases and the berth refusal or after a hull-zero tow, else the
   zone repairs); `EstimateReturnedToSender`; the crates still aboard as undelivered (`EstimateUndeliveredFees`, the
   freeze's own tally and fee); `BuildCrewFeeLines` for every death record (players who left included); and 400 for each
-  living connected crew member. Refreshed at every phase change and 0.5 s after a join or a leave. `CompanyStatus`
+  living connected crew member. [Jake, 25 Dec 2026] Solo under the policy, the living one bills every life left instead
+  (`UCompanyComponent::EstimateLivingCrewBill`: the uses left x `LoneCrewPolicyFee`, then 400): with the death lines the
+  crew part is 1,400 at 3 lives whatever the uses, so quitting is never cheaper than dying out. Refreshed at every phase change and 0.5 s after a join or a leave. `CompanyStatus`
   prints it. [Claude, 25 Dec 2026] The statement is a notice and the bank change, not a results
   card (there is no run to show one for). [Claude, 25 Dec 2026] Not in PIE, editor worlds, commandlets or -nullrhi test
   runs (stopping PIE mid-flight is routine): there the record is not written, a leftover one found on load is not

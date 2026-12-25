@@ -315,7 +315,22 @@ int32 UCompanyComponent::ComputeAbandonedFlightBill(const UObject* WorldContextO
 	{
 		Bill += Line.Amount;
 	}
-	Bill += static_cast<int64>(CountLivingCrew(WorldContextObject)) * (PayTuning.CrewDeathFee + PayTuning.BodyNotRecoveredFee);
+	Bill += EstimateLivingCrewBill(WorldContextObject, PayTuning);
+	return static_cast<int32>(FMath::Clamp<int64>(Bill, 0, MAX_int32));
+}
+
+int32 UCompanyComponent::EstimateLivingCrewBill(const UObject* WorldContextObject, const FPayoutTuning& PayTuning)
+{
+	const int64 Living = CountLivingCrew(WorldContextObject);
+	const int64 DeathWithNoBody = static_cast<int64>(PayTuning.CrewDeathFee) + PayTuning.BodyNotRecoveredFee;
+	const UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(WorldContextObject);
+	const int32 LivesLeft = Loss ? Loss->GetLoneCrewLivesLeft() : -1;
+	int64 Bill = Living * DeathWithNoBody;
+	if (LivesLeft >= 1 && Living == 1)
+	{
+		// Solo: the spares still left, each a Lone Crew Policy use, then the last death with no body
+		Bill = static_cast<int64>(LivesLeft - 1) * PayTuning.LoneCrewPolicyFee + DeathWithNoBody;
+	}
 	return static_cast<int32>(FMath::Clamp<int64>(Bill, 0, MAX_int32));
 }
 

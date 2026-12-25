@@ -1,6 +1,6 @@
 system,name,value,unit,lives_in,placeholder_before,status
 Bank,Bank.StartingBalance,1000,credits,"New: UTTMCompanySave::Bank on a new company (Gibby's start-up float)",none,Must (stage R1)
-Bank,Bank.DebtFloor,-2500,credits,"New: FCompanyTuning::DebtFloor (Economy.md balance pass decision 4: one contract's best net)",none,Must (stage R1)
+Bank,Bank.DebtFloor,-2250,credits,"FCompanyTuning::DebtFloor (was -2500, one contract's best net; R2 check 25 Dec 2026: with the V4 death fees in the runs one clean pair's cargo run climbed out of -2500 in only 49-50% of runs, so CREDIT HOLD after a TOTAL LOSS lasted two runs as often as one; at -2250 it is one run in most cases, W6 and W12)",-2500 (R1 as built),Must (stage R1; changed R2)
 Bank,Bank.DebtFloorSolo,-2000,credits,"New: FCompanyTuning::DebtFloorSolo (a solo crew's clean cargo run nets about 2,230, so the floor sits a little under it: one clean solo run climbs out in about half of runs, as for a crew)",none,Must (stage R1)
 Bank,Bank.EasyCreditRate,10,%,"New: FCompanyTuning::EasyCreditRatePercent (of the debt, on each statement while in debt)",none,Must (stage R1)
 Bank,Bank.EasyCreditMinimum,50,credits,"New: FCompanyTuning::EasyCreditMinimum (smallest interest line)",none,Must (stage R1)

@@ -25,6 +25,9 @@ struct FCrewVitalsRowSection
 {
 	FString Text;
 	ECrewVitalsRowIcon Icon = ECrewVitalsRowIcon::None;
+	/** [Claude, 25 Dec 2026] LIVES: PipsTotal pips after the text, the first PipsFilled filled (0 total: none). */
+	int32 PipsFilled = 0;
+	int32 PipsTotal = 0;
 	/** Low or at 0 (red; blinking or solid): the row draws a Hazard Red triangle in front (never colour alone). */
 	bool bAlarm = false;
 };
@@ -254,6 +257,9 @@ private:
 	FTTMAirReading LastReading;
 	bool bLastSuited = false;
 	bool bLastGated = false;
+	/** Server: the owner's LIVES section (UCrewLossSubsystem::GetLoneCrewLivesLeft; 0 hides it) and the policy's lives. */
+	uint8 LastLoneCrewLives = 0;
+	uint8 LastLoneCrewLivesMax = 0;
 	double SecondsSinceHit = 1000.0;
 	double LastSampleSentAt = -1000.0;
 	/** Bit per vital (Air, Warmth, Health, Tank) logged at 0 already. */

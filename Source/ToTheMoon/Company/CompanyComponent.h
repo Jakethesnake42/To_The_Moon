@@ -81,6 +81,12 @@ public:
 	/** Server: connected crew not on the dead list (each bills as a death with no body in the abandoned-flight bill). */
 	static int32 CountLivingCrew(const UObject* WorldContextObject);
 
+	/** Server: the abandoned-flight bill's living crew. Co-op: CountLivingCrew x (CrewDeathFee + BodyNotRecoveredFee).
+	 *  [Jake, 25 Dec 2026] solo under Gibby's Lone Crew Policy, every life still left: the uses left x LoneCrewPolicyFee,
+	 *  plus CrewDeathFee + BodyNotRecoveredFee for the last (1,400 / 900 / 400 after 0 / 1 / 2 uses at 3 lives), so
+	 *  quitting is never cheaper than dying out. */
+	static int32 EstimateLivingCrewBill(const UObject* WorldContextObject, const struct FPayoutTuning& PayTuning);
+
 	/** Server, stage 17 V4: the pending-flight record for this moment (bValid false before lift-off or from Payout on). */
 	static FCompanyPendingFlight BuildPendingFlight(const UObject* WorldContextObject);
 

@@ -479,6 +479,8 @@ namespace TTMHudDrawLocal
 			Icons.Add(Icon && Icon->GetResource() ? Icon : nullptr);
 			TextWidths.Add(HudTextWidth(Canvas, Font, Scale, Section.Text));
 			Width += TextWidths.Last() + (Section.bAlarm ? Glyph + Gap : 0.0f) + (Icons.Last() ? Glyph + Gap : 0.0f) + (Index > 0 ? SeparatorW : 0.0f);
+			// LIVES pips (Lone Crew Policy): a gap, then one pip per life
+			Width += Section.PipsTotal > 0 ? Gap + Section.PipsTotal * Glyph * 0.6f : 0.0f;
 		}
 		const FVector2D Size(Width + Pad * 2.0f, LineH + Pad * 1.5f);
 		const FVector2D Pos(CentreX - Size.X * 0.5f, TopY);
@@ -510,6 +512,19 @@ namespace TTMHudDrawLocal
 			}
 			HudDrawText(Canvas, Font, Scale, Section.Text, X, Y, Color);
 			X += TextWidths[Index];
+			if (Section.PipsTotal > 0)
+			{
+				// Filled for the lives left, faint for the ones used
+				X += Gap;
+				const float Pip = Glyph * 0.45f;
+				for (int32 PipIndex = 0; PipIndex < Section.PipsTotal; ++PipIndex)
+				{
+					FLinearColor PipColor = Color;
+					PipColor.A *= PipIndex < Section.PipsFilled ? 1.0f : 0.3f;
+					HudDrawRoundedRect(Canvas, FVector2D(X + (Glyph * 0.6f - Pip) * 0.5f, MidY - Pip * 0.5f), FVector2D(Pip, Pip), Pip * 0.5f, PipColor);
+					X += Glyph * 0.6f;
+				}
+			}
 		}
 		return Pos.Y + Size.Y;
 	}

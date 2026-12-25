@@ -273,6 +273,11 @@ public:
 	/** The all-dead end now (the debug CrewLostNow skips the delay and the check). False if not allowed now. */
 	bool ServerBeginCrewLost(const TCHAR* Why, bool bFromWait = false);
 
+	/** Server, [Jake, 25 Dec 2026]: solo (one connected crew member) with Gibby's Lone Crew Policy on, in a running
+	 *  mission: the lives left this mission, this one included (LoneCrewLives - uses, at least 1). -1 when that does not
+	 *  apply (co-op, the policy off or LoneCrewLives 1, no running mission, the all-dead end). OutMax: LoneCrewLives. */
+	int32 GetLoneCrewLivesLeft(int32* OutMax = nullptr) const;
+
 	/** Connected crew who are alive (a pawn and not Dead; blacked out counts). OutDeadConnected: connected and dead. */
 	int32 CountAliveCrew(int32* OutDeadConnected = nullptr, int32* OutConnected = nullptr) const;
 
@@ -299,6 +304,8 @@ private:
 		TWeakObjectPtr<APawn> Body;
 		double DueTime = 0.0;
 		bool bLoneCrewPolicy = false;
+		/** The death's record (UCrewVitalsRecords), flagged as a policy use at once (off the dead list in the delay). */
+		int32 RecordIndex = INDEX_NONE;
 		ECrewDeathCause Cause = ECrewDeathCause::None;
 	};
 

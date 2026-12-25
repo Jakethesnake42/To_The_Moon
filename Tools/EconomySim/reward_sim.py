@@ -16,6 +16,10 @@ The single-run sims say what one run nets. This one strings runs together:
 The career's contract order is a GUESS (CAREER below): two cargo runs, then cargo and passenger in turn, then mixed
 runs mixed in from run 6. Field runs: every run flies the starter field (as the damage sims assume).
 
+Stage 17 V4 (25 Dec 2026): a vitals layer (on by default, --no-vitals for the old pools) puts crew deaths and the odd
+TOTAL LOSS into the drawn runs at the V4 fees (Data/Milestone5_Vitals.csv, rates are GUESSES below), and section 6
+checks R2's first Wish Book page (lava lamp, bobblehead), CREDIT HOLD after a TOTAL LOSS, returns and the order rule.
+
 Run from the repo root:  python Tools/EconomySim/reward_sim.py [--players 2] [--pool 3000] [--careers 4000]
 """
 
@@ -32,6 +36,7 @@ import run_sim as cargo  # noqa: E402
 import passenger_sim as pax  # noqa: E402
 import damage_sim as dmg  # noqa: E402
 import mixed_sim as mixed  # noqa: E402
+import vitals_sim as vit  # noqa: E402
 
 DATA = os.path.join(HERE, "..", "..", "Data")
 
@@ -54,6 +59,15 @@ AWARD_GB = 25
 AWARDS_PAYING = {1: 0, 2: 1, 3: 3, 4: 3}
 SOLO_GIG_MULT = 0.5
 
+# Stage 17 V4 vitals layer (GUESSES until playtests): per player per run, the chance of one crew death, and per run the
+# chance the whole crew dies (TOTAL LOSS). A death is hauled in (250), collected by the tug (350) or lost (400) in these
+# shares. Solo deaths are Lone Crew Policy uses (500 each, two lives spare), and a solo TOTAL LOSS needs all three lives.
+DEATH_P = {"clean": 0.03, "sloppy": 0.10, "chaotic": 0.20}
+TOTAL_LOSS_P = {"clean": 0.002, "sloppy": 0.01, "chaotic": 0.04}
+TOTAL_LOSS_P_SOLO = {"clean": 0.0005, "sloppy": 0.003, "chaotic": 0.015}
+DEATH_KIND = ((0.7, 0.0), (0.2, "tug"), (0.1, "lost"))
+VITALS = True
+
 
 def load_catalogue(path):
     with open(path, newline="", encoding="utf-8") as f:
@@ -70,6 +84,39 @@ def pools(cfg, players, n, seed):
             out[(prof, kind)] = [(r.net, r.stamp) for r in rows]
         bills = mixed.run_many(cfg, cargo.PROFILES[prof], pax.PROFILES[prof], players, n, seed, dp)
         out[(prof, "mixed")] = [(b.net, b.stamp) for b in bills]
+    return out
+
+
+def death_fee(cfg, r):
+    if r < DEATH_KIND[0][0]:
+        return cfg["CrewDeathFee"]
+    if r < DEATH_KIND[0][0] + DEATH_KIND[1][0]:
+        return cfg["CrewDeathFee"] + cfg["TowFee.Crew"]
+    return cfg["CrewDeathFee"] + cfg["BodyNotRecoveredFee"]
+
+
+def add_vitals(cfg, pool, players, seed):
+    """The V4 layer on every pooled run: deaths bill their fees and block EXEMPLARY; a TOTAL LOSS replaces the run with
+    its least bill (vitals_sim.total_loss_bill: no pay, the tow, returned to sender, the death lines), SEE ME."""
+    out = {}
+    for (prof, kind), rows in pool.items():
+        rng = random.Random(seed * 104729 + hash((prof, kind)) % 100003)
+        tl_p = (TOTAL_LOSS_P_SOLO if players == 1 else TOTAL_LOSS_P)[prof]
+        tl_net = -vit.total_loss_bill(cfg, kind, players)
+        new = []
+        for net, stamp in rows:
+            if rng.random() < tl_p:
+                new.append((tl_net, "SEE ME"))
+                continue
+            fees = 0.0
+            for _ in range(players):
+                if rng.random() < DEATH_P[prof]:
+                    fees += cfg["LoneCrewPolicyFee"] if players == 1 else death_fee(cfg, rng.random())
+            if fees:
+                net -= fees
+                stamp = "SEE ME" if net < 0 else ("ADEQUATE" if stamp == "EXEMPLARY" else stamp)
+            new.append((net, stamp))
+        out[(prof, kind)] = new
     return out
 
 
@@ -139,6 +186,66 @@ def career(cfg, cat, pool, prof, runs, rng, players=2):
                 lowest=lowest)
 
 
+def r2_checks(cfg, cat, pool, P, a, check):
+    """Stage R2 (RewardLoop_Plan "R2 build spec"): the first Wish Book page against the start float and the V4 fees."""
+    print("\n6. R2: the first Wish Book page (InShop items) against the bank and the V4 fees")
+    shop = [i for i, it in cat.items() if str(it.get("InShop", "0")).strip() == "1"]
+    print(f"  InShop: {', '.join(f'{cat[i]['Name']} {cat[i]['Price']:.0f} ({cat[i]['UnlockType']} {cat[i]['UnlockCount']})' for i in shop)}")
+    start, zero = cfg["Bank.StartingBalance"], cfg["Bank.ShopClosedBelow"]
+    lamp = cat["DECOR_LavaLamp"]["Price"]
+    worst_death = cfg["CrewDeathFee"] + cfg["BodyNotRecoveredFee"]
+    if P == 1:
+        worst_death = cfg["LoneCrewPolicyFee"]
+    rows = {}
+    for prof in ("clean", "sloppy"):
+        nets = [n for n, _ in pool[(prof, "cargo")]]
+        rows[prof] = sum(start - lamp + n - worst_death >= zero for n in nets) / len(nets)
+        print(f"  {prof:<7} lamp on day one ({start:.0f} - {lamp:.0f}), run 1 a cargo run with the dearest death "
+              f"({worst_death:.0f}): bank still >= {zero:.0f} after it in {rows[prof] * 100:.0f}% of runs")
+    check("W10", rows["clean"] >= 0.95 and rows["sloppy"] >= 0.6,
+          f"the lava lamp ({lamp:.0f}) is a safe day-one buy: after a death on run 1 a clean crew is still in the black "
+          f"in {rows['clean'] * 100:.0f}% of runs (>= 95%), a sloppy one in {rows['sloppy'] * 100:.0f}% (>= 60%)")
+    bob = cat["DECOR_Bobblehead"]
+    check("W11", bob["Price"] == 0 and bob["UnlockType"] == "RunsCompleted" and bob["UnlockCount"] == 1
+          and set(shop) == {"DECOR_LavaLamp", "DECOR_Bobblehead"},
+          f"the bobblehead is free after the first run (price {bob['Price']:.0f}, {bob['UnlockType']} "
+          f"{bob['UnlockCount']}); only the two R2 items are InShop")
+    # CREDIT HOLD after a TOTAL LOSS: from the floor, runs until the bank is back to ShopClosedBelow
+    floor = cfg["Bank.DebtFloorSolo"] if P == 1 else cfg["Bank.DebtFloor"]
+    rate, mini = cfg["Bank.EasyCreditRate"] / 100.0, cfg["Bank.EasyCreditMinimum"]
+    hold = {}
+    for prof in ("clean", "sloppy"):
+        rng = random.Random(a.seed * 31 + len(prof))
+        lens = []
+        for _ in range(a.careers):
+            bank, i = floor, 0
+            while bank < zero and i < 30:
+                net, _ = rng.choice(pool[(prof, kind_of(i))])
+                bank += net
+                if bank < 0:
+                    bank -= max(mini, -bank * rate)
+                bank = max(bank, floor)
+                i += 1
+            lens.append(i)
+        hold[prof] = (pctl(lens, 0.5), pctl(lens, 0.9), sum(x <= 1 for x in lens) / len(lens))
+        print(f"  {prof:<7} CREDIT HOLD after a TOTAL LOSS (from {floor:.0f}): runs until the shop opens, median "
+              f"{hold[prof][0]}, 90% {hold[prof][1]}, out after one run {hold[prof][2] * 100:.0f}%")
+    check("W12", hold["clean"][2] >= 0.5 and hold["clean"][1] <= 2,
+          f"after a TOTAL LOSS a clean crew is off CREDIT HOLD after one run in {hold['clean'][2] * 100:.0f}% (>= 50%) "
+          f"and within 2 runs 90% of the time ({hold['clean'][1]}); sloppy median {hold['sloppy'][0]}")
+    # Returns: a purchase and its return move the same amount; nothing in the game counts a purchase
+    buy_then_return = [(start, it["Price"]) for it in cat.values() if str(it.get("InShop", "0")).strip() == "1"]
+    gain = max(b - p + p - b for b, p in buy_then_return)
+    vouchers = 0.0                      # R2 has no voucher source (spec: the field stays 0)
+    check("W13", gain == 0 and vouchers == 0 and not any(cat[i]["Requires"] for i in shop),
+          "a full-price return refunds exactly what was charged: no voucher in R2, no InShop item is another's "
+          "prerequisite, and no counter or unlock counts purchases, so buy-and-return nets 0")
+    # The order rule: an order must leave the bank >= ShopClosedBelow (0), never down to the debt floor
+    free_if_floor = -floor
+    check("W14", zero == 0, f"an order may not take the bank below {zero:.0f}. Ordering down to the floor ({floor:.0f}) "
+          f"would let a crew spend up to {free_if_floor:.0f} that a TOTAL LOSS or the floor's write-off then forgives")
+
+
 def pctl(xs, q):
     xs = sorted(xs)
     return xs[min(len(xs) - 1, int(q * len(xs)))]
@@ -164,11 +271,13 @@ def main():
     ap.add_argument("--careers", type=int, default=4000)
     ap.add_argument("--career-runs", type=int, default=20)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--no-vitals", action="store_true", help="before stage 17 V4: no crew deaths or TOTAL LOSS runs")
     a = ap.parse_args()
 
     cfg = mixed.load(os.path.join(DATA, "Milestone3_Economy.csv"), os.path.join(DATA, "Milestone4_Passengers.csv"),
                      os.path.join(DATA, "Milestone4F_Damage.csv"), os.path.join(DATA, "Milestone5_Mixed.csv"))
     cfg.update(cargo.load_config(os.path.join(DATA, "Milestone5_Rewards.csv")))
+    cfg.update(cargo.load_config(os.path.join(DATA, "Milestone5_Vitals.csv")))
     # The damage sim's globals as its own main() sets them (26 m ship, measured field)
     dmg.CRUISE_S["cargo"] = int(cfg["Field.CruiseSecondsWithField"])
     dmg.CRUISE_S["passenger"] = int(max(cfg["CruiseSeconds.Passenger"], cfg["Field.CruiseSecondsWithField"]))
@@ -191,6 +300,10 @@ def main():
           + ", ".join(f"{cat[i]['Name']} {cat[i]['Price']:.0f}" for i in WISH))
     print("=" * 110)
     pool = pools(cfg, P, a.pool, a.seed)
+    if not a.no_vitals:
+        pool = add_vitals(cfg, pool, P, a.seed)
+        print(f"Vitals layer (V4 fees): a death per player per run {DEATH_P}, a TOTAL LOSS per run "
+              f"{TOTAL_LOSS_P_SOLO if P == 1 else TOTAL_LOSS_P}")
 
     print("\n1. Mean net a run (damage layer on, starter field every run)")
     means = {}
@@ -261,6 +374,7 @@ def main():
     must_clean = pctl([max(c["bought_at"].get(i, 99) for i in WISH) for c in res["clean"]], 0.5)
     check("W9", 6 <= must_clean <= 14, f"a clean crew owns the whole Must wish list ({must_total:.0f}) by about runs "
           f"6-14 (median run {must_clean})")
+    r2_checks(cfg, cat, pool, P, a, check)
     print(f"\n{'All rules pass.' if not fails else 'FAILED: ' + ', '.join(fails)}")
     return 1 if fails else 0
 

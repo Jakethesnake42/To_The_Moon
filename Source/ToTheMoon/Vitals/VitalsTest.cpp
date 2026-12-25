@@ -66,6 +66,30 @@ namespace TTMVitalsTestLocal
 	/** A measured rate must be within this of the expected one (per second). */
 	constexpr float VitalsTestRateTolerance = 0.05f;
 
+	/** The vitals row as BuildVitalsRow joins it, without the solo LIVES section (the host runs these checks solo, so the
+	 *  Lone Crew Policy's LIVES is always on; its own checks are in V3). False when nothing else is left. */
+	bool VitalsTestRowNoLives(const APawn* Pawn, bool bSeatedPilot, FString& OutLine, bool& bOutRed, bool& bOutDim)
+	{
+		TArray<FCrewVitalsRowSection> Sections;
+		OutLine.Reset();
+		if (!UCrewVitalsComponent::BuildVitalsRowSections(Pawn, bSeatedPilot, Sections, bOutRed, bOutDim))
+		{
+			return false;
+		}
+		TArray<FString> Texts;
+		bool bLivesOnly = true;
+		for (const FCrewVitalsRowSection& Section : Sections)
+		{
+			if (Section.PipsTotal == 0)
+			{
+				Texts.Add(Section.Text);
+				bLivesOnly = false;
+			}
+		}
+		OutLine = FString::Join(Texts, TEXT("  |  "));
+		return !bLivesOnly;
+	}
+
 	struct FVitalsTestRun
 	{
 		TWeakObjectPtr<UWorld> World;
@@ -237,9 +261,32 @@ namespace TTMVitalsTestLocal
 				Crew += Line.Amount;
 			}
 			const int32 Living = UCompanyComponent::CountLivingCrew(W);
-			OutParts = FString::Printf(TEXT("ledger %d + repairs %d + returned %d + crates %d + crew lines %d + %d living x 400"), Ledger, Repairs, Returned,
-				Crates, Crew, Living);
-			return Ledger + Repairs + Returned + Crates + Crew + Living * (PayTuning.CrewDeathFee + PayTuning.BodyNotRecoveredFee);
+			// Co-op: 400 a living crew member; solo: every life left (V4ExpectSoloLivingBill checks the numbers)
+			const int32 LivingBill = UCompanyComponent::EstimateLivingCrewBill(W, PayTuning);
+			OutParts = FString::Printf(TEXT("ledger %d + repairs %d + returned %d + crates %d + crew lines %d + %d living for %d"), Ledger, Repairs, Returned,
+				Crates, Crew, Living, LivingBill);
+			return Ledger + Repairs + Returned + Crates + Crew + LivingBill;
+		}
+
+		/** [Jake, 25 Dec 2026] the solo abandoned-flight bill charges every life left: 1,400 / 900 / 400 after 0 / 1 / 2 Lone
+		 *  Crew Policy uses (3 lives; the uses left x 500, then 400 for the last), and the crew total (the death lines plus
+		 *  that) stays 1,400 whatever the uses. */
+		void V4ExpectSoloLivingBill(UWorld* W, int32 Uses, int32 Expected)
+		{
+			const FPayoutTuning PayTuning;
+			const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(W);
+			const UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(W);
+			TArray<FRunMoneyLine> CrewLines;
+			UPayoutComponent::BuildCrewFeeLines(W, PayTuning, CrewLines);
+			int32 Crew = 0;
+			for (const FRunMoneyLine& Line : CrewLines)
+			{
+				Crew += Line.Amount;
+			}
+			const int32 Living = UCompanyComponent::EstimateLivingCrewBill(W, PayTuning);
+			Check(Records && Records->GetLoneCrewPolicyUses() == Uses && Loss && Loss->GetLoneCrewLivesLeft() == 3 - Uses && Living == Expected && Crew + Living == 1400,
+				FString::Printf(TEXT("V4: solo abandoned bill after %d use(s): living %d (expected %d), crew lines %d, total %d (1400), lives left %d"), Uses, Living,
+					Expected, Crew, Crew + Living, Loss ? Loss->GetLoneCrewLivesLeft() : -9));
 		}
 
 		/** One V3 step; returns the wait before the next (s), or -1 when done. */
@@ -299,8 +346,12 @@ namespace TTMVitalsTestLocal
 				Check(ULaunchSequenceComponent::IsShipInFlight(W) && Nav->GetNavMode() != EShipNavMode::Parked && Director->GetCurrentPhase() == EMissionPhase::Cruise,
 					FString::Printf(TEXT("V3: in flight (nav mode %d, phase %s)"), static_cast<int32>(Nav->GetNavMode()),
 						*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString()));
+				// [Jake, 25 Dec 2026] three solo lives: all three left before the first death
+				V4ExpectSoloLivingBill(W, 0, 1400);
 				// First solo death: Gibby's Lone Crew Policy
 				Vitals->ServerApplyHit(1000.0f, FName(TEXT("Debug")));
+				// Inside the delay the record is a policy use already: the bill does not move
+				V4ExpectSoloLivingBill(W, 1, 900);
 				int32 Connected = 0;
 				Check(Vitals->GetVitalState() == EVitalState::Dead && Records->IsLoneCrewPolicyUsed() && Loss->CountAliveCrew(nullptr, &Connected) == 0 && Connected == 1,
 					FString::Printf(TEXT("V3: solo death 1: dead, policy taken (%s)"), *Loss->Describe()));
@@ -316,6 +367,7 @@ namespace TTMVitalsTestLocal
 				Check(QuartersGap >= 0.0f && QuartersGap < 400.0f, FString::Printf(TEXT("V3: Lone Crew Policy: in the crew quarters (%.0f cm off)"), QuartersGap));
 				Check(Records->GetDeaths().Num() == 1 && Records->GetDeaths()[0].bLoneCrewPolicy && !Records->IsDeadThisMission(Records->GetDeaths()[0].NetId, Records->GetDeaths()[0].Name),
 					TEXT("V3: Lone Crew Policy: record flagged, not on the dead list"));
+				V4ExpectSoloLivingBill(W, 1, 900);
 				// V4: in flight the abandoned-flight bill is live (fees so far, the tow, 400 a crew member)
 				{
 					const FCompanyPendingFlight Pending = UCompanyComponent::BuildPendingFlight(W);
@@ -380,11 +432,39 @@ namespace TTMVitalsTestLocal
 			}
 			if (Step == 2)
 			{
-				// Review V3 (blocker, recount): dead and still in the body (inside the spectate delay), the all-dead wait running:
-				// a debug Revive resets that body, and the end of the wait recounts and cancels
+				// [Jake, 25 Dec 2026] the owner's row shows the lives left: LIVES 2, three pips
+				{
+					TArray<FCrewVitalsRowSection> Sections;
+					bool bRed = false, bDim = false;
+					UCrewVitalsComponent::BuildVitalsRowSections(V3Body.Get(), false, Sections, bRed, bDim);
+					const FCrewVitalsRowSection* Lives = Sections.FindByPredicate([](const FCrewVitalsRowSection& S) { return S.Text.StartsWith(TEXT("LIVES")); });
+					Check(Lives && Lives->Text == TEXT("LIVES 2") && Lives->PipsFilled == 2 && Lives->PipsTotal == 3,
+						FString::Printf(TEXT("V3: the vitals row shows the lives left (%s, pips %d of %d)"), Lives ? *Lives->Text : TEXT("none"),
+							Lives ? Lives->PipsFilled : -1, Lives ? Lives->PipsTotal : -1));
+				}
+				// Second solo death: the Lone Crew Policy again (the last spare), its own 500
 				Vitals->ServerApplyHit(1000.0f, FName(TEXT("Debug")));
-				Check(Vitals->GetVitalState() == EVitalState::Dead && PC->GetPawn() == V3Body.Get() && Loss->IsCrewLostWaitPending(),
-					FString::Printf(TEXT("V3: solo death 2: in the body, the all-dead wait running (%s)"), *Loss->Describe()));
+				Check(Vitals->GetVitalState() == EVitalState::Dead && !Loss->IsCrewLostWaitPending() && Records->GetLoneCrewPolicyUses() == 2,
+					FString::Printf(TEXT("V3: solo death 2: the policy again, no all-dead wait (%s)"), *Loss->Describe()));
+				Loss->TestFlushPending();
+				{
+					TArray<FRunMoneyLine> TwoLines;
+					UPayoutComponent::BuildCrewFeeLines(W, FPayoutTuning(), TwoLines);
+					int32 LoneCount = 0;
+					for (const FRunMoneyLine& Line : TwoLines)
+					{
+						LoneCount += Line.Reason.ToString().StartsWith(TEXT("Gibby's Lone Crew Policy: ")) && Line.Amount == 500 ? 1 : 0;
+					}
+					Check(PC->GetPawn() == V3Body.Get() && !Vitals->IsDown() && !Spectate->IsSpectating() && !PS->IsCrewDead() && LoneCount == 2 && TwoLines.Num() == 2,
+						FString::Printf(TEXT("V3: solo death 2: up again, two Lone Crew Policy lines of 500 (%d of %d lines)"), LoneCount, TwoLines.Num()));
+				}
+				V4ExpectSoloLivingBill(W, 2, 400);
+
+				// Review V3 (blocker, recount): death 3, the last life: dead and still in the body (inside the spectate delay),
+				// the all-dead wait running: a debug Revive resets that body, and the end of the wait recounts and cancels
+				Vitals->ServerApplyHit(1000.0f, FName(TEXT("Debug")));
+				Check(Vitals->GetVitalState() == EVitalState::Dead && PC->GetPawn() == V3Body.Get() && Loss->IsCrewLostWaitPending() && Records->GetLoneCrewPolicyUses() == 2,
+					FString::Printf(TEXT("V3: solo death 3: no policy left, in the body, the all-dead wait running (%s)"), *Loss->Describe()));
 				Check(Loss->ServerReviveSpectator(PC, TEXT("test revive in the delay")), TEXT("V3: revive inside the spectate delay"));
 				Check(PC->GetPawn() == V3Body.Get() && Vitals->GetVitalState() == EVitalState::Fine && !Spectate->IsSpectating() && !PS->IsCrewDead()
 					&& !Records->IsDeadThisMission(Records->GetDeaths().Last().NetId, Records->GetDeaths().Last().Name),
@@ -394,11 +474,11 @@ namespace TTMVitalsTestLocal
 					FString::Printf(TEXT("V3: the wait's end recounts: someone is alive, no CREW LOST (phase %s)"),
 						*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString()));
 
-				// Third solo death, then the last living crew member "leaves" (review V3 item 4): the all-dead end, mid-flight.
+				// Fourth solo death (the last life again, after the debug revive), then the last living crew member "leaves" (review V3 item 4): the all-dead end, mid-flight.
 				// The death's own wait is dropped first, so the leave has to start it.
 				Vitals->ServerApplyHit(1000.0f, FName(TEXT("Debug")));
 				Check(Vitals->GetVitalState() == EVitalState::Dead && Loss->Describe().Contains(TEXT("crew lost in")),
-					FString::Printf(TEXT("V3: solo death 3: the all-dead end pending (%s)"), *Loss->Describe()));
+					FString::Printf(TEXT("V3: solo death 4: the all-dead end pending (%s)"), *Loss->Describe()));
 				Loss->TestCancelCrewLostWait();
 				if (UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(W))
 				{
@@ -437,15 +517,16 @@ namespace TTMVitalsTestLocal
 				Records->BuildResultsLines(CrewLine, DeathLines);
 				Check(Summary && Summary->bBuilt && Summary->bCrewLost && Summary->bTowed && Summary->Rating == ECrewRating::SeeMe,
 					TEXT("V3: results: built, TOTAL LOSS, TOWED, SEE ME"));
-				// Deaths: the Lone Crew Policy one, the revived one, the last one; then the last leaver's line
-				Check(Summary && Summary->CrewLine == TEXT("Crew: 0 of 2 reported for duty") && Summary->CrewDeathLines.Num() == 4
-					&& Summary->CrewDeathLines[0].Contains(TEXT("Lone Crew Policy")) && Summary->CrewDeathLines[2].Contains(TEXT("deleted by management"))
-					&& Summary->CrewDeathLines[2].Contains(TEXT("Body"))
-					&& Summary->CrewDeathLines[3] == TEXT("Kit: the last one out didn't turn off the lights."),
+				// Deaths: the two Lone Crew Policy ones (each listed), the revived one, the last one; then the last leaver's line
+				Check(Summary && Summary->CrewLine == TEXT("Crew: 0 of 2 reported for duty") && Summary->CrewDeathLines.Num() == 5
+					&& Summary->CrewDeathLines[0].Contains(TEXT("Lone Crew Policy")) && Summary->CrewDeathLines[1].Contains(TEXT("Lone Crew Policy"))
+					&& Summary->CrewDeathLines[2].Contains(TEXT("Revived.")) && Summary->CrewDeathLines[3].Contains(TEXT("deleted by management"))
+					&& Summary->CrewDeathLines[3].Contains(TEXT("Body"))
+					&& Summary->CrewDeathLines[4] == TEXT("Kit: the last one out didn't turn off the lights."),
 					FString::Printf(TEXT("V3: CREW row \"%s\" | %s"), Summary ? *Summary->CrewLine : TEXT(""),
 						Summary ? *FString::Join(Summary->CrewDeathLines, TEXT(" | ")) : TEXT("")));
 				Check(Summary && Summary->CrewLine == CrewLine && Summary->CrewDeathLines == DeathLines, TEXT("V3: the CREW row builds the same text again"));
-				// V4: the TOTAL LOSS bill: the death lines (Lone Crew Policy 500; the revived and the last death 250 each, plus
+				// V4: the TOTAL LOSS bill: the death lines (Lone Crew Policy 500 each use; the revived and the last death 250 each, plus
 				// 150 where the body was not recovered; the last leaver 250 + 150), no bonus, no hazard pay, no emergency top-up
 				if (Summary)
 				{
@@ -470,7 +551,7 @@ namespace TTMVitalsTestLocal
 							Check(Fee.Category == EMissionFeeCategory::AirlockRecovery, FString::Printf(TEXT("V4: \"%s\" is under Accidents and recovery"), *Reason));
 						}
 					}
-					Check(LoneLines == 1 && LoneAmount == 500, FString::Printf(TEXT("V4: one Lone Crew Policy line of 500 (%d lines, %d)"), LoneLines, LoneAmount));
+					Check(LoneLines == 2 && LoneAmount == 1000, FString::Printf(TEXT("V4: two Lone Crew Policy lines of 500 (%d lines, %d)"), LoneLines, LoneAmount));
 					Check(DeathFeeLines == 3 && BodyLines >= 1 && bKitBody, FString::Printf(TEXT("V4: death lines 3 (%d), body lines %d, the last leaver's body line %d"),
 						DeathFeeLines, BodyLines, bKitBody ? 1 : 0));
 					Check(Summary->Bonuses.Num() == 0 && Summary->BonusTotal == 0 && Summary->HazardPay == 0 && TopUps == 0 && Summary->GrossPay == 0,
@@ -513,6 +594,10 @@ namespace TTMVitalsTestLocal
 				Check(!Director->IsCrewLost() && Director->GetCurrentPhase() != EMissionPhase::Payout && Records->GetDeaths().Num() == 0 && !Records->IsLoneCrewPolicyUsed(),
 					FString::Printf(TEXT("V3: MissionStart: crew lost, records and policy cleared (phase %s)"),
 						*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString()));
+				// [Jake, 25 Dec 2026] a new mission: all three lives back, the abandoned bill's 1,400 with no death yet
+				Check(Records->GetLoneCrewPolicyUses() == 0 && Loss->GetLoneCrewLivesLeft() == 3,
+					FString::Printf(TEXT("V3: MissionStart: policy uses 0, lives left %d of 3"), Loss->GetLoneCrewLivesLeft()));
+				V4ExpectSoloLivingBill(W, 0, 1400);
 				Check(!ULaunchSequenceComponent::IsShipInFlight(W) && !Launch->HasLiftedOff() && Launch->GetExterior() == EShipExterior::HomeDock,
 					FString::Printf(TEXT("V3: MissionStart: the ship is home (exterior %d)"), static_cast<int32>(Launch->GetExterior())));
 				Check(Nav->GetNavMode() == EShipNavMode::Parked && FMath::IsNearlyZero(Nav->GetRouteDistanceM(), 1.0f),
@@ -777,7 +862,7 @@ namespace TTMVitalsTestLocal
 			FString Row;
 			bool bRed = false;
 			bool bDim = false;
-			const bool bRow = UCrewVitalsComponent::BuildVitalsRow(Character, false, Row, bRed, bDim);
+			const bool bRow = VitalsTestRowNoLives(Character, false, Row, bRed, bDim);
 			Check(Vitals->GetWakePhase() == ECrewWakePhase::Woozy && FMath::IsNearlyEqual(TTMCrewBody::GetWoozyFactor(Character), T.WoozySpeedMultiplier, 0.02f)
 				&& !TTMCrewBody::IsInputLocked(Character), FString::Printf(TEXT("V2: woozy, factor %.2f"), TTMCrewBody::GetWoozyFactor(Character)));
 			Check(bRow && Row.StartsWith(TEXT("WOOZY")), FString::Printf(TEXT("V2: row \"%s\""), *Row));
@@ -922,7 +1007,7 @@ namespace TTMVitalsTestLocal
 			FString Row;
 			bool bRed = false;
 			bool bDim = false;
-			const bool bRow = UCrewVitalsComponent::BuildVitalsRow(Character, false, Row, bRed, bDim);
+			const bool bRow = VitalsTestRowNoLives(Character, false, Row, bRed, bDim);
 			Check(!bRow, FString::Printf(TEXT("blacked out: no row (\"%s\")"), *Row));
 			const FTTMAirReading Good = MakeReading(ETTMAirSpace::Fore, ETTMAirCondition::Good);
 			Vitals->TestSetAirOverride(&Good);
@@ -946,7 +1031,7 @@ namespace TTMVitalsTestLocal
 				Check(FMath::Abs(TankRate + T.GetSuitTankDrainPerSecond()) < 0.01f && After.Air >= 100.0f && After.Warmth >= 100.0f,
 					FString::Printf(TEXT("suited, hold vented: tank %+.3f%%/s (want %+.3f, 4 min), Air %.0f and Warmth %.0f held full"), TankRate,
 						-T.GetSuitTankDrainPerSecond(), After.Air, After.Warmth));
-				UCrewVitalsComponent::BuildVitalsRow(Character, false, Row, bRed, bDim);
+				VitalsTestRowNoLives(Character, false, Row, bRed, bDim);
 				Check(Row.StartsWith(TEXT("AIR 3:")) && Row.Contains(TEXT("|  hold vented")) && !bDim,
 					FString::Printf(TEXT("row feeding: \"%s\""), *Row));
 			}
@@ -956,11 +1041,11 @@ namespace TTMVitalsTestLocal
 				const float TankBefore = ViewOf(Vitals).SuitTank;
 				StepSeconds(Vitals, 2.0f);
 				Check(FMath::IsNearlyEqual(ViewOf(Vitals).SuitTank, TankBefore, 0.01f), TEXT("suited, good air: tank unused"));
-				const bool bShown = UCrewVitalsComponent::BuildVitalsRow(Character, false, Row, bRed, bDim);
+				const bool bShown = VitalsTestRowNoLives(Character, false, Row, bRed, bDim);
 				FString PilotRow;
 				bool bPilotRed = false;
 				bool bPilotDim = false;
-				const bool bPilotShown = UCrewVitalsComponent::BuildVitalsRow(Character, true, PilotRow, bPilotRed, bPilotDim);
+				const bool bPilotShown = VitalsTestRowNoLives(Character, true, PilotRow, bPilotRed, bPilotDim);
 				Check(bShown && bDim && !bRed && Row.StartsWith(TEXT("AIR ")) && !Row.Contains(TEXT("|")) && !bPilotShown,
 					FString::Printf(TEXT("row suited in good air: \"%s\" dim %d; seated pilot hidden %d"), *Row, bDim ? 1 : 0, bPilotShown ? 0 : 1));
 			}
@@ -990,7 +1075,7 @@ namespace TTMVitalsTestLocal
 					&& After.Warmth >= 100.0f,
 					FString::Printf(TEXT("suited, tank empty: Air %+.2f/s (want %+.2f), Warmth %.0f"), After.Air - Before.Air,
 						-T.SuitEmptyAirDrainPerSecond, After.Warmth));
-				UCrewVitalsComponent::BuildVitalsRow(Character, false, Row, bRed, bDim);
+				VitalsTestRowNoLives(Character, false, Row, bRed, bDim);
 				Check(Row.StartsWith(TEXT("AIR 0:")) && Row.Contains(TEXT("outside")), FString::Printf(TEXT("row tank empty: \"%s\""), *Row));
 				// Low holds through the tank running dry (Air still above 30): no flicker to Fine
 				Check(After.Air > T.LowVitalBelow && Vitals->GetVitalState() == EVitalState::Low,
@@ -1001,12 +1086,12 @@ namespace TTMVitalsTestLocal
 			Vitals->ServerSetVital(TEXT("Air"), 40.0f);
 			Vitals->TestStep(0.1f);
 			{
-				const bool bShown = UCrewVitalsComponent::BuildVitalsRow(Character, false, Row, bRed, bDim);
+				const bool bShown = VitalsTestRowNoLives(Character, false, Row, bRed, bDim);
 				Check(bShown && Row.StartsWith(TEXT("AIR 4")) && !Row.Contains(TEXT(":")) && !bDim && Vitals->GetVitalState() == EVitalState::Fine,
 					FString::Printf(TEXT("tank empty in good air, refilling: \"%s\", state %d"), *Row, static_cast<int32>(Vitals->GetVitalState())));
 				StepSeconds(Vitals, 4.0f);
 				FString FullRow;
-				const bool bFullShown = UCrewVitalsComponent::BuildVitalsRow(Character, false, FullRow, bRed, bDim);
+				const bool bFullShown = VitalsTestRowNoLives(Character, false, FullRow, bRed, bDim);
 				Check(!bFullShown, FString::Printf(TEXT("tank empty in good air, Air full: row hidden (\"%s\")"), bFullShown ? *FullRow : TEXT("")));
 			}
 
