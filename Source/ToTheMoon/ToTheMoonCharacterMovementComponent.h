@@ -1369,4 +1369,10 @@ private:
 	float ClientCorrectionMaxCm = 0.f;
 	/** Last seen (to log transitions once per machine). */
 	uint8 CrewLastSeenState = 0;
+	/** V3 (re-possess at MissionStart, unpossess when spectating starts): the controller and local control seen last tick.
+	 *  A change resets this machine's crew-body move state (UpdateCrewControlChange, before each tick's move). */
+	TWeakObjectPtr<AController> CrewLastController;
+	bool bCrewWasLocallyControlled = false;
+	bool bCrewControlSeen = false;
+	void UpdateCrewControlChange();
 };

@@ -1315,6 +1315,7 @@ void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevel
 	ServerTrackSuit();
 	ServerUpdateEvaTow();
 	ServerUpdateLeadDrag();
+	UpdateCrewControlChange();	// V3: a re-possess or an unpossess resets the crew-body move state before this tick's move
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	TrackServerLocation();	// based movement (standing on a moving crate) moves it inside the tick
 	UpdateClientCrateStandIgnores();

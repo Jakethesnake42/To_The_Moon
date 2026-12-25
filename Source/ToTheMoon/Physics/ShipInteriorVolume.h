@@ -421,6 +421,21 @@ public:
 	FVector GetActiveNavFeltPush() const;
 	float GetNavFeltSlideFactor() const;
 
+	// ---- Stage 17 V3: the ship comes to rest (physics-netcode) ----
+
+	/** Server: the ship stops being felt, with no jolt (V3 all-dead end; UShipNavComponent starts it by itself on any jump
+	 *  to a docked phase out of flight, the F7D.5b berth refusal included). For Seconds (<= 0: CalmSeconds), extending a
+	 *  calm already running: every KickAllLoose / KickAllLooseAs, OnShipMotionImpulse (so no limp body, passenger or crate
+	 *  is shoved) and camera jolt is dropped (one log line counts them); a running launch shake or docking brake stops;
+	 *  the nav felt push fades out over CalmFadeSeconds; loose bodies and limp crew bodies (no controller) faster than
+	 *  CalmMaxSpeedCmS are eased down to it (never sped up). The door draft is left alone (it is not ship motion). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
+	void BeginShipCalm(float Seconds, FName Why);
+
+	/** Server: the calm is running. */
+	UFUNCTION(BlueprintPure, Category="Ship")
+	bool IsShipCalm() const;
+
 	/** Centre of the volume's aft face (debug draft doorway). */
 	FVector GetAftFaceCentre() const;
 
@@ -528,6 +543,27 @@ protected:
 	 *  through (also caught when it leaves the volume through static geometry). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety", meta=(ClampMin="0", EditCondition="bLooseBodyGuard"))
 	float BelowFloorRescueCm = 100.f;
+
+	/** V3 calm (BeginShipCalm): how long it lasts when the caller gives no time (s). Covers the jump, the docked snap
+	 *  and bodies settling. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Calm", meta=(ClampMin="0.5", UIMax="15"))
+	float CalmSeconds = 4.f;
+
+	/** V3 calm: the nav felt push (bank tilt, throttle) fades to nothing over this long (s), so sliding crates ease off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Calm", meta=(ClampMin="0", UIMax="3"))
+	float CalmFadeSeconds = 1.f;
+
+	/** V3 calm: loose bodies and limp crew faster than this (cm/s) are eased down to it. 0 = no speed cap. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Calm", meta=(ClampMin="0", UIMax="600"))
+	float CalmMaxSpeedCmS = 150.f;
+
+	/** V3 calm: the speed above the cap halves about every this long (s); small = a firmer stop, never a snap. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Calm", meta=(ClampMin="0.02", UIMax="1"))
+	float CalmEaseSeconds = 0.2f;
+
+	/** V3 calm: spin faster than this (deg/s) is eased down the same way. 0 = no spin cap. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Calm", meta=(ClampMin="0", UIMax="720"))
+	float CalmMaxSpinDegS = 180.f;
 
 	/** Camera shake played on each local player (cosmetic). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Camera")
@@ -685,6 +721,21 @@ private:
 	int32 NavFeltPushedBodies = 0;
 	int32 NavFeltPeakBodies = 0;
 	bool bNavFeltWasActive = false;
+
+	// ---- V3 calm (server) ----
+
+	/** Motion clock: when the calm started and ends (-1 = none). */
+	double CalmStartTime = -1000.0;
+	double CalmUntilTime = -1.0;
+	/** What the calm dropped and eased (logged when it ends). */
+	int32 CalmDroppedKicks = 0;
+	int32 CalmDroppedImpulses = 0;
+	int32 CalmDroppedJolts = 0;
+	int32 CalmEasedBodies = 0;
+	float CalmFastestCmS = 0.f;
+	FName CalmWhy = NAME_None;
+	/** Server tick: ease fast bodies and limp crew while the calm runs; log its end once. */
+	void ServerTickCalm(float DeltaSeconds, double Now);
 
 	// ---- F2 scripted full roll (every machine) ----
 

@@ -813,6 +813,92 @@ void UToTheMoonCharacterMovementComponent::OnRep_CrewBody()
 	UpdateCrewBodyLocal(0.0f);
 }
 
+void UToTheMoonCharacterMovementComponent::UpdateCrewControlChange()
+{
+	if (!CharacterOwner)
+	{
+		return;
+	}
+	AController* Controller = CharacterOwner->GetController();
+	const bool bLocal = CharacterOwner->IsLocallyControlled();
+	if (bCrewControlSeen && Controller == CrewLastController.Get() && bLocal == bCrewWasLocallyControlled)
+	{
+		return;
+	}
+	const bool bFirst = !bCrewControlSeen;
+	const bool bGained = Controller != nullptr && CrewLastController.Get() != Controller;
+	const bool bWasLocal = bCrewWasLocallyControlled;
+	bCrewControlSeen = true;
+	CrewLastController = Controller;
+	bCrewWasLocallyControlled = bLocal;
+	if (bFirst)
+	{
+		return;	// the pawn's first tick: nothing old to clear
+	}
+
+	const TTMCrewBody::EBodyState State = GetCrewBodyState();
+	const bool bNormal = State == TTMCrewBody::EBodyState::Normal;
+	const bool bCarried = GetCrewCarrierHere() != nullptr;
+
+	// Every machine: nothing of the old owner's move history may judge the new owner's moves. The crouch ring and the
+	// carry-end window are keyed by the old client's timestamps (a fresh client starts its clock again)
+	for (int32 Index = 0; Index < CrewMoveCrouchRing; ++Index)
+	{
+		CrewMoveCrouchStamp[Index] = 0.0f;
+		CrewMoveCrouched[Index] = false;
+	}
+	CrewMoveCrouchNext = 0;
+	CrewCarryEndIgnoreUntil = 0.0;
+	CrewEndedCarrier.Reset();
+	if (bNormal)
+	{
+		CrewLimpMoveSeconds = 0.0f;
+		bCrewLimpCrouch = false;
+	}
+	PullLocalCrewBodyState();
+	if (bCrewYawLocked && !bCarried)
+	{
+		SetCrewCarryYawLock(false);
+	}
+
+	if (CharacterOwner->HasAuthority())
+	{
+		// The no-controller rule is only for bodies (V2 sets it when the body goes down); a controlled, standing pawn is
+		// back to the engine default. A body reset at MissionStart is still and standing: the new owner's client starts from
+		// zero speed (ACharacter::PawnClientRestart), so the server does too, or the first move is corrected
+		bRunPhysicsWithNoController = Controller == nullptr || !bNormal;
+		if (bGained && bNormal && !bCarried)
+		{
+			StopMovementImmediately();
+		}
+	}
+	if (bLocal && !bWasLocal && !bCrewRagdollOn)
+	{
+		// This machine now owns the pawn (a re-possess): no smoothing offset left on the mesh from its time as a simulated
+		// proxy (an owner never smooths its own mesh, so it would stay), and the camera back on its socket
+		if (USkeletalMeshComponent* Mesh = CharacterOwner->GetMesh())
+		{
+			Mesh->SetRelativeLocationAndRotation(CharacterOwner->GetBaseTranslationOffset(), CharacterOwner->GetBaseRotationOffset());
+		}
+		ReleaseCrewCamera();
+	}
+	else if (!bLocal && bWasLocal)
+	{
+		// Lost (spectating starts): the old saved moves go; the smoothing data comes back fresh for the simulated proxy
+		if (!CharacterOwner->HasAuthority())
+		{
+			ResetPredictionData_Client();
+		}
+		if (!bCrewRagdollOn)
+		{
+			ReleaseCrewCamera();
+		}
+	}
+	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s control changed here (role %d): %s, %s; move state reset (%s%s)."),
+		*GetNameSafe(CharacterOwner), static_cast<int32>(CharacterOwner->GetLocalRole()), Controller ? *GetNameSafe(Controller) : TEXT("no controller"),
+		bLocal ? TEXT("local") : TEXT("not local"), TTMCrewBody::BodyStateName(State), bCarried ? TEXT(", carried") : TEXT(""));
+}
+
 void UToTheMoonCharacterMovementComponent::UpdateCrewBodyLocal(float DeltaTime)
 {
 	if (!CharacterOwner)
