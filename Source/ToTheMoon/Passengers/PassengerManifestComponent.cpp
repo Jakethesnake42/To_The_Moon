@@ -36,6 +36,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "Physics/CrewBodyBridge.h"
 
 #define LOCTEXT_NAMESPACE "PassengerManifest"
 
@@ -1752,7 +1753,8 @@ void UPassengerManifestComponent::HandlePassengerAction(APlayerController* User,
 		return;
 	}
 	const UGrabberComponent* Grabber = Crew->FindComponentByClass<UGrabberComponent>();
-	if (Grabber && Grabber->IsHolding())
+	// Stage 17 V2.6: a crewmate over the shoulder fills the hands too (taking a hand would swap the carry's x0.5 for Leading)
+	if ((Grabber && Grabber->IsHolding()) || TTMCrewBody::GetCarriedCrew(Cast<ACharacter>(Crew)))
 	{
 		ReplyToUser(User, TEXT("Your hands are full."));
 		return;
@@ -1888,6 +1890,30 @@ void UPassengerManifestComponent::ReleaseLead(APassengerCharacter* Passenger, bo
 		return;
 	}
 	SitNearbyOrResume(Passenger);
+}
+
+int32 UPassengerManifestComponent::ServerCrewLetGo(APawn* Crew, const TCHAR* Why)
+{
+	if (!HasServerAuthority() || !Crew)
+	{
+		return 0;
+	}
+	int32 Count = 0;
+	if (APassengerCharacter* Led = FindLedBy(Crew))
+	{
+		ReleaseLead(Led, true);
+		++Count;
+	}
+	if (APassengerCharacter* Carried = FindCarriedBy(Crew))
+	{
+		PutDown(Carried, Crew);
+		++Count;
+	}
+	if (Count > 0)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("%s let go of %d passenger(s) (%s)."), *GetNameSafe(Crew), Count, Why ? Why : TEXT(""));
+	}
+	return Count;
 }
 
 void UPassengerManifestComponent::PutDown(APassengerCharacter* Passenger, APawn* Carrier)

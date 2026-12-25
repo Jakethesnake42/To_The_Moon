@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Flight/CrewJumpSeat.h"
+#include "Physics/CrewBodyBridge.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Flight/ShipNavComponent.h"
 #include "Damage/ShipDamageComponent.h"
@@ -259,6 +260,12 @@ bool ACrewJumpSeat::CanStartUse(APlayerController* User, FText& OutRefusal) cons
 			OutRefusal = LOCTEXT("RefuseLeading", "[Ship] CREW ONLY: passengers ride in the cabin seats. Let go of them first.");
 			return false;
 		}
+	}
+	// Stage 17 V2.6: a crewmate over the shoulder
+	if (TTMCrewBody::GetCarriedCrew(Cast<ACharacter>(Pawn)))
+	{
+		OutRefusal = LOCTEXT("RefuseCarryingCrew", "[Ship] Set your crewmate down before you strap in.");
+		return false;
 	}
 	if (const AToTheMoonCharacter* Character = Cast<AToTheMoonCharacter>(Pawn))
 	{

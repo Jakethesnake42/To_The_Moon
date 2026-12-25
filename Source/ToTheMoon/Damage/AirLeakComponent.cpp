@@ -30,6 +30,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
+#include "Vitals/CrewVitalsComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "HAL/IConsoleManager.h"
 #include "Net/UnrealNetwork.h"
@@ -1373,7 +1374,9 @@ void UAirLeakComponent::ServerUpdateCorks(double Now)
 		{
 			ServerReleasePlug(Zone, false, TEXT("cork turned off"));
 		}
-		else if (!Character || !IsValid(Character) || !Character->IsPlayerControlled())
+		// Stage 17 V2 (Should): a cork that blacks out or dies stays a cork while the body stays within reach, with or
+		// without a controller (V3 unpossesses the dead)
+		else if (!Character || !IsValid(Character) || (!Character->IsPlayerControlled() && !UCrewVitalsComponent::IsDown(Character)))
 		{
 			ServerReleasePlug(Zone, false, TEXT("left"));
 		}

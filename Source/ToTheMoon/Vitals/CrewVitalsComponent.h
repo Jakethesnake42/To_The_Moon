@@ -6,6 +6,7 @@
 #include "Components/ActorComponent.h"
 #include "Mission/MissionTypes.h"
 #include "Vitals/CrewVitalsTypes.h"
+#include "Physics/CrewBodyBridge.h"
 #include "CrewVitalsComponent.generated.h"
 
 class APawn;
@@ -24,6 +25,15 @@ class APlayerController;
  *  air changes and at least once a second, so the owner's HUD counts down smoothly. State (everyone). OutsideTankStep
  *  (everyone, Should): an outside crew member's tank time in 10 s steps, for the pilot's CREW OUTSIDE line.
  *  Nothing in the movement or its prediction changes.
+ *
+ *  Stage 17 V2 (Docs/Vitals_Plan.md "V2: blackout, revive, death"), server: Air or Warmth at 0 with drains on blacks
+ *  them out (the V2.2 side effects through each system's own server path, then TTMCrewBody::SetLimp). The blackout clock
+ *  (BlackoutSeconds) runs except while a rescue is in progress (cranked, towed, on the ring, carried), capped at
+ *  BlackoutPauseCapSeconds stopped; Air and Warmth both at WakeThreshold wake them (Waking 2 s, Woozy 3 s); the clock at
+ *  0, or Health at 0 from any state, kills. The tug pickup and the drain gate turning off lift a blacked-out person to
+ *  the wake floor; a full air canister gives CanisterFloor. Dead: nothing steps, the body stays limp until MissionStart
+ *  (OnMissionStarting, before the built set-downs) brings everyone back. PublicNet (everyone) carries the clock and the
+ *  phase, never a vital value.
  */
 UCLASS(ClassGroup = (Vitals), meta = (BlueprintSpawnableComponent))
 class TOTHEMOON_API UCrewVitalsComponent : public UActorComponent
@@ -47,8 +57,30 @@ public:
 
 	// ---- Any side ----
 
-	/** Everyone: Fine / Low (V1). */
+	/** Everyone: Fine, Low, BlackedOut, Dead. */
 	EVitalState GetVitalState() const { return State; }
+
+	/** Everyone: blacked out or dead. */
+	bool IsDown() const { return State == EVitalState::BlackedOut || State == EVitalState::Dead; }
+	static bool IsDown(const AActor* Character);
+
+	/** Everyone (V2): the public struct. */
+	const FCrewVitalsPublicNet& GetPublicNet() const { return PublicNet; }
+
+	/** Everyone: blacked out, the clock's seconds left now (counted forward from the sample unless stopped). */
+	bool GetBlackoutSecondsLeft(float& OutSeconds, bool& bOutStopped) const;
+
+	/** Everyone: the wake phase now (Waking, Woozy) or None. */
+	ECrewWakePhase GetWakePhase() const { return PublicNet.Phase; }
+
+	/** Everyone: the player's name, kept on the body after the controller goes (BodyUnpossess, a leave). */
+	FString GetCrewName() const;
+
+	/** Everyone: "Zib is blacked out (0:09)", "Zib (deceased)"; empty when not down. */
+	FString BuildDownLabel() const;
+
+	/** Everyone: the pilot line's tag: ", BLACKED OUT 0:09", ", DECEASED"; empty when not down. */
+	FString BuildPilotTag() const;
 
 	/** The server's live values, or on the owning client the replicated sample counted forward to now. False on another
 	 *  player's machine (the values are owner-only). */
@@ -79,8 +111,30 @@ public:
 	/** The suit locker: the air tank full. */
 	void ServerFillSuitTank(const TCHAR* Why);
 
-	/** Everyone full and Fine, the tank full (MissionStart; also the debug). */
-	void ServerResetToFull(const TCHAR* Why);
+	/** Everyone full and Fine, the tank full (MissionStart; also the debug). V2: also back from a blackout or death
+	 *  (limp off, carry and woozy cleared), moved to the crew quarters if bMoveIfDown and they were down. */
+	void ServerResetToFull(const TCHAR* Why, bool bMoveIfDown = false);
+
+	/** V2: black out now (the debug Blackout; also the step's own rule). False when already down. */
+	bool ServerBlackOut(ECrewDeathCause Cause, const TCHAR* Why);
+
+	/** V2: die now (the clock ran out, Health 0, debug). False when already dead. */
+	bool ServerDie(ECrewDeathCause Cause, const TCHAR* Why);
+
+	/** V2 debug Revive: Air and Warmth 100, Health at least 25, up at once (no woozy). False when not down. */
+	bool ServerRevive(const TCHAR* Why);
+
+	/** V2.4: the Gopher Recovery Tug set this person down (UOutsideStateComponent::ServerTugPickup calls it, the immediate
+	 *  tug too): a blacked-out person's Air and Warmth to at least TugWakeFloor. */
+	void ServerOnTugPickup();
+
+	/** V2: a full air canister from By: Air and Warmth to at least CanisterFloor, a suit tank +CanisterSuitTankAdd. Only
+	 *  while blacked out (false otherwise). */
+	bool ServerGiveCanister(const APawn* By);
+
+	/** V2, any side: is a rescue holding this blacked-out person's clock (server state: the crank, the arrival reel-in,
+	 *  the tow, the life ring, a carry)? Out: a short "what" for the debug. */
+	bool IsRescueInProgress(FString* OutWhat = nullptr) const;
 
 	/** Debug VitalsGod: no drain for anyone on this server, in this world only (a new PIE session or map starts with it
 	 *  off). */
@@ -98,7 +152,12 @@ public:
 	void TestSetAirOverride(const FTTMAirReading* Reading);
 	void TestStep(float DeltaSeconds) { ServerStep(DeltaSeconds); }
 
-	/** Server, the debug commands (Vitals, VitalsSet, SuitAir, VitalsGod): the reply lines. */
+	/** Server, tests: the blackout clock's exact seconds left and stopped time (the public sample is time-gated). */
+	float TestGetBlackoutLeft() const { return BlackoutLeft; }
+	float TestGetBlackoutPaused() const { return BlackoutPaused; }
+
+	/** Server, the debug commands (Vitals, VitalsSet, SuitAir, VitalsGod; V2: Blackout, Kill, Revive, Hurt, BodyUnpossess):
+	 *  the reply lines. */
 	static void RunDebugCommand(APlayerController* PC, const FString& Command, const FString& Args, TArray<FString>& OutLines);
 
 protected:
@@ -113,6 +172,14 @@ protected:
 	UPROPERTY(Replicated)
 	uint8 OutsideTankStep = 255;
 
+	/** V2, everyone: the blackout clock and the wake phase (no vital values). */
+	UPROPERTY(Replicated)
+	FCrewVitalsPublicNet PublicNet;
+
+	/** V2, everyone: the player's name, kept on the body (the label still reads it after BodyUnpossess or a leave). */
+	UPROPERTY(Replicated)
+	FString CrewName;
+
 private:
 
 	void ServerStep(float DeltaSeconds);
@@ -123,6 +190,23 @@ private:
 
 	UFUNCTION()
 	void HandleMissionStarted(EMissionRunType RunType);
+
+	/** V2: the director's native OnMissionStarting (before every OnMissionStarted handler, so the limp mode is off
+	 *  before the airlock's set-down teleports anyone). */
+	void HandleMissionStarting();
+
+	// V2 server pieces
+	void ServerKnockoutEffects(const TCHAR* Why);
+	void ServerStepDown(float DeltaSeconds, const FTTMAirReading& Reading);
+	void ServerStartWake(bool bInstant, const TCHAR* Why);
+	void ServerStepWakePhase(float DeltaSeconds);
+	void SendPublicSample(bool bForce);
+	void CacheIdentity();
+
+	/** V2: OnCrewCarryEnded (this pawn the carrier): a body set down at the rear door plane gets the carrier's hint. */
+	void HandleCrewCarryEnded(ACharacter* Carrier, ACharacter* Body, TTMCrewBody::ECarryEnd How);
+	FDelegateHandle CrewCarryEndedHandle;
+	EVitalState ComputeV1State(const FTTMAirReading& Reading, bool bSuited, bool bDrainsOn) const;
 
 	// Server values
 	float Air = 100.0f;
@@ -143,4 +227,27 @@ private:
 	bool bMissionBound = false;
 	bool bTestAirOverride = false;
 	FTTMAirReading TestAirOverride;
+
+	// V2 server state
+	/** The air at the blackout (the death record's where and why; a death from Fine records the air at death). */
+	FTTMAirReading BlackoutReading;
+	/** The air reading now (the test override, else the real one). */
+	FTTMAirReading ReadAirNow() const;
+	float BlackoutLeft = 0.0f;
+	float BlackoutPaused = 0.0f;
+	bool bClockStopped = false;
+	ECrewDeathCause BlackoutCause = ECrewDeathCause::None;
+	ECrewWakePhase Phase = ECrewWakePhase::None;
+	float PhaseLeft = 0.0f;
+	ECrewDeathCause DeathCause = ECrewDeathCause::None;
+	FName LastHitCause;
+	double StateStartServerTime = 0.0;
+	double LastPublicSentAt = -1000.0;
+	/** The death record index on UCrewVitalsRecords (recovered flag), INDEX_NONE before a death. */
+	int32 DeathRecordIndex = INDEX_NONE;
+	bool bMissionStartingBound = false;
+	FDelegateHandle MissionStartingHandle;
+	/** Cached for the records when the pawn goes (the player state may be gone by EndPlay). */
+	FString CachedNetId;
+	FString CachedName;
 };

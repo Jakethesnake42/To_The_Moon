@@ -136,6 +136,11 @@ UToTheMoonCharacterMovementComponent::UToTheMoonCharacterMovementComponent(const
 void UToTheMoonCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	// Stage 17 V2 crew body: everyone (the limp look, the carry, the woozy prediction)
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, ReplicatedCrewBodyState);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, ReplicatedCrewWoozyQ);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, ReplicatedCrewCarrier);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, ReplicatedCarriedCrew);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedPassengerCarryMode, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedPassengerDragScale, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedShove, COND_OwnerOnly);
@@ -175,8 +180,9 @@ float UToTheMoonCharacterMovementComponent::GetMaxSpeed() const
 	case MOVE_NavWalking:
 	case MOVE_Falling:
 		// F6a: x0.8 in a suit (the move's suited flag, so it is predicted)
+		// V2: woozy x0.5 (the move's factor, so it is predicted)
 		return Base * GetCarrySpeedMultiplier() * GetPassengerSpeedMultiplier(ToTheMoonMovementLocal::TTMMovePassengerModeFromByte(PassengerMoveMode))
-			* FEvaMovementSim::GetWalkSpeedMultiplier(*this);
+			* FEvaMovementSim::GetWalkSpeedMultiplier(*this) * GetCrewMoveWoozy();
 	default:
 		return Base;
 	}
@@ -209,10 +215,12 @@ void UToTheMoonCharacterMovementComponent::ControlledCharacterMove(const FVector
 {
 	// New local move (client or listen host): use the current, possibly predicted, carry state. The saved move
 	// captures it in SetMoveFor and replays restore it in PrepMoveFor.
-	if (CharacterOwner && CharacterOwner->IsLocallyControlled())
+	// (V2: also a crew body with no controller, which the server moves through here with bRunPhysicsWithNoController)
+	if (CharacterOwner && (CharacterOwner->IsLocallyControlled() || (!CharacterOwner->GetController() && CharacterOwner->HasAuthority())))
 	{
 		PullLocalCarryState();
 		PullLocalRollState();
+		PullLocalCrewBodyState();
 		PullLocalEvaState();
 		PullLocalEvaJetState();
 		PullLocalPeopleState();
@@ -380,6 +388,20 @@ void UToTheMoonCharacterMovementComponent::CalcVelocity(float DeltaTime, float F
 	{
 		Friction *= ShoveSlideFrictionScale;
 	}
+	else if ((CrewMoveBits & TTMCrewMoveBit::Limp) != 0)
+	{
+		if (CrewLimpMoveSeconds < LimpStopSeconds)
+		{
+			// V2: the blackout stops the walker where it dropped
+			BrakingDeceleration = FMath::Max(BrakingDeceleration, LimpStopDecelerationCmS2);
+		}
+		else
+		{
+			// V2: a limp body slides like a loose body
+			Friction *= LimpFrictionScale;
+			BrakingDeceleration = FMath::Min(BrakingDeceleration, LimpBrakingDecelerationCmS2);
+		}
+	}
 	Super::CalcVelocity(DeltaTime, Friction, bFluid, BrakingDeceleration);
 }
 
@@ -390,12 +412,36 @@ void UToTheMoonCharacterMovementComponent::ApplyVelocityBraking(float DeltaTime,
 		Super::ApplyVelocityBraking(DeltaTime, 0.f, ShoveSlideDecelerationCmS2);
 		return;
 	}
+	if ((CrewMoveBits & TTMCrewMoveBit::Limp) != 0)
+	{
+		if (CrewLimpMoveSeconds < LimpStopSeconds)
+		{
+			Super::ApplyVelocityBraking(DeltaTime, Friction, FMath::Max(BrakingDeceleration, LimpStopDecelerationCmS2));
+		}
+		else
+		{
+			Super::ApplyVelocityBraking(DeltaTime, Friction * LimpFrictionScale, FMath::Min(BrakingDeceleration, LimpBrakingDecelerationCmS2));
+		}
+		return;
+	}
 	Super::ApplyVelocityBraking(DeltaTime, Friction, BrakingDeceleration);
+}
+
+void UToTheMoonCharacterMovementComponent::ProcessLanded(const FHitResult& Hit, float RemainingTime, int32 Iterations)
+{
+	// V2: a limp body lands like a sack (the stop window again, so a toss ends about where it lands, no long slide)
+	if (bLimpLandingStops && (CrewMoveBits & TTMCrewMoveBit::Limp) != 0 && !IsShoveSliding())
+	{
+		CrewLimpMoveSeconds = 0.f;
+	}
+	Super::ProcessLanded(Hit, RemainingTime, Iterations);
 }
 
 void UToTheMoonCharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
 {
 	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
+	// V2: the limp clock of the move (the blackout stop window), replayed from the saved move
+	CrewLimpMoveSeconds = (CrewMoveBits & TTMCrewMoveBit::Limp) != 0 ? FMath::Min(CrewLimpMoveSeconds + DeltaSeconds, 60.f) : 0.f;
 	if (ShoveSlideRemaining > 0.f)
 	{
 		ShoveSlideRemaining = FMath::Max(0.f, ShoveSlideRemaining - DeltaSeconds);
@@ -477,11 +523,15 @@ bool UToTheMoonCharacterMovementComponent::IsCorkedInHole() const
 
 bool UToTheMoonCharacterMovementComponent::CanAttemptJump() const
 {
-	return !IsCorkedInHole() && (PeopleMoveFlags & TTMPeopleMoveFlag::All) == 0 && Super::CanAttemptJump();
+	// V2: no jump limp, waking or woozy
+	return !IsCorkedInHole() && (PeopleMoveFlags & TTMPeopleMoveFlag::All) == 0 && CrewMoveBits == 0 && CrewMoveWoozyQ == 255
+		&& Super::CanAttemptJump();
 }
 
 void UToTheMoonCharacterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSeconds)
 {
+	// V2: a limp body presses nothing (no jump, no puff) and lies down (crouch height) inside (Physics/CrewBody.cpp)
+	ApplyCrewMoveBeforeState();
 	Super::UpdateCharacterStateBeforeMovement(DeltaSeconds);
 
 	// F5c: the move that carries a Jump press (the client's move replayed here, or the host's own) starts the cork's
@@ -549,7 +599,8 @@ FVector UToTheMoonCharacterMovementComponent::ScaleInputAcceleration(const FVect
 	{
 		return FVector::ZeroVector;
 	}
-	const FVector Scaled = Super::ScaleInputAcceleration(InputAcceleration);
+	// V2: a limp body takes no input (the felt drift below still slides it)
+	const FVector Scaled = IsCrewMoveLocked() ? FVector::ZeroVector : Super::ScaleInputAcceleration(InputAcceleration);
 
 	// F6a: outside, the input is only the rail controls (no drift, no recoil: the EVA modes have their own felt push)
 	if (IsOutside())
@@ -747,6 +798,9 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 		// Passenger carry mode: the client's, if allowed (else the server's)
 		ServerResolveClientPassengerMode(CarryData ? CarryData->PassengerMode : static_cast<uint8>(ReplicatedPassengerCarryMode));
 
+		// V2 crew body: limp (no input) and woozy, the client's within the grace (before the EVA inputs, which it masks)
+		ServerResolveClientCrewBody(CarryData);
+
 		// F2 scripted roll: the client's gravity angle, if close to the server's
 		ServerResolveClientRoll(CarryData ? CarryData->bRollActive : false, CarryData ? CarryData->RollQ : 0);
 
@@ -790,8 +844,16 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 				CarrySpeedQ = QuantizeCarrySpeed(Multiplier);
 			}
 		}
+		// V2: a limp body takes no input (whatever the move says; the drift of the felt push is lost for that move)
+		if (IsCrewMoveLocked())
+		{
+			Super::MoveAutonomous(ClientTimeStamp, DeltaTime, CompressedFlags, FVector::ZeroVector);
+			ServerRecordCrewMoveCrouch(ClientTimeStamp);
+			return;
+		}
 	}
 	Super::MoveAutonomous(ClientTimeStamp, DeltaTime, CompressedFlags, NewAccel);
+	ServerRecordCrewMoveCrouch(ClientTimeStamp);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1259,6 +1321,9 @@ void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevel
 	UpdateAttachedPawnIgnores();
 	UpdateEvaTowIgnores();
 	UpdateEvaJetCues(DeltaTime);
+	// V2 crew body: the carry's end rules (server), then the look on every machine
+	ServerUpdateCrewCarry();
+	UpdateCrewBodyLocal(DeltaTime);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1330,6 +1395,8 @@ void UToTheMoonCharacterMovementComponent::ServerMove_PerformMovement(const FCha
 
 void UToTheMoonCharacterMovementComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	// V2: a carry ends with either person (Physics/CrewBody.cpp)
+	EndCrewBodyOnEndPlay();
 	for (const TWeakObjectPtr<UPrimitiveComponent>& Entry : StandIgnoredCrates)
 	{
 		SetCrateCopyCollisionIgnored(Entry.Get(), false);
@@ -1869,6 +1936,9 @@ void FSavedMove_ToTheMoon::Clear()
 	EvaHoldOverpoweredSeconds = 0.f;
 	bEvaHoldGaveUp = false;
 	PeopleFlags = 0;
+	CrewBits = 0;
+	CrewWoozyQ = 255;
+	CrewLimpSeconds = 0.f;
 }
 
 void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData)
@@ -1904,6 +1974,9 @@ void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector 
 		EvaHoldOverpoweredSeconds = Movement->EvaHoldOverpoweredSeconds;
 		bEvaHoldGaveUp = Movement->bEvaHoldGaveUp;
 		PeopleFlags = Movement->PeopleMoveFlags;
+		CrewBits = Movement->CrewMoveBits;
+		CrewWoozyQ = Movement->CrewMoveWoozyQ;
+		CrewLimpSeconds = Movement->CrewLimpMoveSeconds;
 	}
 }
 
@@ -1965,6 +2038,10 @@ void FSavedMove_ToTheMoon::PrepMoveFor(ACharacter* C)
 		}
 		// Stage 11: the pull and anchor the move was made with
 		Movement->PeopleMoveFlags = PeopleFlags;
+		// V2: limp and woozy as the move was made
+		Movement->CrewMoveBits = CrewBits;
+		Movement->CrewMoveWoozyQ = CrewWoozyQ;
+		Movement->CrewLimpMoveSeconds = CrewLimpSeconds;
 	}
 }
 
@@ -1989,9 +2066,20 @@ bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharact
 		|| bEvaStart || Other->bEvaStart || EvaFlags != Other->EvaFlags || EvaFeltX != Other->EvaFeltX || EvaFeltY != Other->EvaFeltY
 		|| EvaLimitCm != Other->EvaLimitCm || EvaJetFlags != Other->EvaJetFlags || EvaKickId != 0 || Other->EvaKickId != 0
 		// Stage 11: never across a pull or anchor change
-		|| PeopleFlags != Other->PeopleFlags)
+		|| PeopleFlags != Other->PeopleFlags
+		// V2: nor a limp or woozy change
+		|| CrewBits != Other->CrewBits || CrewWoozyQ != Other->CrewWoozyQ)
 	{
 		return false;
+	}
+	// V2: nor inside the blackout stop window (the older move's limp clock would be counted twice)
+	if ((CrewBits & TTMCrewMoveBit::Limp) != 0)
+	{
+		const UToTheMoonCharacterMovementComponent* Movement = InCharacter ? Cast<UToTheMoonCharacterMovementComponent>(InCharacter->GetCharacterMovement()) : nullptr;
+		if (!Movement || CrewLimpSeconds <= Movement->LimpStopSeconds)
+		{
+			return false;
+		}
 	}
 	return Super::CanCombineWith(NewMove, InCharacter, MaxDelta);
 }
@@ -2008,7 +2096,7 @@ bool FSavedMove_ToTheMoon::IsImportantMove(const FSavedMovePtr& LastAckedMove) c
 	{
 		if (CarrySpeedQ != Acked->CarrySpeedQ || bCarryNoJump != Acked->bCarryNoJump || PassengerMode != Acked->PassengerMode
 			|| bRollActive != Acked->bRollActive || EvaFlags != Acked->EvaFlags || EvaJetFlags != Acked->EvaJetFlags
-			|| PeopleFlags != Acked->PeopleFlags)
+			|| PeopleFlags != Acked->PeopleFlags || CrewBits != Acked->CrewBits || CrewWoozyQ != Acked->CrewWoozyQ)
 		{
 			return true;
 		}
@@ -2043,6 +2131,8 @@ void FToTheMoonCharacterNetworkMoveData::ClientFillNetworkMoveData(const FSavedM
 	EvaJetFlags = Move.EvaJetFlags;
 	EvaKickId = Move.EvaKickId;
 	PeopleFlags = Move.PeopleFlags;
+	CrewBits = Move.CrewBits;
+	CrewWoozyQ = Move.CrewWoozyQ;
 }
 
 bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType)
@@ -2086,6 +2176,9 @@ bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& 
 	uint8 PeopleBits = PeopleFlags & TTMPeopleMoveFlag::All;
 	Ar.SerializeBits(&PeopleBits, TTMPeopleMoveFlag::NumBits);
 	PeopleFlags = PeopleBits & TTMPeopleMoveFlag::All;
+
+	// V2 crew body: 1 bit when normal; else the 2 bits and, woozy, 8 bits of factor
+	TTMCrewBody::SerializeMoveBits(Ar, CrewBits, CrewWoozyQ);
 
 	return bSuperOk && !Ar.IsError();
 }

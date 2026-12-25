@@ -172,6 +172,8 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 	{
 		Scale = T.JetCarryThrustScale;
 	}
+	// V2: woozy thrust at the move's factor (x0.5)
+	Scale *= Move.GetCrewMoveWoozy();
 	FVector Target = (Move.EvaMoveView.Vector() * Input.X + Right2D * Input.Y + FVector::UpVector * Input.Z) * (T.JetThrustCmS2 * Scale);
 
 	// The sputter (under JetSputterPercent): on / off pulses counted from the press, so both machines agree. An off pulse is
@@ -338,6 +340,7 @@ void FToTheMoonMoveResponseDataContainer::ServerFillResponseData(const UCharacte
 {
 	Super::ServerFillResponseData(CharacterMovement, PendingAdjustment);
 	const UToTheMoonCharacterMovementComponent& Move = static_cast<const UToTheMoonCharacterMovementComponent&>(CharacterMovement);
+	bServerCrouched = Move.GetServerCrouchAt(PendingAdjustment.TimeStamp);
 	bHasEvaJets = IsCorrection() && Move.IsFloating();
 	if (bHasEvaJets)
 	{
@@ -359,6 +362,10 @@ bool FToTheMoonMoveResponseDataContainer::Serialize(UCharacterMovementComponent&
 		bHasEvaJets = false;
 		return bSuperOk;
 	}
+	// V2: the server's crouch at the corrected move (Physics/CrewBody.cpp, ClientHandleMoveResponse)
+	uint8 CrouchBit = bServerCrouched ? 1 : 0;
+	Ar.SerializeBits(&CrouchBit, 1);
+	bServerCrouched = (CrouchBit & 1) != 0;
 	uint8 JetsBit = bHasEvaJets ? 1 : 0;
 	Ar.SerializeBits(&JetsBit, 1);
 	bHasEvaJets = (JetsBit & 1) != 0;
@@ -401,7 +408,17 @@ void UToTheMoonCharacterMovementComponent::ClientHandleMoveResponse(const FChara
 		EvaHoldOverpoweredSeconds = Response.EvaHoldOverpoweredSeconds;
 		bEvaJetStateFromServer = true;
 	}
+	if (Response.IsCorrection())
+	{
+		// V2: lie at the server's height before its location goes in (Physics/CrewBody.cpp)
+		ClientMatchServerCrouch(Response.bServerCrouched);
+	}
+	const FVector Before = UpdatedComponent ? UpdatedComponent->GetComponentLocation() : FVector::ZeroVector;
 	Super::ClientHandleMoveResponse(MoveResponse);
+	if (Response.IsCorrection() && UpdatedComponent)
+	{
+		ClientCorrectionMaxCm = FMath::Max(ClientCorrectionMaxCm, static_cast<float>(FVector::Dist(Before, UpdatedComponent->GetComponentLocation())));
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -700,6 +717,12 @@ void UToTheMoonCharacterMovementComponent::PullLocalEvaJetState()
 		bEvaHoldInput = false;
 		UE_LOG(LogEVA, Log, TEXT("[EVA] %s: station hold off (the jets are off)."), *GetNameSafe(CharacterOwner));
 	}
+	// V2: a limp body fires nothing, and its hold goes off
+	if (IsCrewMoveLocked())
+	{
+		Flags = 0;
+		bEvaHoldInput = false;
+	}
 	if (bEvaHoldInput)
 	{
 		Flags |= TTMEvaJetFlag::Hold;
@@ -720,7 +743,7 @@ void UToTheMoonCharacterMovementComponent::PullLocalEvaJetState()
 
 void UToTheMoonCharacterMovementComponent::ServerResolveClientEvaJets(const FToTheMoonCharacterNetworkMoveData* MoveData)
 {
-	EvaJetMoveFlags = MoveData ? static_cast<uint8>(MoveData->EvaJetFlags & TTMEvaJetFlag::WireMask) : 0;
+	EvaJetMoveFlags = MoveData && !IsCrewMoveLocked() ? static_cast<uint8>(MoveData->EvaJetFlags & TTMEvaJetFlag::WireMask) : 0;
 	EvaMoveKickId = 0;
 	EvaMoveKickVelocity = FVector::ZeroVector;
 	if (MoveData && MoveData->EvaKickId != 0 && bServerEvaKickPending && MoveData->EvaKickId == EvaKickNet.Id)

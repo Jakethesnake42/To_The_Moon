@@ -23,6 +23,8 @@
 #include "PhysicsProxy/SingleParticlePhysicsProxy.h"
 #include "HAL/IConsoleManager.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "Physics/CrewBodyBridge.h"
+#include "Vitals/CrewVitalsComponent.h"
 
 namespace GrabberComponentLocal
 {
@@ -456,7 +458,15 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (holding a grab handle)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
 	}
 
-	if (!bCoolingDown && !bSecured && !bTowing && !bAnchored && Character && TargetActor && !NetState.Grabbable && GetWorld())
+	// Stage 17 V2: blacked out, waking or dead (the limp body), or a crewmate over the shoulder: no grab
+	const bool bCrewBodyBusy = Character && (TTMCrewBody::IsInputLocked(Character) || UCrewVitalsComponent::IsDown(Character)
+		|| TTMCrewBody::GetCarriedCrew(Character) != nullptr);
+	if (bCrewBodyBusy)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (down, or carrying a crewmate)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
+	}
+
+	if (!bCoolingDown && !bSecured && !bTowing && !bAnchored && !bCrewBodyBusy && Character && TargetActor && !NetState.Grabbable && GetWorld())
 	{
 		const FVector ViewLocation = GetViewLocation();
 		const bool bInReach = FVector::Dist(ViewLocation, HitLocation) <= ReachCm + ServerReachToleranceCm;

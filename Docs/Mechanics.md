@@ -1303,31 +1303,48 @@ Status: **Built, needs playtest** (reviewed by reading at 180334b, 24 Dec 2026; 
 - **The pack's turn is fixed,** measured idle, walking and floating. Poses with another torso twist would leave the nozzles off line.
 - **A second player joining or leaving the valve** restarts its ticks.
 
-## Crew vitals (stage 17 V1)
-Status: **Built, needs playtest** (reviewed by reading at 2033f31, 24 Dec 2026; the headless vitals test passes 35 checks and the jets, lag and valve tests still pass; the 2P editor test was running at review time). Spec and checklists: `Docs/Vitals_Plan.md`. All numbers are PLACEHOLDER in `FCrewVitalsTuning` (not in `Data/`). No blackout and no death yet: at 0 only a log line and a red row.
+## Crew vitals (stage 17 V1 and V2)
+Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by reading at 5aa8c5c, 24 Dec 2026. Reported headless results for V2: vitals 67 checks pass, crewbody passes at 0, 100 and 200 ms, jets and valve pass; the 2P editor test was running at review time). Spec and checklists: `Docs/Vitals_Plan.md`. All numbers are PLACEHOLDER in `FCrewVitalsTuning` (not in `Data/`). Air or Warmth at 0 blacks you out; blackout and death are under "Blackout, revive, death" below.
 
 - **Who.** Every crew member has Air, Warmth and Health (0-100), and a suit air tank while suited. Passengers have none. Nothing hurts Health yet except debug; it comes back 1 a second after 10 s without a hit.
 - **Good air** refills Air (20 a second) and Warmth (10 a second). The suit tank is not used.
 - **Bad air, suited.** The tank feeds you (4 min from full) and Warmth holds. Empty tank: Air to 0 in 10 s.
-- **Bad air, unsuited** (seconds from full to 0, Air / Warmth): outside on the float ring 30 / 45; outside with no ring 10 / 30; vented or drafted room 60 / 90; holed room 180 per hole / none.
-- **Rooms.** The hold is Vented (cycling or vented), else Drafted (rear door open in flight), else Holed (cargo hold leaking), else good. Fore (cabin, service bay, cockpit) is Drafted when the hold is vented or drafted and the inner door is not sealed, else Holed (nose or either cabin side), else good. Sealed or plugged holes don't count. Off the ship is good air.
+- **Bad air, unsuited** (seconds from full to 0, Air / Warmth): outside on the float ring after a blowout ejection (burst, door pop, lever, interlock) 30 / 45; outside otherwise, including walking or unclipping out unsuited, 10 / 30; vented or drafted room 60 / 90; holed room 180 per hole / none.
+- **Rooms.** The hold is Vented (cycling or vented), else Drafted (rear door open in flight or docking), else Holed (cargo hold leaking), else good. Fore (cabin, service bay, cockpit) is Drafted when the hold is vented or drafted and the inner door is not sealed, else Holed (nose or either cabin side), else good. Sealed or plugged holes don't count. Off the ship is good air.
 - **When it drains.** Only in a running mission with the ship in Flight or Docking. No drain on the pad, taxi, takeoff, climb, ascent, docked, shore leave or after the mission. Refills always run.
 - **HUD row** (owner only, above the wrist strip): `AIR 2:41  |  hold vented`, `AIR 0:08  |  outside, no suit`, `COLD 55`, `HURT 80`. Red and blinking when low, solid at 0. Dim while the suit has air and nothing drains; the seated pilot does not see it then.
 - **Suit tank.** Full when the suit goes on, gone when it comes off. One 4 s locker hold fills the air tank and the jets ("Refill your suit (air 40%, jets 72%)"). The JET TOP-UP valve fills jets only.
 - **Pilot line.** CREW OUTSIDE adds the air time in 10 s steps: "Zib, air 2:10, jets 40%".
-- **Reset.** `MissionStart` puts everyone back to full. Late joiners start full.
-- **Co-op split.** The server owns and steps every value at 10 Hz. The values go to their owner only; everyone gets Fine or Low, and an outside spacewalker's tank time. The room lookup reads only state that already replicates.
+- **Reset.** `MissionStart` puts everyone back to full, including anyone blacked out or dead (see below). Late joiners start full.
+- **Co-op split.** The server owns and steps every value at 10 Hz. The values go to their owner only; everyone gets the state (Fine, Low, Blacked out, Dead), the blackout clock and wake phase, and an outside spacewalker's tank time. The room lookup reads only state that already replicates.
 - **Debug (not in Shipping).** `Vitals [player]`, `VitalsSet <Air|Warmth|Health> <0-100> [player]`, `SuitAir <0-100> [player]`, `VitalsGod [on|off]`, `AirShow`, `ttm.VitalsTest`.
 - **Code:** `Vitals/CrewVitalsComponent`, `Vitals/CrewVitalsTypes.h`, `Vitals/ShipAir`, `Vitals/VitalsTest.cpp`, `EVA/EvaSuitLocker`, `EVA/EvaAirlock` (pilot line), `ToTheMoonHUD`, `ToTheMoonPlayerController` (debug), `Tools/Tests/vitals/vitals_headless.sh`.
 
+### Blackout, revive, death (stage 17 V2)
+- **Blackout.** Air or Warmth at 0 while drains are on: 15 s clock. Your Use hold stops, you drop what you hold, let go of a passenger, a carried or towed crewmate, a grab handle and a rail, leave your seat and go limp. Your screen goes 90 % black with `BLACKED OUT 0:12` and you cannot move, look, grab, use or throw. Outside you stay clipped or towed; a cork stays a cork.
+- **Clock stops** while you are carried, towed, on the life ring, cranked or in the arrival reel-in, for 30 s in all per blackout; then it runs anyway.
+- **Waking.** Air and Warmth both 25: 2 s to get up, then 3 s woozy (walk, jets and puffs at half, no jump; Air and Warmth cannot fall under 1). Good air does it, as does the Gopher Recovery Tug, the ship reaching Docked (drains off) or a spare air canister. No self-rescue.
+- **Death.** The clock reaching 0, or Health 0 from any state. The body stays limp; your camera looks down on it with `You are deceased. Gibby is sorry for your loss.` until `MissionStart` (spectating is V3). The server records name, cause, time, place and whether the body is in the ship. No money yet.
+- **Limp body.** Lies down on a cosmetic ragdoll, slides with ship jolts and the people pull; floats limp outside.
+- **Carry.** Empty hands, inside, aim at a limp crewmate within reach and press RMB: over the shoulder, carrier at half speed, no jump. RMB tap sets down; hold and release tosses. Waking sets you down. At the rear door plane the body is set down inside.
+- **Spare air.** SPARE AIR rack with two canisters (hold, starboard wall; not yet placed in the committed maps). Hold a full one, aim at a blacked-out crewmate within 2 m, hold E 2 s: Air and Warmth to at least 50, suit tank +50. Refilled only at `MissionStart`; 50 if lost overboard. Refuses a conscious or dead crewmate and passengers.
+- **Others see** `Zib is blacked out (0:09)` or `Zib (deceased)` within 3 m; the pilot's CREW OUTSIDE line shows `Zib, BLACKED OUT 0:09` or `Zib, DECEASED`.
+- **Leaving while down** removes the body, ends any carry, and is noted by the server; rejoining brings you back alive (V3 changes this).
+- **Not built:** dragging by the hand, life ring auto-catch (only someone who caught the ring while awake is on it), carry turning into a tow at the door, muffled sound, a pilot line for someone down inside.
+- **Co-op split.** The server decides everything. Limp and woozy ride in the predicted move with a grace of a round trip plus 0.3 s. The carry is server-placed. Ragdoll, dark screen, labels and death camera are local.
+- **Debug (not in Shipping).** `Blackout`, `Kill`, `Revive`, `Hurt <amount>`, `BodyUnpossess` (all take `[player]`).
+- **Code:** `Vitals/CrewVitalsComponent`, `Vitals/CrewVitalsRecords`, `Vitals/AirCanister`, `Vitals/VitalsHud`, `Physics/CrewBody.cpp`, `Physics/CrewBodyBridge.h`, `ToTheMoonCharacterMovementComponent`, `ToTheMoonPlayerController` (carry input), `Physics/CrewBodyTest.cpp`, `Tools/Tests/vitals/crewbody_headless.sh`.
+
 ### Crew vitals known limits and open issues (reviewer-qa, 24 Dec 2026, reading only)
-- **Walking out of an open rear door unsuited gives the float ring rate (30 s), not 10 s:** every unsuited person adrift is given the ring.
-- **The state drops back to Fine for about 7 s when the suit tank runs dry,** until Air is under 30.
-- **Empty tank in good air** shows `AIR 0:00`, dim.
-- **A rear door open during Docking** leaves the hold reading good air (Drafted counts in Flight only).
+- **A blacked-out person brought inside while the tug is only on its way wakes at once,** even in a vented hold.
+- **The carrier can sit in the pilot or a jump seat** with the body still over the shoulder.
+- **The carrier can still take a passenger's hand,** which replaces the carry's half speed.
+- **No "Grab their hand outside" message** when a carry ends at the rear door.
+- **An immediate tug pickup** (arrival, or a second call) does not give its own wake; good air in the crew quarters does it about 2.5 s later.
+- The four V1 limits listed before (ring rate on a walk-out, Low dropping to Fine, `AIR 0:00`, Docking door) were fixed in 1e85d7f.
 
 ## Planned: vitals, death, rough-housing and side gigs (milestone 5, stages 17-21)
-Status: **Planned (19 Dec 2026). Stage 17 V1 is built (see "Crew vitals"); the rest is not.** Replaces the old stages 17-20 (side gigs with catches, prank charges, the Gibby Hotline). Specs: `Docs/Vitals_Plan.md` (17), `Docs/SideGigs_Plan.md` (18-21), summary in `Docs/MissionFlow_Plan.md` section 11.
+Status: **Planned (19 Dec 2026). Stage 17 V1 and V2 are built (see "Crew vitals"); the rest is not.** Replaces the old stages 17-20 (side gigs with catches, prank charges, the Gibby Hotline). Specs: `Docs/Vitals_Plan.md` (17), `Docs/SideGigs_Plan.md` (18-21), summary in `Docs/MissionFlow_Plan.md` section 11.
 
 - **Vitals (17):** Air, Warmth, Health per crew member (server, values owner-only). Outside unsuited, a vented hold and a holed room drain them; the suit tank lasts 4 min. Air or Warmth at 0: a 15 s blackout a crewmate can revive (carry to air, reel, tow, spare air canister); then death. Health 0 kills at once. Dead players spectate the living until the mission ends; all crew dead ends the mission (towed, TOTAL LOSS).
 - **Rough-housing (18):** thrown props knock out crew, passengers and stowaways for 1-3 s (ragdoll, 4 s immunity); a crewmate's tether can be unhooked (1.5 s, the victim can brace).

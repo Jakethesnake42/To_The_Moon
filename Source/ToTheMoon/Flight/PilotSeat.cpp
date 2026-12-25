@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Flight/PilotSeat.h"
+#include "Physics/CrewBodyBridge.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
@@ -585,6 +586,12 @@ bool APilotSeat::CanStartUse(APlayerController* User, FText& OutRefusal) const
 			OutRefusal = LOCTEXT("RefusePassenger", "[Ship] Let go of the passenger before you take the controls.");
 			return false;
 		}
+	}
+	// Stage 17 V2.6: a crewmate over the shoulder
+	if (TTMCrewBody::GetCarriedCrew(Cast<ACharacter>(Pawn)))
+	{
+		OutRefusal = LOCTEXT("RefuseCarryingCrew", "[Ship] Set your crewmate down before you take the controls.");
+		return false;
 	}
 	return true;
 }

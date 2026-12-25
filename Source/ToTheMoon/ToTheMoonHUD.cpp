@@ -40,6 +40,7 @@
 #include "EVA/EvaSuitComponent.h"
 #include "Vitals/CrewVitalsComponent.h"
 #include "Vitals/ShipAir.h"
+#include "Vitals/VitalsHud.h"
 #include "EVA/OutsideStateComponent.h"
 #include "EVA/EvaTypes.h"
 #include "GameFramework/Character.h"
@@ -668,6 +669,12 @@ void AToTheMoonHUD::DrawHUD()
 	Super::DrawHUD();
 
 	DebugLinesTop = 24.0f;
+	// Stage 17 V2.5: dead, the owner sees the deceased cam and the banner only
+	if (Canvas && GEngine && TTMVitalsView::IsOwnerDeceased(GetOwningPlayerController()))
+	{
+		TTMVitalsView::DrawDeceasedBanner(Canvas, GetTextScale());
+		return;
+	}
 	if (Canvas && GEngine)
 	{
 		// F6a helmet frame while suited: under everything else on the HUD
@@ -722,7 +729,8 @@ void AToTheMoonHUD::DrawHUD()
 		// Red in the line's last 12 % or adrift
 		FString WristLine;
 		bool bWristDanger = false;
-		const bool bWristShown = !bSeatedPilot && UEvaSuitComponent::BuildWristStrip(GetOwningPawn(), WristLine, bWristDanger);
+		const bool bWristShown = !bSeatedPilot && !TTMVitalsView::IsOwnerDown(GetOwningPlayerController())
+			&& UEvaSuitComponent::BuildWristStrip(GetOwningPawn(), WristLine, bWristDanger);
 		// Stage 17 V1: the vitals row just above the wrist strip ("AIR 2:41  |  hold vented  |  COLD 55"), in its place when
 		// there is no strip; red (blinking when low, solid at 0), dim while the suit has air and nothing drains
 		{
@@ -851,6 +859,9 @@ void AToTheMoonHUD::DrawHUD()
 			}
 		}
 		DebugLinesTop = FMath::Max(DebugLinesTop, StackBottom + 8.0f);
+
+		// Stage 17 V2.3: the owner's dark screen while blacked out, or the label on an aimed limp crewmate (drawn last)
+		TTMVitalsView::DrawVitalsOverlay(GetOwningPlayerController(), Canvas, GetTextScale());
 	}
 
 #if !UE_BUILD_SHIPPING

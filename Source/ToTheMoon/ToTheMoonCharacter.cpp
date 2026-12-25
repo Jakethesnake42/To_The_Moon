@@ -16,6 +16,8 @@
 #include "EVA/EvaCrewLook.h"
 #include "EVA/EvaJetsFXComponent.h"
 #include "Vitals/CrewVitalsComponent.h"
+#include "Physics/CrewBodyBridge.h"
+#include "Vitals/VitalsHud.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaToolBelt.h"
@@ -371,8 +373,33 @@ void AToTheMoonCharacter::LookInput(const FInputActionValue& Value)
 
 }
 
+void AToTheMoonCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	Super::CalcCamera(DeltaTime, OutResult);
+	if (!IsLocallyControlled())
+	{
+		return;
+	}
+	const bool bDeceasedCam = TTMVitalsView::ApplyDeceasedCam(Cast<APlayerController>(GetController()), OutResult, DeltaTime);
+	// Cosmetic, this machine: the deceased cam shows the owner their own body (third person) and hides the arms; back
+	// to first person after (MissionStart)
+	USkeletalMeshComponent* Body = GetMesh();
+	if (Body && FirstPersonMesh && Body->bOwnerNoSee == bDeceasedCam)
+	{
+		Body->SetOwnerNoSee(!bDeceasedCam);
+		Body->FirstPersonPrimitiveType = bDeceasedCam ? EFirstPersonPrimitiveType::None : EFirstPersonPrimitiveType::WorldSpaceRepresentation;
+		Body->MarkRenderStateDirty();
+		FirstPersonMesh->SetVisibility(!bDeceasedCam);
+	}
+}
+
 void AToTheMoonCharacter::DoAim(float Yaw, float Pitch)
 {
+	// Stage 17 V2: mouse look is locked while blacked out, waking or dead (the deceased cam follows the body)
+	if (TTMCrewBody::IsInputLocked(this) || UCrewVitalsComponent::IsDown(this))
+	{
+		return;
+	}
 	if (GetController())
 	{
 		// pass the rotation inputs
@@ -420,6 +447,11 @@ void AToTheMoonCharacter::DoJumpEnd()
 
 void AToTheMoonCharacter::DoGrab()
 {
+	// Stage 17 V2: blacked out, waking or dead: the hands do nothing
+	if (TTMCrewBody::IsInputLocked(this) || UCrewVitalsComponent::IsDown(this))
+	{
+		return;
+	}
 	// F6a: outside (or reaching out of the open hatch for a rail) Grab holds a rail, not a crate
 	if (UToTheMoonCharacterMovementComponent* TTMMove = Cast<UToTheMoonCharacterMovementComponent>(GetCharacterMovement()))
 	{
@@ -483,8 +515,16 @@ FText AToTheMoonCharacter::GetThrowKeyLabel() const
 
 void AToTheMoonCharacter::DoThrow()
 {
-	// Passengers first (pick up, put down)
+	if (TTMCrewBody::IsInputLocked(this) || UCrewVitalsComponent::IsDown(this))
+	{
+		return;
+	}
+	// Stage 17 V2.6: a limp crewmate first (lift; carrying, the tap-or-hold), then passengers (pick up, put down)
 	AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetController());
+	if (PC && PC->HandleCrewBodyThrowInput(true))
+	{
+		return;
+	}
 	if (PC && PC->HandlePassengerGrabInput(true))
 	{
 		return;
@@ -501,6 +541,11 @@ void AToTheMoonCharacter::DoThrow()
 void AToTheMoonCharacter::DoThrowEnd()
 {
 	LocalThrowChargeStart = -1.0;
+	AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetController());
+	if (PC && PC->HandleCrewBodyThrowInput(false))
+	{
+		return;
+	}
 	if (Grabber)
 	{
 		Grabber->EndThrowCharge();

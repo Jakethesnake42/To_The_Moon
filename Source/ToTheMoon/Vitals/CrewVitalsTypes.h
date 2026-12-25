@@ -15,10 +15,33 @@ enum class EVitalState : uint8
 	Fine,
 	/** Any vital under 30, or suited in bad air with drains on and the tank under 25 % (empty included). */
 	Low,
-	/** V2. */
+	/** V2: Air or Warmth hit 0 in flight; limp, the blackout clock runs (BlackoutSeconds, stopped while a rescue is in
+	 *  progress, at most BlackoutPauseCapSeconds stopped). */
 	BlackedOut,
-	/** V2. */
+	/** V2: the clock ran out or Health hit 0. Only MissionStart brings them back. */
 	Dead
+};
+
+/** Stage 17 V2: what killed a crew member. Stored by value: add new values at the END. */
+UENUM(BlueprintType)
+enum class ECrewDeathCause : uint8
+{
+	None,
+	Air,
+	Cold,
+	Health,
+	Debug
+};
+
+/** Stage 17 V2: the sub-phases after a wake (Fine or Low by the V1 rule meanwhile). Add new values at the END. */
+UENUM(BlueprintType)
+enum class ECrewWakePhase : uint8
+{
+	None,
+	/** 2 s: still no input, the body gets up (TTMCrewBody Waking). */
+	Waking,
+	/** 3 s: control back at WoozySpeedMultiplier, no jump. */
+	Woozy
 };
 
 /** Where a crew member breathes (Docs/Vitals_Plan.md "Rooms and air"). Add new values at the end. */
@@ -120,6 +143,73 @@ struct FCrewVitalsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|State")
 	float LowTankBelowPercent = 25.0f;
 
+	// ---- V2 (Docs/Vitals_Plan.md "V2 numbers") ----
+
+	/** The blackout clock (s) and the most it can stand stopped in one blackout while a rescue is in progress (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Blackout", meta = (ClampMin = "1", Units = "Seconds"))
+	float BlackoutSeconds = 15.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Blackout", meta = (ClampMin = "0", Units = "Seconds"))
+	float BlackoutPauseCapSeconds = 30.0f;
+
+	/** Blacked out, Air and Warmth both at least this: wake. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Blackout")
+	float WakeThreshold = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Blackout", meta = (ClampMin = "0", Units = "Seconds"))
+	float WakeStandSeconds = 2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Blackout", meta = (ClampMin = "0", Units = "Seconds"))
+	float WoozySeconds = 3.0f;
+
+	/** Walk, jets and puffs while woozy (TTMCrewBody::SetWoozyFactor). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Blackout", meta = (ClampMin = "0.05", ClampMax = "1"))
+	float WoozySpeedMultiplier = 0.5f;
+
+	/** While waking and woozy Air and Warmth never drop under this (no second blackout at once). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Blackout")
+	float WakeFloor = 1.0f;
+
+	/** The tug pickup and the drain gate turning off lift a blacked-out person's Air and Warmth to this (a wake). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Blackout")
+	float TugWakeFloor = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Blackout")
+	float GateWakeFloor = 25.0f;
+
+	/** The spare air canister: hold Use this long within this reach on a blacked-out crewmate; Air and Warmth to at
+	 *  least CanisterFloor, a suit tank +CanisterSuitTankAdd. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Canister", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float CanisterHoldSeconds = 2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Canister", meta = (ClampMin = "50", Units = "Centimeters"))
+	float CanisterReachCm = 200.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Canister")
+	float CanisterFloor = 50.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Canister")
+	float CanisterSuitTankAdd = 50.0f;
+
+	/** Lifting a crew body (RMB): the carrier's capsule within this of the body's capsule, measured flat (across the
+	 *  floor, gap between the two capsules), and the server's lag slack on top. The "RMB: carry" prompt uses the same
+	 *  test. [Claude, 25 Dec 2026] */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Carry", meta = (ClampMin = "20", Units = "Centimeters"))
+	float CrewLiftReachCm = 150.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Carry", meta = (ClampMin = "0", Units = "Centimeters"))
+	float CrewLiftServerSlackCm = 50.0f;
+
+	/** The dead owner's camera: this far up and back from the body, following with this lag (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Deceased cam", meta = (Units = "Centimeters"))
+	float DeceasedCamUpCm = 250.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Deceased cam", meta = (Units = "Centimeters"))
+	float DeceasedCamBackCm = 150.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Deceased cam", meta = (ClampMin = "0.01", Units = "Seconds"))
+	float DeceasedCamLagSeconds = 0.5f;
+
 	/** The tank's drain rate (percent per second). */
 	float GetSuitTankDrainPerSecond() const { return 100.0f / FMath::Max(SuitTankSeconds, 1.0f); }
 };
@@ -168,6 +258,54 @@ struct FCrewVitalsOwnerNet
 	/** The server's world time of the sample (AGameStateBase::GetServerWorldTimeSeconds). */
 	UPROPERTY()
 	double ServerTime = 0.0;
+};
+
+/** Stage 17 V2: the public part of a crew member's vitals, to everyone: no vital values (those stay owner-only). For the
+ *  owner's dark screen, the "Zib is blacked out (0:09)" label and the pilot line. Sent on every change and once a second
+ *  while blacked out. */
+USTRUCT()
+struct FCrewVitalsPublicNet
+{
+	GENERATED_BODY()
+
+	/** Blacked out: the clock's seconds left at ServerTime, in 0.1 s steps. */
+	UPROPERTY()
+	uint16 BlackoutLeft10 = 0;
+
+	/** Blacked out: a rescue is in progress and the clock is stopped. */
+	UPROPERTY()
+	bool bClockStopped = false;
+
+	UPROPERTY()
+	ECrewWakePhase Phase = ECrewWakePhase::None;
+
+	UPROPERTY()
+	ECrewDeathCause DeathCause = ECrewDeathCause::None;
+
+	/** The server time the current state or phase began (the dark screen's fades). */
+	UPROPERTY()
+	double StateStartServerTime = 0.0;
+
+	/** The server time of this sample. */
+	UPROPERTY()
+	double ServerTime = 0.0;
+};
+
+/** Stage 17 V2: one crew death (server only, UCrewVitalsRecords) for V3's dead list and V4's bill. */
+struct FCrewDeathRecord
+{
+	/** The player's unique net id (FUniqueNetIdRepl::ToString), empty for a bot or a test pawn. */
+	FString NetId;
+	FString Name;
+	ECrewDeathCause Cause = ECrewDeathCause::None;
+	/** Seconds since MissionStart. */
+	double MissionSeconds = 0.0;
+	/** Where they died (ETTMAirSpace). */
+	ETTMAirSpace Where = ETTMAirSpace::OffShip;
+	/** The air that did it: the reading at the blackout (or at death, for a death from Fine or Low). */
+	FTTMAirReading Air;
+	/** The body is back in the ship (the hold or the fore), updated while it lies there; false for a body that left. */
+	bool bRecovered = false;
 };
 
 /** What the HUD, the prompt and the debug read: a crew member's vitals now (the server's live values, or the owner's

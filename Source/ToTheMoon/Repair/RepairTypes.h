@@ -33,7 +33,9 @@ enum class ERepairToolKind : uint8
 	/** Stage 8: the purser's ticket punch (cheap stationery: lost value 0, a spare at the next MissionStart). */
 	TicketPunch,
 	/** Stage 9: the walk-up fare ticket book on the purser's hooks (stationery too: lost value 0). */
-	TicketBook
+	TicketBook,
+	/** Stage 17 V2.7: the spare air canister on the SPARE AIR rack (Vitals/AirCanister.h). */
+	AirCanister
 };
 
 /** How a tool was lost (the bill line's wording). */
@@ -329,6 +331,10 @@ struct FShipRepairTuning
 	/** A hull plate let go outside drifts away: billed like the inside patch plate. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
 	int32 LostValueHullPlate = 100;
+
+	/** Stage 17 V2.7: a spare air canister lost overboard. PLACEHOLDER (Docs/Vitals_Plan.md V2 numbers). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
+	int32 LostValueAirCanister = 50;
 
 	int32 GetLostValue(ERepairToolKind Kind) const;
 

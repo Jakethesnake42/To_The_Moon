@@ -1,6 +1,6 @@
 # Vitals, Death and Spectating Plan (milestone 5, stage 17)
 
-**Status (24 Dec 2026): spec, split into build stages V1-V5. V1 built on `claude/vitals` (as-built notes under V1), waiting for the PIE test list.** Owner:
+**Status (24 Dec 2026): spec, split into build stages V1-V5. V1 built and merged (PR 63, as-built notes under V1). V2 built, needs playtest (24 Dec 2026).** Owner:
 game-designer. Build spec for stage 17 of `Docs/MissionFlow_Plan.md`. It comes first in the side gig block because the
 Saboteur and the Foil (stage 20), the bomb and the alien (stages 19-20) and the rough-housing tether unhook (stage 18)
 all need people who can die. Numbers marked PLACEHOLDER are starting points for economy-designer and playtest. Design
@@ -159,11 +159,10 @@ longer than about 45 characters.
    beacon end or at Arrival like anyone else: the tug brings it to the crew quarters and it counts as **recovered**. A
    body back aboard (any good-air space) before Payout is recovered too (V4 halves the fee).
 
-**Spare air canister (new prop, V2):** about 4 kg, 50 cm, a chrome bottle with a red valve and a GIBBY AIR stencil
-(placeholder shape until V5). Two per ship, on a **SPARE AIR** clip rack on the hold's port wall near the JET TOP-UP
-valve (not blocking it). A normal grabbable: carry, throw, lost overboard like a tool. An empty one stays a prop
-("EMPTY" tag). Both are back on the rack at `MissionStart`. Crew only; a canister does nothing on a conscious person in
-stage 17 [Claude, 24 Dec 2026: keeps the two canisters for saves; a "top up a friend" use is an open question].
+**Spare air canister (new prop, V2):** about 4 kg, 50 cm, two per ship on a **SPARE AIR** rack on the hold's
+starboard wall beside the LIFE RING station, back on the rack and full at every `MissionStart`. Full rules, the
+"rescue in progress" pause and every revive path: see "V2: blackout, revive, death" below, which supersedes this
+summary where they differ [Claude, 24 Dec 2026].
 
 **Not deaths:**
 - A knock-out from a thrown object (stage 18) is 1-3 s and never kills.
@@ -412,26 +411,372 @@ owner-only state; nothing in the movement or prediction changes (the jets tank s
 - [ ] Leave `VitalsGod` on, stop PIE, start again: it stays on until turned off.
 - [ ] Throw the rear door open during the Docking approach: note what the hold reads.
 
-## V2: blackout, revive, death
+## V2: blackout, revive, death (built, needs playtest)
 
-**Must:** blackout at 0 Air or Warmth (15 s), everything it drops and leaves; revive by good air (to 25), canister
-(Use 2 s, to 50, +50 % tank), tug pickup; wake, 2 s stand, 3 s woozy; death on a blackout timeout or Health 0; the
-limp pawn (no input, carryable inside with Throw like a passenger, floats limp outside and can be towed, cranked or
-tug-picked); the dead keep the body view with "You are deceased."; the canister prop, two on a SPARE AIR rack, reset
-at `MissionStart`; `MissionStart` wakes and returns everyone. Debug `Blackout`, `Kill`, `Revive`, `Hurt`.
-**Should:** the life ring catches a blacked-out floater by itself; a "BLACKED OUT" tag after the name in the pilot line;
-Grab on a limp crewmate drags them by the hand (x0.85).
-**Could:** a heavy crate falling on you hurts (Health).
-**Server/client:** server decides every state change; the owner stops sending input while limp (physics-netcode keeps
-the saved-move rules sane: a limp move carries no input, the server ignores any); the carried crew pawn is placed by
-the server at the carrier's shoulder like a passenger; other machines see `EVitalState` and the carry state.
-**Tests:** a suited client runs out outside and the host cranks them in (woken at 25); unsuited client walks out of an open
-rear door and blacks out; the host goes out suited, tows them and uses the canister (woken at 50); nobody
-helps: death at 15 s, body floats, the tug collects it; carry a blacked-out client through the inner door in a vented
-blowout; a blacked-out pilot leaves the seat and AUTO or nobody flies; blackout during a tow, during the arrival
-reel-in, on the life ring; a blacked-out or dead client leaves: suit returned, no stuck tow or carry; Health 0 via
-`Hurt`: no blackout, dead; lag 100 and 200 ms: blackout and death within the ping on both machines; regression: the
-blowout with passengers only, the tug for a conscious adrift person, the passenger carry.
+**Status (24 Dec 2026): built on claude/vitals-v2 (5aa8c5c), reviewed by reading, needs playtest; rack placement and the 2P test were still open at review. Builds on V1 as merged (PR 63).** Every call here is **[Claude, 24 Dec 2026]**
+unless marked. Where this section and the summaries above differ, this section wins.
+
+**Goal:** running out of air or warmth knocks you out instead of just turning the row red; a friend has 15 s (plus the
+time they spend actively hauling you) to get you to air or slap a canister on you; otherwise you die and your body
+becomes a 70 kg thing to carry home. You never save yourself.
+
+**Smallest version worth playtesting:** blackout, the good-air wake, the canister, death, the limp body inside (carry)
+and outside (tow, crank, tug). The ring auto-catch, the drag and the pilot tag are Should.
+
+### V2.1 The states and timers
+
+`EVitalState` already has Fine, Low, BlackedOut, Dead (V1). V2 adds two server timers and a public struct.
+
+| State | Enters when | Leaves when |
+| --- | --- | --- |
+| **BlackedOut** | Air or Warmth reaches 0 during a server step, the person is Fine or Low, drains are on, not woozy | Wakes (V2.3) or dies (V2.5) |
+| **Waking** (a sub-phase of Fine/Low, not a new enum value) | The wake rule fires | 2 s later: control comes back, woozy starts |
+| **Woozy** (sub-phase) | 2 s after waking | 3 s later |
+| **Dead** | The blackout clock runs out, or Health reaches 0 from any state | Only `MissionStart` (and V3's last-leaver rule) |
+
+- **The blackout clock:** 15 s (`BlackoutSeconds`). It counts down on the server in real time, **except while a rescue
+  is in progress** (V2.4), when it stops. The total stopped time in one blackout is capped at 30 s
+  (`BlackoutPauseCapSeconds`); after that the clock runs whatever happens. So a friend who is actively cranking, towing,
+  carrying or reeling you in buys you time, but a forgotten ring does not keep you alive for ever.
+- **While blacked out the vitals keep stepping** (V1 rates; refills in good air), so getting you to good air is what
+  wakes you. A vital at 0 stays at 0. While Dead nothing steps; the values freeze.
+- **Woozy and Waking:** Air and Warmth cannot go below 1 (no second blackout), Health can (Health 0 still kills).
+- **New public replicated struct** on `UCrewVitalsComponent`, to everyone (`FCrewVitalsPublicNet`): state (already
+  there), blackout seconds left (0.1 s steps), clock stopped flag, the wake/woozy phase, the server time of the sample,
+  and the death cause (an append-only enum: None, Air, Cold, Health, Debug). Sent on every change and once a second
+  while blacked out. Everyone needs it for the "Zib is blacked out (0:09)" prompt and the limp body; it carries no
+  vital values, so owner-only values stay owner-only.
+
+### V2.2 What a blackout does (server, at the step it happens)
+
+In this order, each through the built system's own server path so its replication and sounds stay as they are:
+1. **Cancels any Use hold** the person has running (locker, valve, CYCLE, crank, wheel door, a passenger action, the
+   D-ring unclip). The crank's cranker count drops at once.
+2. **Drops what is in the hands** (grabber release with zero throw velocity, the same as letting go). A held repair
+   tool, a crate, a bag, a canister: all just fall or float.
+3. **Lets go of people:** a led passenger is let go (`StopFollow`), a carried passenger is set down (the existing
+   set-down), a carried limp crewmate (V2.6) is set down, a crewmate they were towing outside is let go
+   (`ServerEndEvaTow`, no throw).
+4. **Lets go of the ship:** a grab handle (`ServerSetAnchorHandle(nullptr)`), a rail (into `EVA_Float`, still
+   clipped if clipped), STATION HOLD off (it switches off by itself when the jets are not live).
+5. **Leaves a seat:** pilot, copilot or crew jump seat, through `ServerLeave(..., bMoveToExit = true)`. A blacked-out
+   pilot leaves the ship to AUTO or nobody, exactly as if they had stood up. Seated passengers are not involved.
+6. **Goes limp** (V2.6): no input from now on, on any machine.
+7. **Stays where it is otherwise:** clipped stays clipped, a person on the life ring stays on it, a towed person stays
+   towed (someone else is holding them), a human cork stays a cork (a limp body at a hole keeps plugging it: "Your
+   unconscious colleague is doing a great job as a hull patch." Should, physics-netcode checks the cork rule needs no
+   input).
+8. Logs `[Vitals] Zib BLACKED OUT (Air) 15.0 s` and sets the public struct.
+
+**The blacked-out player's own screen (owner client, from the public struct):** fades to 90 % black over 1 s (they can
+just make out shapes: being carried over a shoulder is part of the joke), the vitals row and wrist strip are hidden,
+and one centred line reads `BLACKED OUT  0:12` with `hang on, help is coming` under it; while the clock is stopped:
+`BLACKED OUT  0:12  (someone's got you)`. Mouse look is locked (the camera follows the head). Sound is muffled to the
+V2 placeholder (master low-pass on the owner only, if cheap; else nothing until V5). Voice chat stays on.
+
+**What others see:** the limp body (V2.6) and, aiming at it within 3 m: `Zib is blacked out (0:09)` and, holding a full
+canister, `Hold E: give air`; empty hands inside, `RMB: carry`. The pilot line (Should): `Zib, BLACKED OUT 0:09`.
+
+### V2.3 Waking (server)
+
+**The wake rule:** in any server step while BlackedOut, if **Air >= 25 and Warmth >= 25** (`WakeThreshold`), the
+person wakes. That single test covers every path; each path below just gets their vitals there.
+
+- **Waking (2 s):** state goes to Fine or Low by the V1 rule, the screen fades back in over 1 s, still no input (inside
+  they get up off the floor; outside they float). A carried person is set down in front of the carrier at once; a towed
+  one stays towed.
+- **Woozy (3 s):** control comes back with walking, jets and puffs at x0.5 (`WoozySpeedMultiplier`), no jump, no
+  sprint; Air and Warmth cannot drop below 1. The row shows `WOOZY` in front of its usual text.
+- Then the normal V1 rules. A new blackout later in the mission gets the full 15 s again (open question 5).
+
+### V2.4 Every revive path, and how the server knows
+
+| Path | What the friend does | How the server detects it | Wakes how |
+| --- | --- | --- | --- |
+| **Good air** | Gets you into good air by any means (carry through the inner door, cycle the hold in, shut the rear door after a blowout, the tug) | The V1 air reading for the person is Good in the step: V1 refill rates (+20 Air/s, +10 Warmth/s) | Wake rule: from 0 that is about 2.5 s (Warmth is the slower) |
+| **Cranked in** | Holds Use on the reel crank (or the arrival reel-in hauls them) | Rescue in progress: the person is clipped and their reel's cranker count is above 0, or `IsArrivalReeling` | The clock stops while the line moves; they wake once they are in good air (the hold must be cycled in or the door shut) |
+| **Towed in** | A spacewalker takes their hand (F6c tow) | Rescue in progress: `GetEvaTowRescuer()` is set | Clock stops; wake in good air |
+| **Life ring** | Throws the ring; reels it in | Rescue in progress: `GetLifeRingHold()` is set (any time on the ring). The ring's rescue set-down in the hold is not by itself a wake: after a blowout the hold is still drafted, so someone shuts the door or uses a canister | Clock stops on the ring; wake in good air or by canister |
+| **Carried** | Lifts them over the shoulder (V2.6) | Rescue in progress: the carry state on the limp pawn is set | Clock stops; wake in good air |
+| **Tug pickup** | Nothing: the tug fetches them (F6c rules, unchanged triggers) | `UOutsideStateComponent::ServerTugPickup` calls `UCrewVitalsComponent::ServerOnTugPickup` after the set-down | Air and Warmth set to at least 25 at once, so the wake rule fires in that step ("Gopher Recovery Tug #7 gave you a whiff of the good stuff.") |
+| **Canister** | Holding a full canister, aims at the blacked-out crewmate within 200 cm (in sight) and holds Use 2 s | The canister's Use, on the server, like the ticket punch: start and continue checks every tick (V2.7) | At the end: Air and Warmth to at least 50, suited: suit tank +50 (to 100 at most); wake rule fires in that step |
+| **Drains switched off** | Nothing: the ship docks (Docked), or the mission leaves the drain gate (Payout) | The V1 gate turns off while someone is BlackedOut | Air and Warmth to at least 25: wake. Nobody dies at the depot or during the payout |
+| **Debug** | `Revive [player]` | The debug command | Air, Warmth to 100, Health to at least 25, wake at once (no woozy) |
+
+"Rescue in progress" is worked out by the server in every vitals step from state that already exists on the server
+(cranker count, arrival reel flag, tow rescuer, ring hold, carry state); none of it is new replication.
+
+### V2.5 Death (server)
+
+- **Triggers:** the blackout clock reaches 0; or Health reaches 0 in any state (only from debug in stage 17: `Kill
+  [player]` is `ServerApplyHit(Health, "Debug")`, `Hurt <amount> [player]`, and `VitalsSet Health 0`). No blackout for
+  Health.
+- **On death:** everything in V2.2 that has not already happened (a Health death from Fine runs steps 1-6 now), state
+  Dead, death cause and the mission time stored, log `[Vitals] Zib DIED (Air) 4:12 into the flight`. A server-only
+  record (`FCrewDeathRecord`: who by unique net id, name, cause, mission time, where (hold, fore, outside), recovered
+  flag) is kept on the game state's vitals records for V3 and V4. No money yet (V4).
+- **The dead player's own view until V3 (owner client):** the camera leaves the head and becomes the **deceased cam**:
+  a fixed spot 250 cm above the body and 150 cm behind it, looking down at it, following the body as it is carried or
+  drifts (a soft follow, 0.5 s lag, never through walls: it slides in like a spring arm). The screen is normal colour.
+  One banner: `You are deceased. Gibby is sorry for your loss.` No other HUD, no input except the menu and voice. The
+  pawn stays possessed by its controller in V2 (V3 swaps this for spectating).
+- **Others** see the limp body; aiming at it: `Zib (deceased)` and `RMB: carry`; a canister refuses: "Too late for
+  that. Gibby is sorry."
+
+### V2.6 The limp body (blacked out and dead)
+
+The body is the player's **own character pawn** in a limp mode, not a new actor. It behaves like a 70 kg prop.
+
+| Where | What it does | How it is moved by others |
+| --- | --- | --- |
+| **Inside, standing ground** | Falls to the floor: capsule shrunk to crouch height, the mesh goes to a **cosmetic ragdoll** on every machine (the Manny physics asset; the capsule is the truth, the ragdoll only drawn). It slides with the felt push and ship shakes like a loose body (people pull, launch shake, docking brake), never walks. | **Carry:** empty hands, Throw (RMB) on it within reach: over the shoulder, carrier at x0.5 and no jump (the passenger carry's numbers and `ReplicatedPassengerCarryMode` Carrying). Throw tap: set down in front. Throw held: a toss at half the passenger throw (yes, through the inner door). Grab on it (Should): drag by the hand at x0.85. |
+| **Inside, blowout** | Not anchored: the people pull takes it like anyone, and the rear door can eject it | As above |
+| **Outside, clipped** | `EVA_Float` with zero input; the tether limit holds it; swings on the line | The crank reels it in (150 cm/s); the arrival reel-in hauls it |
+| **Outside, unclipped (adrift)** | `EVA_Float` with zero input, the drift brake (soft 6.5 m, hard 9 m as built), the suit beacon and the tug rules as built; dead bodies too (the beacon doesn't know) | **F6c tow:** a spacewalker takes its hand; the tow rules unchanged (towed puffs are 0 since a limp body has no input). **Ring:** the auto-catch (Should, V2.9). |
+| **Crossing the rear door plane while carried** | A carrier cannot float out carrying (Should: the carry turns into a tow at the plane; Must for V2: the carry is set down at the plane with "Grab their hand outside") | |
+
+- **Mass and feel:** a carried body slows the carrier as a 70 kg carry (x0.5 walk is the passenger number; physics-
+  netcode may tune it). A thrown body is a 70 kg throw.
+- **The limp pawn must work with no controller** (V3 will move a dead player's controller to a spectator and leave the
+  body behind). Test it with the debug `BodyUnpossess [player]` (V2 debug only).
+- **Placeholder look:** the cosmetic ragdoll; no halo, no sound until V5. A limp suit shows no jet plumes.
+
+### V2.7 The spare air canister and the SPARE AIR rack
+
+**The canister:** a new repair tool kind, **Air Canister** (appended at the end of `ERepairToolKind`), about 4 kg,
+50 cm long, grabbable, carried, thrown, lost overboard and billed like a tool (lost value PLACEHOLDER 50 until V4's
+numbers). Placeholder mesh: a chrome cylinder with a red cap (engine shapes are fine; pipeline-artist Could). Two
+states: **Full** and **Empty** (an empty one has an "EMPTY" tag and does nothing; it stays a prop).
+- **Use:** holding a full canister, aim at a **blacked-out** crewmate within 200 cm and in sight, hold Use 2 s
+  (`CanisterHoldSeconds`): "Give Zib air". The server checks at the start and every tick: user holds a full canister,
+  target is crew and BlackedOut, within reach and sight (inside or outside, floating or not, carried by someone else or
+  not). Let go early: nothing used. At the end: V2.4 canister row, the canister is Empty, a hiss and a gasp (placeholder
+  sound). Holding the canister, Use on a crewmate wins over any other Use on them (the punch rule).
+- **Refusals:** a conscious crewmate: "Zib is breathing fine. Save it." (open question 2); a dead one: "Too late for
+  that. Gibby is sorry."; a passenger: "Passenger hoods are for passengers. And this is for crew."; yourself: not a
+  target (you are never in your own Use trace).
+
+**The SPARE AIR rack (`ASpareAirRack`):** a wall rack with two clip bays and a SPARE AIR label, on the **hold's starboard
+wall, just aft of the LIFE RING station**: about (200, -600, 120) in `Lvl_CargoRun` and `Lvl_PassengerRun` (the ring
+station is at bay 300, about y -700). editor-operator picks the exact spot: inside the hold (y less than -445), clear of
+the ring reel, the ring's hook and its throw line, below any porthole, and reachable from the floor. Why there: the
+person running to the ring grabs a canister on the way, and a spacewalker in a vented hold can reach it without
+cycling in.
+- Grab a canister off its bay like a tool off the hook board; put one back by holding it near a free bay (snap, like the
+  board). The rack replicates which bays hold a canister (for everyone's view).
+- **Refills: only at `MissionStart`.** Every canister (on the rack, in a hand, on the floor, lost overboard) is reset
+  full on its own bay. No refill station during a mission: two saves per run, on purpose.
+- Passenger runs and cargo runs both get the rack (any run can have a spacewalk or a blowout).
+
+### V2.8 Joins, leaves and MissionStart
+
+- **Late joiner:** alive, full, in the crew quarters (as V1). They see blacked-out and dead bodies already in the world
+  from the replicated state; no old blackout sounds replay.
+- **Disconnect while blacked out or dead:** the pawn goes away as today (the body with it; built `EndPlay` returns the
+  suit). Before it goes: a carrier's carry ends cleanly (their carry mode back to None), a rescuer's tow ends, a ring
+  lets go, a crank count is cleaned. The server notes the unique net id in a **left-while-down** list (blacked out or
+  dead) for V3 to use. In V2 a rejoiner comes back alive (V3 makes them a spectator), and an unrecovered body that left
+  is recorded as not recovered.
+- **Disconnect of a carrier or rescuer:** the body is set down where it is (inside) or let go (outside).
+- **MissionStart:** before the built set-downs (`ServerSetDownEveryoneOutside` and the suits going back), every
+  blacked-out or dead crew member is returned to normal: limp off, camera back to the head, state Fine, vitals full
+  (V1), carry and tow cleared, moved to the crew quarters if they were dead or limp anywhere. The death records clear.
+  Every canister is reset full on the rack. Order matters (the limp mode must be off before the airlock's set-down
+  teleports them), so the vitals component hooks `MissionStart` first or the airlock calls it.
+- **Solo:** a blackout with nobody to help ends in death; the run carries on with nobody alive until V3's all-dead end
+  (V2 test builds only; the debug `Revive` gets you back).
+- **Host:** the listen server host can black out and die like anyone.
+
+### V2.9 Build split by owner
+
+| Owner | Work |
+| --- | --- |
+| **gameplay-coder** | The state machine (blackout clock, pause cap, wake rule, Waking and Woozy timers, the 1-floor while woozy, death); `FCrewVitalsPublicNet`; the blackout side effects V2.2 steps 1-5 through each system's server API; the rescue-in-progress test (reads the reel, tow, ring and carry state); tug pickup hook; the drain-gate wake; death records and the left-while-down list; the owner's dark screen, BLACKED OUT line and the deceased cam (camera manager); prompts on limp crewmates; the Air Canister tool kind, its Use and refusals; `ASpareAirRack` (bays, snap, `MissionStart` reset); `MissionStart` order; pilot line tag (Should); debug `Blackout`, `Kill`, `Revive`, `Hurt`, `BodyUnpossess`; extend `ttm.VitalsTest` and `vitals_headless.sh` |
+| **physics-netcode** | The limp movement: input zeroed on the owner and ignored on the server while limp (one bit in the saved move or a server-set flag with the usual grace; no corrections at the blackout moment beyond the ping); the limp pawn with **no controller**; capsule shrink and the cosmetic ragdoll on every machine, blended back on wake; the limp body as a loose body for the felt push, shakes and people pull; **carry of a crew pawn** (server-placed at the carrier's shoulder, the owner stops predicting, smoothing on all machines, set-down, toss) using the passenger carry mode on the carrier; the woozy x0.5 factor in the move (predicted, server-checked with grace); limp `EVA_Float` (zero input, drift brake, tether limit, crank, arrival reel-in); the F6c tow of a limp target; the ring auto-catch (Should: the server holds a limp floater in the ring's catch radius through `ServerSetLifeRingHold`); the limp cork (Should); carry at the rear door plane |
+| **pipeline-artist** (Could) | Placeholder canister (full, empty) and rack meshes; engine shapes are fine for V2 |
+| **editor-operator** | Place `ASpareAirRack` with two canisters in `Lvl_CargoRun` and `Lvl_PassengerRun`; build; the tests below |
+| **reviewer-qa** | Review (owner-only values still owner-only; no stuck carry or tow on every leave path), `Docs/Mechanics.md` entry |
+
+gameplay-coder and physics-netcode can work in parallel: the interface between them is the limp flag (gameplay sets
+it on the server; physics reads it on every machine), the carry start and end calls, and the rescue-in-progress
+queries (physics provides `IsBeingCarried`, gameplay reads the rest from built getters).
+
+### V2.10 Server and client split
+
+| Piece | Server | Owner client | Other clients |
+| --- | --- | --- | --- |
+| Blackout clock, pause, wake, woozy, death | Decides and steps (10 Hz) | Reads the public struct | Reads the public struct |
+| Side effects (drop, let go, leave seat, cancel use) | Each built system's server path | Sees the built replication | Same |
+| Limp movement | Ignores input; simulates the pawn (also with no controller) | Sends no input; predicts the limp float and fall | Smooths the replicated pawn; draws the cosmetic ragdoll |
+| Carry of a limp crewmate | Places the body at the carrier's shoulder; sets the carrier's carry mode | The carrier predicts x0.5; the carried owner only renders | Smooth the body |
+| Woozy speed | Validates the factor in the move | Predicts it | Nothing |
+| Tow, crank, ring on a limp body | Built paths (tow trust, reel, ring hold) | The limp owner's client still simulates its tow and ring follow, with zero input (as built) | As built |
+| Canister Use | Checks, timer, effect, canister state | Prompt and hold bar | See the canister go Empty |
+| SPARE AIR rack | Bays, resets | Prompt | Bay contents |
+| Dark screen, BLACKED OUT line, deceased cam | Nothing | Draws from the public struct | Nothing |
+| Death records, left-while-down list | Server only | Nothing | Nothing |
+
+### V2.11 Touched built systems and their regression checks
+
+| Built system | What V2 does to it | Regression check (must still pass) |
+| --- | --- | --- |
+| **V1 vitals** | New states and the 1-floor | `ttm.VitalsTest` / `vitals_headless.sh` (the 35 V1 checks) |
+| **Grabber and the passenger carry** (`ReplicatedPassengerCarryMode`) | A second kind of carried thing: a crew pawn | Lead, carry, set down and throw a passenger at 0 and 100 ms; `Physics/CarryTest` headless; carrying a crate |
+| **F6c tow** | Target can be limp | Tow a conscious adrift crewmate both ways, drops and breaks (the F6c 2P test); tow lag test |
+| **F6c tug pickup** | Hook after set-down; a body is set down lying | Tug for a conscious adrift crewmate: beacon, honk, set-down in the crew quarters, fee 100 once |
+| **Stage 11 life ring and reel** | Limp holder; auto-catch (Should) | Passenger ring rescue at 0/100/200 ms; crew ring rescue; rescue bonus once |
+| **Stage 11 people pull** | A limp pawn is pulled | One-person blowout pull tests (`Docs/Gotchas.md`: one person per burst); anchored crew not pulled |
+| **Tether reel, crank, arrival reel-in** | Limp target | Crank a conscious spacewalker; braced jam; arrival reel-in and set-down |
+| **EVA airlock CYCLE** | No rule change (limp people block or don't by the built rules: an unclipped or unsuited body in the hold refuses CYCLE out; a body in the doorway refuses closing) | The F6a cycle refusals and the stage 11 CYCLE on a blown door |
+| **EVA movement, jets, puffs** | Input zeroed while limp; woozy factor | F6e headless jets, lag and valve tests; `EvaJetTest` |
+| **Seats** (pilot, copilot, jump) | `ServerLeave` on blackout | Sit, fly, leave normally; AUTO picks up when the pilot leaves |
+| **Grab handle** | Let go on blackout | Blowout anchor on a handle |
+| **Air leak cork** | Limp cork (Should) | Cork and wriggle free (F5c) |
+| **Repair tools** (`ERepairToolKind`, lost overboard) | New kind appended | Hook board tools and the ticket punch; lost-overboard bill for a tool |
+| **Suit locker, `EndPlay`** | A leaver's suit returns | Suit on and off, refill hold, leave while suited |
+| **MissionStart set-downs** | Vitals reset runs first | `MissionStart` mid-EVA and mid-blowout (F6a, stage 11) |
+| **Camera manager** | Deceased cam | Helmet view, Hull-O-Vision in the pilot seat |
+| **Passengers** | Nothing (no vitals) | A passenger-only blowout and the lever: hood, ring, tug, alive |
+
+### V2.12 V2 test list (2-player PIE, listen server + 1 client; the client goes down unless it says otherwise)
+
+- [ ] **Blackout inside:** `VitalsSet Air 1` on the unsuited client in a drafted cabin: blackout at 0, it drops a held
+  crate, lets go of a led passenger, the screen goes 90 % dark with `BLACKED OUT 0:15` counting; the host sees the limp
+  body and `Zib is blacked out (0:14)`.
+- [ ] **Good air wake:** the host carries the client (RMB) through the inner door into the cabin: the clock stops while
+  carried; in good air the client wakes about 2.5 s later, is set down, stands after 2 s, is woozy for 3 s (x0.5, no
+  jump), then normal.
+- [ ] **Crank:** client suited outside, `SuitAir 1`: tank empty, `AIR 0:10`, blackout; the host cranks: the clock
+  stops while the line moves, restarts when the host lets go; in the hold, cycle in: wake.
+- [ ] **Tow and canister outside:** client unsuited walks out of an open rear door (10 s) and blacks out; the host,
+  suited and clipped, takes a canister from the rack, floats out, tows the client (clock stops), and gives air: woken
+  at 50, woozy, puffs at half strength.
+- [ ] **Life ring after a blowout:** client ejected, blacks out at 30 s, on the ring (auto-catch if built, else a
+  conscious catch before blacking out): the clock stops on the ring; set down in the drafted hold, the clock runs again;
+  the host shuts the door (good air: wake) or uses a canister.
+- [ ] **Tug:** client adrift with an empty tank, nobody helps, `EvaTugNow now` before the clock ends: woken at the crew
+  quarters. Again after death: the body is set down lying in the crew quarters, recorded recovered.
+- [ ] **Death:** nobody helps: dead at 15 s, the deceased cam above the body and the banner; the host carries the body
+  and the camera follows; a canister on the body is refused.
+- [ ] **Pause cap:** a blacked-out client left on the ring with nobody reeling dies at 15 s plus 30 s.
+- [ ] **Health:** `Kill <client>` while Fine: dead at once, no blackout; `Hurt 50` then wait: Health back by 1 a second.
+- [ ] **Seat:** the client flying as pilot, `Blackout <client>`: leaves the seat, AUTO or nobody flies.
+- [ ] **Drains off:** a blacked-out client when the ship reaches Docked: woken at 25.
+- [ ] **Rack:** both canisters taken and used (Empty tags); `MissionStart`: both back full on the rack, a canister lost
+  overboard too.
+- [ ] **Leaves:** a carried, a towed and a ringed blacked-out client disconnects: the host's carry, tow or ring ends
+  cleanly; the suit is back in the locker; the client rejoins alive. The carrier disconnects: the body is set down.
+- [ ] **No controller:** `BodyUnpossess <client>` on a dead body: it still falls, floats, can be carried and towed.
+- [ ] **MissionStart** with one dead and one blacked out: both alive, full, in the crew quarters, cameras normal.
+- [ ] **Late join** while a body is in the hold: the joiner sees it limp; no sounds replay.
+- [ ] **Lag 100 ms / 2 %, then 200 ms / 2 %:** blackout, wake and death show on both machines within the ping; the carry
+  doesn't rubber-band more than the passenger carry does; the woozy start brings no correction burst.
+- [ ] **Owner-only:** the client still cannot read the host's Air, Warmth, Health or tank; the public struct has none of
+  them.
+- [ ] **The regression list** in V2.11.
+- [ ] **Perf:** vitals step for 4 players with one blacked out, one dead, under 0.08 ms on the server.
+
+### V2 numbers (all PLACEHOLDER, `FCrewVitalsTuning`)
+
+| Number | Value |
+| --- | --- |
+| `BlackoutSeconds` | 15 s |
+| `BlackoutPauseCapSeconds` | 30 s (stopped time per blackout) |
+| `WakeThreshold` | Air and Warmth 25 |
+| `WakeStandSeconds` / `WoozySeconds` | 2 s / 3 s |
+| `WoozySpeedMultiplier` | 0.5 (walk, jets, puffs) |
+| `CanisterHoldSeconds` / `CanisterReachCm` | 2 s / 200 cm |
+| `CanisterFloor` / `CanisterSuitTankAdd` | Air and Warmth to 50 / +50 % tank |
+| `TugWakeFloor`, `GateWakeFloor` | 25 |
+| Body carry speed / toss | x0.5 / half the passenger throw (physics-netcode) |
+| Canister mass, lost value | 4 kg, 50 (V4) |
+| Deceased cam | 250 cm up, 150 cm back, 0.5 s follow lag |
+
+### V2 gameplay as built (gameplay-coder, 24 Dec 2026)
+
+- **Where it lives.** The state machine, side effects, revive paths and death are in `Vitals/CrewVitalsComponent`
+  (server). `FCrewVitalsPublicNet` replicates to everyone: the clock in 0.1 s steps, the clock-stopped flag, the wake
+  phase, the death cause and the server times, with no vital values. It is resent on every change and once a second while
+  blacked out. The screen, the deceased cam, the look lock and the limp labels are in `Vitals/VitalsHud` (local,
+  cosmetic). The canister and rack are in `Vitals/AirCanister`. New tuning fields: `WakeFloor` 1 (the Air and Warmth floor
+  while waking and woozy) and `DeceasedCam*`.
+- **Deviation: the records.** The death records and the left-while-down list live in a world subsystem,
+  `UCrewVitalsRecords`, not on the game state. It has the same server lifetime and leaves the game state alone. A dead
+  body's recovered flag follows it every step (true while it lies in the hold or fore). A body whose player left is
+  recorded as not recovered. [Claude, 24 Dec 2026]
+- **The tug.** `UOutsideStateComponent::ServerTugPickup` calls `ServerOnTugPickup` itself, as V2.4 says (the immediate
+  tug too). An earlier build inferred the pickup in the vitals step and woke anyone towed or ringed inside before the tug
+  came; fixed after review.
+- **MissionStart order.** `UMissionDirectorComponent::OnMissionStarting` is a new native delegate, broadcast just before
+  `OnMissionStarted` (dynamic delegates run in no fixed order). The vitals bind it. It ends any carry or tow, takes off
+  limp and woozy, moves a down person to the crew quarters (each crew pawn its own spot, 60 cm apart), fills everyone up and clears the
+  records. All of this happens before the airlock's set-down.
+- **The canister is its own Use target**, like the extinguisher. While held and aimed at a crewmate (a cone round the view
+  plus a sight trace, because crew capsules don't block Visibility) or at a passenger, the use trace returns it, so it
+  wins over any other Use there. Refusals:
+  - empty: "The canister is empty. The rack refills at the next flight."
+  - aimed at nothing usable: "Aim it at a crewmate."
+  - the spec's lines for a conscious crewmate, a dead one and a passenger.
+- **Carry input.** Throw (RMB) runs `HandleCrewBodyThrowInput` before the passenger code, which goes to
+  `ServerCrewBodyAction`.
+  - Lifting checks: grab reach + 100 cm slack, empty hands, the body down, then `CanBeginCrewCarry`.
+  - A press-release up to the grabber's `OutsideThrowTapSeconds` (0.25 s if unset) is a tap: set down. Longer is a toss
+    along the view.
+- **Down guards.** A blacked-out, waking or dead player can't Use (client and server), Grab, Throw, take a passenger's
+  hand or look around.
+- **Hands full.** Carrying a crewmate refuses taking a passenger's hand or carrying one ("Your hands are full."), the
+  pilot seat and the jump seats, and a grab (server side). A carry that ends at the rear door plane tells the carrier
+  "Grab their hand outside." The body keeps its player's name (a replicated `CrewName`) after BodyUnpossess.
+- **Editor-round fixes (25 Dec 2026).**
+  - The canister keeps its target through `OnUseStopped(true)`, which the controller calls before `OnUseCompleted`.
+  - A use aimed at nobody is refused at the start: "Aim at a blacked-out crewmate."
+  - `RMB: carry` shows only within lift reach. The name label still shows from 3 m.
+  - A death record keeps the full air reading from the blackout (or from the death, if they died from Fine or Low).
+  - Logs name the body by its kept `CrewName`.
+  - `ttm.VitalsTest` drives the canister's use path on a second blacked-out body.
+- **Lift reach [Claude, 25 Dec 2026].** Measuring the lift from the eye meant a standing carrier could only lift a body
+  within about 1 m of floor distance. A crew-body lift now measures the gap between the carrier's capsule and the body's
+  capsule across the floor: at most `CrewLiftReachCm` 150 cm, with `CrewLiftServerSlackCm` 50 cm of lag slack on the
+  server. Both are PLACEHOLDER tuning in `FCrewVitalsTuning`. You still pick the body by aiming within 3 m, and the
+  `RMB: carry` prompt uses the same test.
+- **Carrier view [Claude, 25 Dec 2026].** The carried body's legs filled the carrier's downward view, so the floor and jump seats could not be aimed at. The carried body's mesh is hidden on the carrier's own machine only (its shadow stays); everyone else sees the shoulder pose. The carrier's cues are the shadow, the x0.5 walk and the HUD.
+- **Canister prompts.** An empty canister aimed at someone reads `[E] Canister empty`, with no hold; a press gets the
+  refusal. Holding a canister aimed at nothing usable shows a quiet hint where the prompt goes: `Aim at a blacked-out
+  crewmate`, or `Canister empty`.
+- **Pilot tag.** The tag goes on the CREW OUTSIDE names only (`Zib, BLACKED OUT 0:09`, `Zib, DECEASED`). An inside crew
+  member who is down has no pilot line yet.
+- **Debug Blackout** sets Air to 0 and blacks out at once, with drains on or off. With drains off the gate wakes them on the
+  next step.
+- **Deceased cam.** On the dead owner's machine, the body mesh is shown to its owner and the first-person arms are hidden.
+  First person comes back when they are back up.
+
+### V2 playtest checklist (reviewer-qa, 24 Dec 2026; on top of V2.12)
+
+**Solo**
+- [ ] `Blackout` while holding a crate, sitting as pilot, on a grab handle and halfway through a locker hold: each lets go.
+- [ ] `Blackout`, then mash move, jump, E, LMB, RMB and the mouse: nothing happens.
+- [ ] `Kill`, then `MissionStart`: first-person view, arms and body visibility back to normal.
+- [ ] `Blackout` then `EvaTugNow now` while adrift: does the person wake?
+
+**2 players**
+- [ ] Client adrift and blacked out, tug honked; tow or ring them into the vented hold before it arrives: they should stay down (known issue: they wake).
+- [ ] Carry the body and sit in the pilot seat, then a jump seat; carry it and take a passenger's hand.
+- [ ] Aim a canister at a body on the floor, looking down and level: the prompt should not flicker or vanish.
+- [ ] Toss a body at the inner door, into a corner, onto crates and at the rear door plane: nothing launches or clips through a wall.
+- [ ] Vent or pop the rear door while one player carries another.
+- [ ] Two dead bodies at `MissionStart`: both in the crew quarters, not inside each other.
+- [ ] Dead host at payout: the results screen and CONTINUE work.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Black out while sprinting and while jumping: no rubber band beyond the ping; the same on waking and when woozy ends.
+- [ ] Lift and set down quickly, several times; tap and hold RMB: the client's tap is never read as a toss.
+
+**Try to break it**
+- [ ] Both players press RMB on the same body at once.
+- [ ] Carrier or body disconnects mid-carry; rescuer disconnects mid-canister hold and mid-tow.
+- [ ] Black out the carrier; black out someone while they reel the ring.
+- [ ] Four players down at once: frame rate, and bodies settling without twitching.
+- [ ] Packaged build: canister and rack visible, ragdoll works.
 
 ## V3: spectating, the dead list, the all-dead end
 
@@ -500,6 +845,22 @@ replayed for a late joiner; art-director review against `Docs/ArtStyle.md`.
 12. A player who leaves while blacked out goes on the dead list; if only the dead are left after a leave, they respawn.
 13. Any crew death blocks EXEMPLARY.
 14. The pilot line shows an outside crew member's tank time (replicated to everyone in 10 s steps).
+15. V2: the blackout clock stops while a friend is actively rescuing you (carrying, towing, cranking, the ring), at
+    most 30 s per blackout.
+16. V2: one wake rule for every path: Air and Warmth both back to 25. The tug and the drain gate (docking, payout) set
+    them to 25; the canister to 50.
+17. V2: the ring's rescue set-down after a blowout is not a wake by itself; the drafted hold still needs the door shut
+    or a canister.
+18. V2: a blackout cancels every Use hold, drops what you hold, lets go of people and the ship, and leaves a seat; a
+    clip, a tow, the ring and a cork stay.
+19. V2: the blacked-out screen is 90 % dark, not black; the dead get a deceased cam above the body until V3.
+20. V2: the limp body is the player's own pawn with a cosmetic ragdoll, carried with RMB like a passenger, tossable,
+    and works with no controller.
+21. V2: the canister is a repair tool kind, revive-only, used with Use like the ticket punch; the SPARE AIR rack is on
+    the hold's starboard wall just aft of the LIFE RING station, refilled only at `MissionStart`.
+22. V2: a carrier can't float out carrying; at the rear door plane the body is set down (Should: turns into a tow).
+23. V2: a player who leaves while blacked out or dead is noted for V3; in V2 they rejoin alive.
+24. V2: woozy is x0.5 for walking, jets and puffs, no jump.
 
 ## Open questions for Jake
 
@@ -508,3 +869,5 @@ replayed for a late joiner; art-director review against `Docs/ArtStyle.md`.
 2. Should the canister also top up a conscious friend (e.g. pass one out to a spacewalker), or stay a revive-only item?
 3. Is 4 min of suit air right, or should a long hull job force one trip in? (Playtest V1 first.)
 4. Is a solo death ending the run right, or should solo get one free tug "rescue" per mission?
+5. Should a second blackout in the same mission be shorter (15 s, then 10, then 5), so the same person can't keep
+   being saved? V2 gives the full 15 s every time.

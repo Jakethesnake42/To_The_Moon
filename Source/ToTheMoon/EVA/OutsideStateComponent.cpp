@@ -14,6 +14,7 @@
 #include "Physics/PeoplePullComponent.h"
 #include "Physics/PeoplePullTypes.h"
 #include "Preflight/LaunchSequenceComponent.h"
+#include "Vitals/CrewVitalsComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -1132,6 +1133,11 @@ void UOutsideStateComponent::ServerTugPickup()
 	}
 	MarkChanged();
 	ServerEnterState(Derived, TEXT("tug pickup"));
+	// Stage 17 V2.4: a blacked-out crew member gets the tug's whiff of air (Air and Warmth to TugWakeFloor)
+	if (UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Character))
+	{
+		Vitals->ServerOnTugPickup();
+	}
 
 	// Stage 11: the results' gag line
 	if (bWasAdrift && Derived != EOutsideState::Adrift)
