@@ -1,6 +1,6 @@
 # Vitals, Death and Spectating Plan (milestone 5, stage 17)
 
-**Status (24 Dec 2026): spec, split into build stages V1-V5. V1 built and merged (PR 63, as-built notes under V1). V2 spec ready to build (24 Dec 2026).** Owner:
+**Status (24 Dec 2026): spec, split into build stages V1-V5. V1 built and merged (PR 63, as-built notes under V1). V2 built, needs playtest (24 Dec 2026).** Owner:
 game-designer. Build spec for stage 17 of `Docs/MissionFlow_Plan.md`. It comes first in the side gig block because the
 Saboteur and the Foil (stage 20), the bomb and the alien (stages 19-20) and the rough-housing tether unhook (stage 18)
 all need people who can die. Numbers marked PLACEHOLDER are starting points for economy-designer and playtest. Design
@@ -411,9 +411,9 @@ owner-only state; nothing in the movement or prediction changes (the jets tank s
 - [ ] Leave `VitalsGod` on, stop PIE, start again: it stays on until turned off.
 - [ ] Throw the rear door open during the Docking approach: note what the hold reads.
 
-## V2: blackout, revive, death (ready to build)
+## V2: blackout, revive, death (built, needs playtest)
 
-**Status (24 Dec 2026): spec ready; builds on V1 as merged (PR 63).** Every call here is **[Claude, 24 Dec 2026]**
+**Status (24 Dec 2026): built on claude/vitals-v2 (5aa8c5c), reviewed by reading, needs playtest; rack placement and the 2P test were still open at review. Builds on V1 as merged (PR 63).** Every call here is **[Claude, 24 Dec 2026]**
 unless marked. Where this section and the summaries above differ, this section wins.
 
 **Goal:** running out of air or warmth knocks you out instead of just turning the row red; a friend has 15 s (plus the
@@ -730,6 +730,34 @@ queries (physics provides `IsBeingCarried`, gameplay reads the rest from built g
   next step.
 - **Deceased cam.** On the dead owner's machine, the body mesh is shown to its owner and the first-person arms are hidden.
   First person comes back when they are back up.
+
+### V2 playtest checklist (reviewer-qa, 24 Dec 2026; on top of V2.12)
+
+**Solo**
+- [ ] `Blackout` while holding a crate, sitting as pilot, on a grab handle and halfway through a locker hold: each lets go.
+- [ ] `Blackout`, then mash move, jump, E, LMB, RMB and the mouse: nothing happens.
+- [ ] `Kill`, then `MissionStart`: first-person view, arms and body visibility back to normal.
+- [ ] `Blackout` then `EvaTugNow now` while adrift: does the person wake?
+
+**2 players**
+- [ ] Client adrift and blacked out, tug honked; tow or ring them into the vented hold before it arrives: they should stay down (known issue: they wake).
+- [ ] Carry the body and sit in the pilot seat, then a jump seat; carry it and take a passenger's hand.
+- [ ] Aim a canister at a body on the floor, looking down and level: the prompt should not flicker or vanish.
+- [ ] Toss a body at the inner door, into a corner, onto crates and at the rear door plane: nothing launches or clips through a wall.
+- [ ] Vent or pop the rear door while one player carries another.
+- [ ] Two dead bodies at `MissionStart`: both in the crew quarters, not inside each other.
+- [ ] Dead host at payout: the results screen and CONTINUE work.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Black out while sprinting and while jumping: no rubber band beyond the ping; the same on waking and when woozy ends.
+- [ ] Lift and set down quickly, several times; tap and hold RMB: the client's tap is never read as a toss.
+
+**Try to break it**
+- [ ] Both players press RMB on the same body at once.
+- [ ] Carrier or body disconnects mid-carry; rescuer disconnects mid-canister hold and mid-tow.
+- [ ] Black out the carrier; black out someone while they reel the ring.
+- [ ] Four players down at once: frame rate, and bodies settling without twitching.
+- [ ] Packaged build: canister and rack visible, ragdoll works.
 
 ## V3: spectating, the dead list, the all-dead end
 
