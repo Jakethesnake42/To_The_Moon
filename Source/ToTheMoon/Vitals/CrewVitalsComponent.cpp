@@ -1305,26 +1305,7 @@ void UCrewVitalsComponent::ServerResetToFull(const TCHAR* Why, bool bMoveIfDown)
 	}
 	if (bWasDown && bMoveIfDown)
 	{
-		if (const AActor* Quarters = ULaunchSequenceComponent::FindCrewQuarters(this))
-		{
-			// Each crew body its own spot: its index among the crew pawns (possessed or not), 0, +1, -1, +2 ... across
-			int32 Slot = 0;
-			for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
-			{
-				if (*It == Character)
-				{
-					break;
-				}
-				if (Get(*It))
-				{
-					++Slot;
-				}
-			}
-			const float Side = (Slot % 2 == 1) ? 1.0f : -1.0f;
-			const float Offset = Side * static_cast<float>((Slot + 1) / 2) * CrewVitalsQuartersSpreadCm;
-			const FVector Spot = Quarters->GetActorLocation() + Quarters->GetActorRightVector() * Offset;
-			Character->TeleportTo(Spot, Quarters->GetActorRotation(), false, true);
-		}
+		ServerMoveToCrewQuarters(Character);
 	}
 	Phase = ECrewWakePhase::None;
 	PhaseLeft = 0.0f;
@@ -1384,6 +1365,33 @@ void UCrewVitalsComponent::ServerApplyLoneCrewPolicy(const TCHAR* Why)
 		Air, Warmth, Health, Tuning.LoneCrewWoozySeconds);
 	SendOwnerSample(true);
 	SendPublicSample(true);
+}
+
+bool UCrewVitalsComponent::ServerMoveToCrewQuarters(ACharacter* Character)
+{
+	const AActor* Quarters = Character ? ULaunchSequenceComponent::FindCrewQuarters(Character) : nullptr;
+	UWorld* World = Character ? Character->GetWorld() : nullptr;
+	if (!Quarters || !World || !Character->HasAuthority())
+	{
+		return false;
+	}
+	// Each crew body its own spot: its index among the crew pawns (possessed or not), 0, +1, -1, +2 ... across
+	int32 Slot = 0;
+	for (TActorIterator<ACharacter> It(World); It; ++It)
+	{
+		if (*It == Character)
+		{
+			break;
+		}
+		if (Get(*It))
+		{
+			++Slot;
+		}
+	}
+	const float Side = (Slot % 2 == 1) ? 1.0f : -1.0f;
+	const float Offset = Side * static_cast<float>((Slot + 1) / 2) * TTMCrewVitalsLocal::CrewVitalsQuartersSpreadCm;
+	const FVector Spot = Quarters->GetActorLocation() + Quarters->GetActorRightVector() * Offset;
+	return Character->TeleportTo(Spot, Quarters->GetActorRotation(), false, true);
 }
 
 bool& UCrewVitalsComponent::TestForceDrains()

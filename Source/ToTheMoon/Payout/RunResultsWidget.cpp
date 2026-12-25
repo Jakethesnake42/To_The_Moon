@@ -49,6 +49,9 @@ namespace TTMResultsStyle
 	constexpr float ResultsContinueCooldownSeconds = 2.0f;
 	/** R1: the card grows by this much while the company ledger strip has its own row above the footer. */
 	constexpr float ResultsLedgerStripHeight = 78.0f;
+	/** Stage 17 V3: the front card's CREW row: death lines shown before "+N more", and the height each line adds. */
+	constexpr int32 ResultsCrewFrontLines = 2;
+	constexpr float ResultsCrewLineHeight = 22.0f;
 
 	/** "+2,500" / "-4,000". */
 	FText ResultsSignedMoney(int32 Amount)
@@ -410,6 +413,13 @@ void URunResultsWidget::BuildLayout()
 	UVerticalBoxSlot* GibbySlot = SummaryBox->AddChildToVerticalBox(GibbyText);
 	GibbySlot->SetPadding(FMargin(0.0f, 12.0f, 0.0f, 0.0f));
 
+	// Stage 17 V3: the CREW row (collapsed when the run has none)
+	CrewSummaryText = MakeText(FText::GetEmpty(), TEXT("Regular"), 15, ResultsInk());
+	CrewSummaryText->SetAutoWrapText(true);
+	CrewSummaryText->SetVisibility(ESlateVisibility::Collapsed);
+	UVerticalBoxSlot* CrewSummarySlot = SummaryBox->AddChildToVerticalBox(CrewSummaryText);
+	CrewSummarySlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
+
 	// Tally tiles (rebuilt on each refresh: which tiles show depends on the run)
 	TallyBox = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Tallies"));
 	UVerticalBoxSlot* TallySlot = SummaryBox->AddChildToVerticalBox(TallyBox);
@@ -680,6 +690,23 @@ void URunResultsWidget::RefreshSummaryPage(const FRunSummary& Summary)
 		GibbyText->SetText(Summary.GibbyLine.IsEmpty() ? FText::GetEmpty()
 			: FText::Format(LOCTEXT("GibbySays", "\"{0}\"  - Gibby"), Summary.GibbyLine));
 		GibbyText->SetVisibility(Summary.GibbyLine.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+
+	// ---- The CREW row: the line, then up to two death lines and "+N more" (all of them on the full statement) ----
+	if (CrewSummaryText)
+	{
+		const FString CrewText = UPayoutComponent::BuildCrewSummaryText(Summary, ResultsCrewFrontLines);
+		CrewSummaryText->SetText(FText::FromString(CrewText));
+		CrewSummaryText->SetColorAndOpacity(FSlateColor(Summary.bCrewLost ? ResultsRed() : ResultsInk()));
+		CrewSummaryText->SetFont(FCoreStyle::GetDefaultFontStyle(Summary.bCrewLost ? TEXT("Bold") : TEXT("Regular"), 15));
+		CrewSummaryText->SetVisibility(CrewText.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		// The card grows by a line height per CREW line, so the money line never drops off the bottom
+		int32 Newlines = 0;
+		for (const TCHAR Char : CrewText)
+		{
+			Newlines += Char == TEXT('\n') ? 1 : 0;
+		}
+		ShownCrewFrontLines = CrewText.IsEmpty() ? 0 : Newlines + 1;
 	}
 
 	// ---- Tally tiles: only the ones this run has ----
@@ -1129,7 +1156,8 @@ void URunResultsWidget::RefreshLedgerStrip()
 	// The card keeps one height while the run is banked, whichever page shows
 	if (USizeBox* PaperSizeBox = WidgetTree ? Cast<USizeBox>(WidgetTree->FindWidget(TEXT("PaperSize"))) : nullptr)
 	{
-		PaperSizeBox->SetHeightOverride(ResultsPaperHeight + (Ledger ? ResultsLedgerStripHeight : 0.0f));
+		PaperSizeBox->SetHeightOverride(ResultsPaperHeight + (Ledger ? ResultsLedgerStripHeight : 0.0f)
+			+ (ShownCrewFrontLines > 0 ? 8.0f + ShownCrewFrontLines * ResultsCrewLineHeight : 0.0f));
 	}
 	LedgerStrip->SetVisibility((Ledger && !bDetailsShown) ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (!Ledger)

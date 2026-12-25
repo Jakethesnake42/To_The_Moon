@@ -571,6 +571,26 @@ void UPayoutComponent::FinaliseRun()
 // ---------------------------------------------------------------------------------------------------------------
 // Server: the summary
 
+FString UPayoutComponent::BuildCrewSummaryText(const FRunSummary& Summary, int32 MaxDeathLines)
+{
+	if (Summary.CrewLine.IsEmpty())
+	{
+		return FString();
+	}
+	TArray<FString> Lines;
+	Lines.Add(Summary.CrewLine);
+	const int32 Shown = FMath::Min(Summary.CrewDeathLines.Num(), FMath::Max(0, MaxDeathLines));
+	for (int32 Index = 0; Index < Shown; ++Index)
+	{
+		Lines.Add(Summary.CrewDeathLines[Index]);
+	}
+	if (Summary.CrewDeathLines.Num() > Shown)
+	{
+		Lines.Add(FString::Printf(TEXT("+%d more"), Summary.CrewDeathLines.Num() - Shown));
+	}
+	return FString::Join(Lines, TEXT("\n"));
+}
+
 void UPayoutComponent::ServerRebuildSummary(const TCHAR* Why, bool bRefreshCrewLines)
 {
 	if (!HasServerAuthority())
@@ -1197,6 +1217,16 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 		*UMissionDirectorComponent::GetRunTypeDisplayName(Summary.RunType).ToString(), *Summary.DestinationName.ToString(),
 		*FormatRunTime(Summary.RunTimeSeconds), *FString::Join(Summary.CrewNames, TEXT(", ")),
 		Summary.HostName.IsEmpty() ? TEXT("-") : *Summary.HostName));
+
+	// Stage 17 V3: the CREW row, every death line
+	if (!Summary.CrewLine.IsEmpty())
+	{
+		OutLines.Add(FString::Printf(TEXT("CREW%s: %s"), Summary.bCrewLost ? TEXT(" (TOTAL LOSS)") : TEXT(""), *Summary.CrewLine));
+		for (const FString& DeathLine : Summary.CrewDeathLines)
+		{
+			OutLines.Add(FString::Printf(TEXT("  %s"), *DeathLine));
+		}
+	}
 
 	OutLines.Add(FString::Printf(TEXT("Crates (%d delivered, %d lost/forfeited/undelivered):"), Summary.CratesDelivered, Summary.CratesLost));
 	for (const FRunCrateLine& Line : Summary.Crates)

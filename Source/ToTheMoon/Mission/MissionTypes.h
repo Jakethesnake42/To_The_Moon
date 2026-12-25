@@ -173,7 +173,7 @@ struct FMissionPhaseState
 	UPROPERTY()
 	double CrewLostServerTime = 0.0;
 
-	/** Where the ship was at the all-dead end (ECrewLostWhere: 0 the pad, 1 towed, 2 docked). */
+	/** Where the ship was at the all-dead end (ECrewLostWhere: 0 the pad, 1 towed, 2 docked, 3 refused at the berth). */
 	UPROPERTY()
 	uint8 CrewLostWhere = 0;
 };

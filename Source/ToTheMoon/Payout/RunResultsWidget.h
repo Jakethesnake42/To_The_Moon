@@ -159,6 +159,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> BiggestFeesText;
 
+	/** Stage 17 V3: the CREW row on the front card ("Crew: 2 of 3 reported for duty", the first death lines). */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> CrewSummaryText;
+
+	/** Lines in CrewSummaryText (0 when hidden): the card grows by them. */
+	int32 ShownCrewFrontLines = 0;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> DetailsButton;
 

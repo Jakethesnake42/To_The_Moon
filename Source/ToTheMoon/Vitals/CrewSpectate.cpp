@@ -1108,6 +1108,10 @@ bool UCrewLossSubsystem::ServerReviveSpectator(APlayerController* PC, const TCHA
 	if (GameMode && !PC->GetPawn())
 	{
 		GameMode->RestartPlayer(PC);
+		if (ACharacter* NewBody = Cast<ACharacter>(PC->GetPawn()))
+		{
+			UCrewVitalsComponent::ServerMoveToCrewQuarters(NewBody);
+		}
 	}
 	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] %s restarted in a new pawn (%s)."), *PC->PlayerState->GetPlayerName(), Why ? Why : TEXT(""));
 	if (PC->GetPawn())
@@ -1139,7 +1143,8 @@ bool UCrewLossSubsystem::ServerBeginCrewLost(const TCHAR* Why, bool bFromWait)
 		// Something else reached Payout during the wait (the F7D.5b refusal): still a TOTAL LOSS, no second jump or bill
 		if (Phase == EMissionPhase::Payout)
 		{
-			Director->ServerSetCrewLost(static_cast<uint8>(ECrewLostWhere::Docked));
+			Director->ServerSetCrewLost(static_cast<uint8>(UDockingControlComponent::IsBerthRefused(this)
+				? ECrewLostWhere::RefusedAtBerth : ECrewLostWhere::Docked));
 			if (UPayoutComponent* Payout = UPayoutComponent::Get(this))
 			{
 				Payout->ServerRebuildSummary(TEXT("crew lost"), true);
@@ -1154,11 +1159,15 @@ bool UCrewLossSubsystem::ServerBeginCrewLost(const TCHAR* Why, bool bFromWait)
 	}
 	const bool bDockedPhase = Phase == EMissionPhase::CargoUnload || Phase == EMissionPhase::ShoreLeave || Phase == EMissionPhase::Refuel;
 	UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
+	// Review V3: during BERTH CLOSED the ship never latched: refused at the berth, not docked
+	const bool bRefusedNow = !bDockedPhase && UDockingControlComponent::IsBerthRefused(this);
 	ECrewLostWhere Where = !ULaunchSequenceComponent::IsShipInFlight(this) ? ECrewLostWhere::Pad
-		: ((bDockedPhase || (Damage && Damage->IsBillFrozen())) ? ECrewLostWhere::Docked : ECrewLostWhere::Towed);
+		: (bRefusedNow ? ECrewLostWhere::RefusedAtBerth
+			: ((bDockedPhase || (Damage && Damage->IsBillFrozen())) ? ECrewLostWhere::Docked : ECrewLostWhere::Towed));
 	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] CREW LOST (%s) in %s: %s."), Why ? Why : TEXT(""),
 		*UMissionDirectorComponent::GetPhaseDisplayName(Phase).ToString(),
-		Where == ECrewLostWhere::Pad ? TEXT("on the pad") : (Where == ECrewLostWhere::Docked ? TEXT("docked") : TEXT("towed home")));
+		Where == ECrewLostWhere::Pad ? TEXT("on the pad") : Where == ECrewLostWhere::Docked ? TEXT("docked")
+			: Where == ECrewLostWhere::RefusedAtBerth ? TEXT("refused at the berth, not docked") : TEXT("towed home"));
 	OnCrewLostBegin.Broadcast(Where);
 	if (Where == ECrewLostWhere::Towed && !(Damage && (Damage->IsTowed() || Damage->ServerTowForCrewLoss())))
 	{
@@ -1325,6 +1334,12 @@ void UCrewLossSubsystem::HandleMissionStarting()
 		{
 			GameMode->RestartPlayer(PC);
 		}
+		// The ship is home now, so the start spot is the boarding PlayerStart on the depot floor: the dead come back in
+		// the crew quarters instead, on their own spot, like a crew body reset there
+		if (ACharacter* NewBody = Cast<ACharacter>(PC->GetPawn()))
+		{
+			UCrewVitalsComponent::ServerMoveToCrewQuarters(NewBody);
+		}
 		UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] MissionStart: %s has no body: RestartPlayer (%s)."), *PC->PlayerState->GetPlayerName(),
 			PC->GetPawn() ? *PC->GetPawn()->GetName() : TEXT("no pawn"));
 		if (PC->GetPawn())
@@ -1463,7 +1478,9 @@ void TTMCrewSpectate::DrawCrewLostCard(const UObject* WorldContextObject, UCanva
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
 	const ECrewLostWhere Where = static_cast<ECrewLostWhere>(Director->GetPhaseState().CrewLostWhere);
 	const TCHAR* Line = Where == ECrewLostWhere::Towed ? TEXT("Gopher Recovery Tug #7 is towing the ship home.")
-		: Where == ECrewLostWhere::Pad ? TEXT("The ship never left the pad.") : TEXT("The ground crew will see to the ship.");
+		: Where == ECrewLostWhere::Pad ? TEXT("The ship never left the pad.")
+		: Where == ECrewLostWhere::RefusedAtBerth ? TEXT("Refused at the berth. The depot tug will see to the ship.")
+		: TEXT("The ground crew will see to the ship.");
 	FCanvasTileItem Shade(FVector2D(0.0f, Canvas->ClipY * 0.36f), FVector2D(Canvas->ClipX, Canvas->ClipY * 0.22f), FLinearColor(0.0f, 0.0f, 0.0f, 0.7f));
 	Shade.BlendMode = SE_BLEND_Translucent;
 	Canvas->DrawItem(Shade);

@@ -1133,6 +1133,12 @@ Inside the V2 `OnMissionStarting` handler (before the airlock's set-downs), for 
   server).
 - [Claude, 25 Dec 2026] A Lone Crew Policy death while adrift calls the tug at once first (`ServerCallTug(.., true)`):
   the normal crew tow fee, never a rescue or its bonus.
+- V3 editor round follow-ups (25 Dec 2026): the `[Gibby]` notice shows on screen; a dead player with no body comes back
+  at `MissionStart` (or a debug Revive) in the crew quarters on their own 60 cm spot
+  (`UCrewVitalsComponent::ServerMoveToCrewQuarters`), not at the boarding PlayerStart; the front results card shows the
+  CREW row (the line, the first 2 death lines, "+N more"; the card grows to fit) and `PayoutStatus` prints it with every
+  death line; everyone dead during BERTH CLOSED is "refused at the berth" (`ECrewLostWhere::RefusedAtBerth`, card line
+  "Refused at the berth. The depot tug will see to the ship."), not docked.
 - Headless additions in `ttm.VitalsTest`: revive inside the spectate delay (back in the own body, off the dead list),
   the wait's recount cancels the end, the last-leaver start (with the death's wait dropped first) and its results line
   (`Crew: 0 of 2`), `PlayerCanRestart` false for a spectator, the name fallback, a join during the end's Payout
@@ -1178,6 +1184,9 @@ Policy costs anything; a balance check that one death costs about one bad late f
 TOTAL LOSS stamp text moved to V3 [Claude, 25 Dec 2026]; V4 adds the money lines beside them.
 **Tests:** one death recovered and one not; all dead (TOTAL LOSS with TOWED); a revive only (line, no fee); the saved
 company bank matches the bill; regression: a clean run still gets EXEMPLARY.
+**Found in the V3 editor round (25 Dec 2026), left for V4's money rules:**
+- An all-dead run on the pad still bills the 1,750 emergency fuel top-up.
+- "By the book +150" is still paid on a TOTAL LOSS.
 
 ## V5: look and sound
 

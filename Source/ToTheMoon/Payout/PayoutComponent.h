@@ -50,6 +50,10 @@ public:
 	 *  next tick while in Payout. bRefreshCrewLines: take the CREW row from the death records again. */
 	void ServerRebuildSummary(const TCHAR* Why, bool bRefreshCrewLines = false);
 
+	/** Stage 17 V3: the CREW row as lines: "Crew: 2 of 3 reported for duty", then up to MaxDeathLines death lines and
+	 *  "+N more" (empty when the summary has no CREW line). The front card and PayoutStatus. */
+	static FString BuildCrewSummaryText(const FRunSummary& Summary, int32 MaxDeathLines);
+
 	// ---- Any side ----
 
 	UFUNCTION(BlueprintPure, Category = "Payout")

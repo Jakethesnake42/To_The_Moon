@@ -36,7 +36,9 @@ enum class ECrewLostWhere : uint8
 {
 	Pad,
 	Towed,
-	Docked
+	Docked,
+	/** Review V3: the berth was refused (BERTH CLOSED), the ship never latched. */
+	RefusedAtBerth
 };
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FTTMCrewWatchTargetChanged, APlayerController* /*Spectator*/, AActor* /*NewTarget*/);

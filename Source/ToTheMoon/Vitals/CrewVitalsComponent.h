@@ -115,6 +115,9 @@ public:
 	 *  (limp off, carry and woozy cleared), moved to the crew quarters if bMoveIfDown and they were down. */
 	void ServerResetToFull(const TCHAR* Why, bool bMoveIfDown = false);
 
+	/** Server: Character to its own spot in the crew quarters (60 cm apart by crew pawn index). False with no quarters. */
+	static bool ServerMoveToCrewQuarters(ACharacter* Character);
+
 	/** V2: black out now (the debug Blackout; also the step's own rule). False when already down. */
 	bool ServerBlackOut(ECrewDeathCause Cause, const TCHAR* Why);
 
