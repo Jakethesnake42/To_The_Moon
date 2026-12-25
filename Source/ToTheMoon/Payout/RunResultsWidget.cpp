@@ -695,7 +695,9 @@ void URunResultsWidget::RefreshSummaryPage(const FRunSummary& Summary)
 	// ---- The CREW row: the line, then up to two death lines and "+N more" (all of them on the full statement) ----
 	if (CrewSummaryText)
 	{
-		const FString CrewText = UPayoutComponent::BuildCrewSummaryText(Summary, ResultsCrewFrontLines);
+		// Only when someone died (or TOTAL LOSS): a clean run keeps the card as it was
+		const bool bShowCrew = Summary.bCrewLost || Summary.CrewDeathLines.Num() > 0;
+		const FString CrewText = bShowCrew ? UPayoutComponent::BuildCrewSummaryText(Summary, ResultsCrewFrontLines) : FString();
 		CrewSummaryText->SetText(FText::FromString(CrewText));
 		CrewSummaryText->SetColorAndOpacity(FSlateColor(Summary.bCrewLost ? ResultsRed() : ResultsInk()));
 		CrewSummaryText->SetFont(FCoreStyle::GetDefaultFontStyle(Summary.bCrewLost ? TEXT("Bold") : TEXT("Regular"), 15));
