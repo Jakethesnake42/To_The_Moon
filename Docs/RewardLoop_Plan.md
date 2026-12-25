@@ -701,6 +701,38 @@ read `FCompanyNetState` (PendingOrder, ReturnableIds, TubeSerial, PaidSerial, Ho
   `GateLeverHoldSeconds` 1, `bFullRefundUntilGateOpens` true (FCompanyTuning, matching Data/Milestone5_Rewards.csv;
   the two hold times have no row yet).
 
+**R2 editor-round fixes (gameplay-coder, 25 Dec 2026):**
+- **Passengers arrive when the gate opens.** A run started into the Hangar spawns no passengers; the roster spawns at
+  its queue points when the gate opens (`UPassengerManifestComponent::StartRoster`, from the phase change out of None),
+  then boarding opens as before. A run that skips the Hangar spawns them at the start, as before. They do not walk out
+  from behind the shutter (the nav mesh there is unchecked) [Claude, 25 Dec 2026]. Bags are luggage cargo and are
+  unchanged.
+- **The lever's ratchet** is one looping audio component on the handle, started with the hold and stopped on release,
+  cancel, a hold left stale for 1 s (a disconnect) and EndPlay; it no longer spawns a sound every 0.5 s. The lectern
+  plays one-shots only (nothing to fix).
+- **The book's layout flows:** the left-page copy (headline, swoosh, pitch, What it does, fine print, progress) and
+  the order form (title, order line, fit-out line, ORDER, the note, What happens next) are vertical boxes, each in a
+  scale box that only shrinks it if it would overrun the page. A two-line headline pushes everything down and the
+  swoosh sits under its last line. The order line uses the short name ("Lava lamp . . . 400"); the name shrinks to
+  70 % beside the price, then ends in an ellipsis. The slip's item and requester name do the same inside the slip.
+  The CREDIT HOLD stamp moved up and to 840 x 350 (it ends at y 530; the copy starts at 580).
+- **COMING SOON greys the whole illustration:** with `/Game/UI/WishBook/M_WB_Desaturate` (a UI material with a
+  texture parameter `Texture`) the art is drawn truly grey; else a `T_WB_Item_<X>_Grey` copy; else a drawn wash (a
+  warm-grey silhouette under a faint dimmed copy), which only mutes the hue. The blue progress diamond stays blue. The
+  same rule covers the R3 pages.
+- **The Use key closes the book** (as Esc does); a held key's repeats are ignored.
+- **HUD:** the bank readout is now a line in the Next step panel ("Bank 1,000", red with " (CREDIT HOLD)" in debt),
+  so it no longer overlaps the panel in narrow windows.
+- **The departure board** shows the same text on its back face (the black Ink back the crew see from the hold door):
+  `BackHeaderText` / `BackRowsText` mirror the front texts' place, size, colour and font (`bTextOnBothFaces`).
+- **The key name after a reconnect:** if the live mapping query has no keyboard key for Use, the prompt reads it from
+  the default mapping contexts before it falls back to a gamepad key name.
+- **Logs:** every shop notice to all is also logged (`[WishBook] Notice to all: ...`); a requester leaving logs
+  "Order No. N (...) cleared: the requester X left the session"; anyone else leaving logs that the order stays.
+- **Test:** `ttm.WishBookTest` now clicks ORDER, RETURN, CANCEL and CLOSE through `FSlateApplication` pointer events,
+  presses Esc and the Use key, and checks the cursor is off and the input mode is Game Only after each close. It turns
+  `Slate.SkipWidgetDrawingInHeadlessMode` off for those steps and puts it back.
+
 ### R2 playtest checklist (reviewer-qa, 25 Dec 2026)
 
 In PIE, Esc may stop play instead of closing the book: rebind Stop or test in Standalone.

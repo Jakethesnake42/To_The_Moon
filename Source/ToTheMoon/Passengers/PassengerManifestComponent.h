@@ -264,6 +264,8 @@ private:
 	void ResetForNewMission(EMissionRunType RunType);
 	void DestroyPassengers();
 	void SpawnRoster();
+	/** The roster at the gate, the ship-motion bind and the tick (MissionStart, or the gate opening after the Hangar). */
+	void StartRoster();
 	void OpenBoarding();
 	void CloseBoarding(const TCHAR* Why);
 	void DoLiftoff();
@@ -353,6 +355,10 @@ private:
 	double LastMoodTickTime = -1.0;
 	bool bRoughRideApplied = false;
 	bool bRoughRotationApplied = false;
+
+	/** R2: a passenger run that started into the Hangar: the roster spawns when the gate opens (the spec: nobody queues
+	 *  while the crew shops). */
+	bool bRosterWaitsForGate = false;
 	/** Earth launch: each standing passenger's last stumble on the ground (GroundStumbleCooldownSeconds). */
 	TMap<TWeakObjectPtr<APassengerCharacter>, double> LastGroundStumbleTime;
 	/** Per bag or freight crate (cargo ManifestId): dents already charged to the owner's mood, and those whose loss was

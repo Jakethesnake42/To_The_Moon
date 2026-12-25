@@ -19,8 +19,13 @@
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ScaleBox.h"
+#include "Components/ScaleBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
@@ -57,8 +62,27 @@ namespace TTMWishBookStyle
 	/** The slip, narrowed so the tabs show (review 1, N1): 640 x 420 art at this scale, its fields scaled with it. */
 	constexpr float BookSlipScale = 0.84f;
 	const FVector2D BookSlipAt(850.0f, 150.0f);
-	/** The COMING SOON page: the art faded (no hue). */
-	const FLinearColor BookGreyTint(0.62f, 0.62f, 0.62f, 0.55f);
+	/** The COMING SOON page, the whole illustration greyed (R2 art review; the progress diamond keeps its blue):
+	 *  1. M_WB_Desaturate (a UI material, texture parameter "Texture"): true grey, drawn at this opacity;
+	 *  2. T_WB_Item_<X>_Grey (a grey copy, like T_WB_PriceFlash_Grey);
+	 *  3. drawn: the art tinted black at low alpha (a warm-grey silhouette on the paper) under a faint dimmed copy for
+	 *     the detail. Slate tints multiply per channel, so this only mutes the hue; 1 or 2 remove it. */
+	const TCHAR* const BookDesaturateMaterial = TEXT("M_WB_Desaturate");
+	const FName BookDesaturateTextureParam(TEXT("Texture"));
+	constexpr float BookGreyMaterialOpacity = 0.75f;
+	const FLinearColor BookAdSilhouette(0.0f, 0.0f, 0.0f, 0.3f);
+	const FLinearColor BookAdWashTint(0.5f, 0.5f, 0.5f, 0.16f);
+	/** One-line fields shrink to this before the ellipsis. */
+	constexpr float BookOneLineMinScale = 0.7f;
+	/** The flowing columns (R2 editor round): the left-page copy under the ad, and the order form. Each scales down
+	 *  (never up) to fit its box. The copy ends above the page number (945); the form above the page turns (880). */
+	const FVector2D BookCopyAt(80.0f, 580.0f);
+	const FVector2D BookCopySize(660.0f, 350.0f);
+	const FVector2D BookFormAt(890.0f, 160.0f);
+	const FVector2D BookFormSize(480.0f, 700.0f);
+	/** The slip's one-line fields: from their x to the next field or the slip's edge (art px, times the slip scale). */
+	constexpr float BookSlipItemWidth = (460.0f - 150.0f) * BookSlipScale;
+	constexpr float BookSlipNameWidth = (610.0f - 250.0f) * BookSlipScale;
 
 	UTexture2D* BookTexture(const TCHAR* Name)
 	{
@@ -124,6 +148,13 @@ FReply UWishBookWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyE
 {
 	const FKey Key = InKeyEvent.GetKey();
 	if (Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right)
+	{
+		HandleCloseClicked();
+		return FReply::Handled();
+	}
+	// R2 editor round: the Use key that opened the book closes it (a fresh press: a held key's repeats are ignored)
+	if (const AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetOwningPlayer());
+		PC && !InKeyEvent.IsRepeat() && PC->IsUseKey(Key))
 	{
 		HandleCloseClicked();
 		return FReply::Handled();
@@ -219,6 +250,128 @@ UButton* UWishBookWidget::AddButton(const FString& Label, const FVector2D& At, c
 	return Button;
 }
 
+UTextBlock* UWishBookWidget::MakeText(const FString& Text, FName Typeface, int32 Size, const FLinearColor& Color, float WrapAt)
+{
+	UTextBlock* Block = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+	Block->SetText(FText::FromString(Text));
+	Block->SetFont(FCoreStyle::GetDefaultFontStyle(Typeface, Size));
+	Block->SetColorAndOpacity(FSlateColor(Color));
+	if (WrapAt > 0.0f)
+	{
+		// A fixed wrap width, not auto-wrap: the column's height is then known before layout, so its scale box can fit it
+		Block->SetWrapTextAt(WrapAt);
+	}
+	return Block;
+}
+
+UButton* UWishBookWidget::MakeButton(const FString& Label, UTextBlock*& OutLabel)
+{
+	using namespace TTMWishBookStyle;
+	UButton* Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
+	Button->SetBackgroundColor(BookHiVis());
+	OutLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+	OutLabel->SetText(FText::FromString(Label));
+	OutLabel->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Black"), 30));
+	OutLabel->SetColorAndOpacity(FSlateColor(BookInk()));
+	Button->SetContent(OutLabel);
+	return Button;
+}
+
+void UWishBookWidget::MakeOneLine(UTextBlock* Block)
+{
+	Block->SetAutoWrapText(false);
+	Block->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+	Block->SetClipping(EWidgetClipping::ClipToBounds);
+}
+
+void UWishBookWidget::PlaceColumn(UPanelWidget* Column, const FVector2D& At, const FVector2D& Size, const TCHAR* Name)
+{
+	USizeBox* Width = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Width->SetWidthOverride(Size.X);
+	Width->SetContent(Column);
+	UScaleBox* Fit = WidgetTree->ConstructWidget<UScaleBox>(UScaleBox::StaticClass(), Name);
+	Fit->SetStretch(EStretch::ScaleToFit);
+	Fit->SetStretchDirection(EStretchDirection::DownOnly);
+	if (UScaleBoxSlot* FitSlot = Cast<UScaleBoxSlot>(Fit->SetContent(Width)))
+	{
+		FitSlot->SetHorizontalAlignment(HAlign_Left);
+		FitSlot->SetVerticalAlignment(VAlign_Top);
+	}
+	Fit->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	Place(Fit, At, Size);
+}
+
+void UWishBookWidget::SetFittedLine(UTextBlock* Block, const FString& Text, FName Typeface, int32 Size, float Width)
+{
+	using namespace TTMWishBookStyle;
+	int32 Fit = Size;
+	if (FSlateApplication::IsInitialized() && Width > 0.0f)
+	{
+		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+		const float Wide = Measure->Measure(Text, FCoreStyle::GetDefaultFontStyle(Typeface, Size)).X;
+		if (Wide > Width)
+		{
+			Fit = FMath::Max(FMath::FloorToInt(Size * BookOneLineMinScale), FMath::FloorToInt(Size * Width / Wide));
+		}
+	}
+	Block->SetFont(FCoreStyle::GetDefaultFontStyle(Typeface, Fit));
+	Block->SetText(FText::FromString(Text));
+}
+
+void UWishBookWidget::SetAdGrey(UTexture2D* Ad, const FString& AdName)
+{
+	using namespace TTMWishBookStyle;
+	SetShown(AdWash, false);
+	if (UMaterialInterface* Desaturate = Cast<UMaterialInterface>(TTMVitalsFx::FindAsset(BookDesaturateMaterial, BookFolder)))
+	{
+		if (!AdGreyMaterial || AdGreyMaterial->Parent != Desaturate)
+		{
+			AdGreyMaterial = UMaterialInstanceDynamic::Create(Desaturate, this);
+		}
+		AdGreyMaterial->SetTextureParameterValue(BookDesaturateTextureParam, Ad);
+		AdImage->SetBrushFromMaterial(AdGreyMaterial);
+		AdImage->SetColorAndOpacity(FLinearColor(1.0f, 1.0f, 1.0f, BookGreyMaterialOpacity));
+		return;
+	}
+	if (UTexture2D* GreyCopy = BookTexture(*(AdName + TEXT("_Grey"))))
+	{
+		AdImage->SetBrushFromTexture(GreyCopy, false);
+		AdImage->SetColorAndOpacity(FLinearColor::White);
+		return;
+	}
+	AdImage->SetBrushFromTexture(Ad, false);
+	AdImage->SetColorAndOpacity(BookAdSilhouette);
+	if (AdWash)
+	{
+		AdWash->SetBrushFromTexture(Ad, false);
+		AdWash->SetColorAndOpacity(BookAdWashTint);
+		SetShown(AdWash, true);
+	}
+}
+
+void UWishBookWidget::ShowItemForTest(FName Id)
+{
+	const int32 Index = PageIds.IndexOfByKey(Id);
+	if (Index != INDEX_NONE)
+	{
+		ShowPage(Index, false);
+	}
+}
+
+UButton* UWishBookWidget::GetButtonForTest(const FString& Which) const
+{
+	const TPair<const TCHAR*, UButton*> Buttons[] = { { TEXT("ORDER"), OrderButton }, { TEXT("RETURN"), ReturnButton }, { TEXT("CANCEL"), CancelButton },
+		{ TEXT("CLOSE"), CloseButton }, { TEXT("PREV"), PrevButton }, { TEXT("NEXT"), NextButton } };
+	for (const TPair<const TCHAR*, UButton*>& Button : Buttons)
+	{
+		if (Which.Equals(Button.Key, ESearchCase::IgnoreCase))
+		{
+			return Button.Value;
+		}
+	}
+	return nullptr;
+}
+
 void UWishBookWidget::BuildLayout()
 {
 	using namespace TTMWishBookStyle;
@@ -299,6 +452,8 @@ void UWishBookWidget::BuildLayout()
 	}
 
 	AdImage = AddImage(TEXT("T_WB_Item_LavaLamp"), FVector2D(120.0f, 100.0f), FVector2D(480.0f, 480.0f), BookGreyPanel());
+	AdWash = AddImage(TEXT("T_WB_Item_LavaLamp"), FVector2D(120.0f, 100.0f), FVector2D(480.0f, 480.0f), FLinearColor::Transparent);
+	AdWash->SetVisibility(ESlateVisibility::Collapsed);
 	PriceFlash = AddImage(TEXT("T_WB_PriceFlash"), FVector2D(560.0f, 120.0f), FVector2D(170.0f, 170.0f), BookOrange());
 	PriceText = AddText(TEXT("400"), TEXT("Black"), 40, BookStarlight(), FVector2D(560.0f, 172.0f), FVector2D(170.0f, 70.0f));
 	PriceText->SetJustification(ETextJustify::Center);
@@ -309,12 +464,32 @@ void UWishBookWidget::BuildLayout()
 	SoonBannerText = AddText(TEXT("COMING SOON TO YOUR DEPOT"), TEXT("Black"), 40, BookInk(), FVector2D(90.0f, 380.0f));
 	SoonBannerText->SetRenderTransformAngle(-6.0f);
 
-	HeadlineText = AddText(TEXT(""), TEXT("Black"), BookHeadlineSize, BookInk(), FVector2D(80.0f, 590.0f), FVector2D(BookHeadlineWidth, 150.0f));
-	HeadlineSwoosh = AddBox(BookOrange(), FVector2D(84.0f, 660.0f), FVector2D(220.0f, 5.0f));
-	PitchText = AddText(TEXT(""), TEXT("Italic"), 22, BookInk(), FVector2D(80.0f, 690.0f), FVector2D(660.0f, 70.0f));
-	WhatText = AddText(TEXT(""), TEXT("Bold"), 20, BookInk(), FVector2D(80.0f, 760.0f), FVector2D(660.0f, 60.0f));
-	FineText = AddText(TEXT(""), TEXT("Regular"), 13, BookInk(), FVector2D(80.0f, 820.0f), FVector2D(660.0f, 40.0f));
-	ProgressText = AddText(TEXT(""), TEXT("Bold"), 22, BookInk(), FVector2D(80.0f, 865.0f), FVector2D(660.0f, 40.0f));
+	// The copy flows (R2 editor round): a two-line headline pushes the swoosh, the pitch and the rest down
+	{
+		UVerticalBox* Copy = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("CopyColumn"));
+		const float CopyWidth = BookCopySize.X;
+		HeadlineText = MakeText(TEXT(""), TEXT("Black"), BookHeadlineSize, BookInk(), BookHeadlineWidth);
+		Copy->AddChildToVerticalBox(HeadlineText);
+		USizeBox* SwooshSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		SwooshSize->SetWidthOverride(220.0f);
+		SwooshSize->SetHeightOverride(5.0f);
+		HeadlineSwoosh = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		HeadlineSwoosh->SetBrushColor(BookOrange());
+		HeadlineSwoosh->SetPadding(FMargin(0.0f));
+		SwooshSize->SetContent(HeadlineSwoosh);
+		UVerticalBoxSlot* SwooshSlot = Copy->AddChildToVerticalBox(SwooshSize);
+		SwooshSlot->SetHorizontalAlignment(HAlign_Left);
+		SwooshSlot->SetPadding(FMargin(4.0f, 2.0f, 0.0f, 16.0f));
+		PitchText = MakeText(TEXT(""), TEXT("Italic"), 22, BookInk(), CopyWidth);
+		Copy->AddChildToVerticalBox(PitchText)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 10.0f));
+		WhatText = MakeText(TEXT(""), TEXT("Bold"), 20, BookInk(), CopyWidth);
+		Copy->AddChildToVerticalBox(WhatText)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 10.0f));
+		FineText = MakeText(TEXT(""), TEXT("Regular"), 13, BookInk(), CopyWidth);
+		Copy->AddChildToVerticalBox(FineText)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 10.0f));
+		ProgressText = MakeText(TEXT(""), TEXT("Bold"), 22, BookInk(), CopyWidth);
+		Copy->AddChildToVerticalBox(ProgressText);
+		PlaceColumn(Copy, BookCopyAt, BookCopySize, TEXT("CopyFit"));
+	}
 
 	// ---- Right page: the tabs (only LIVERY & CABIN opens in R2) ----
 	struct FTabDef { const TCHAR* Label; FLinearColor Colour; bool bLive; float Y; };
@@ -334,30 +509,53 @@ void UWishBookWidget::BuildLayout()
 	}
 
 	// ---- Right page: the order form ----
-	FormTitle = AddText(TEXT("ORDER FORM"), TEXT("Black"), 38, BookInk(), FVector2D(890.0f, 160.0f));
-	FormLine = AddText(TEXT(""), TEXT("Mono"), 24, BookInk(), FVector2D(890.0f, 225.0f), FVector2D(480.0f, 36.0f));
-	FormFitted = AddText(TEXT("Fitted at the gate by Gibby's Fit-Out Crew*\n*Mostly."), TEXT("Regular"), 17, BookInk(), FVector2D(890.0f, 270.0f),
-		FVector2D(480.0f, 60.0f));
-	UTextBlock* OrderLabelRaw = nullptr;
-	OrderButton = AddButton(TEXT("ORDER"), FVector2D(1060.0f, 390.0f), FVector2D(260.0f, 84.0f), OrderLabelRaw);
-	OrderLabel = OrderLabelRaw;
-	OrderButton->OnClicked.AddDynamic(this, &UWishBookWidget::HandleOrderClicked);
-	OrderNote = AddText(TEXT(""), TEXT("Bold"), 17, BookInk(), FVector2D(900.0f, 490.0f), FVector2D(480.0f, 70.0f));
-	OrderNote->SetJustification(ETextJustify::Center);
-	// Review 1, N5: what happens next, on the live order page
-	NextBox = AddBox(BookInk(), FVector2D(920.0f, 590.0f), FVector2D(420.0f, 150.0f));
-	NextBox->SetPadding(FMargin(2.0f));
+	// The order form flows (R2 editor round): title, the order line, the fit-out line, ORDER, the note, what happens next
 	{
+		UVerticalBox* Form = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("FormColumn"));
+		const float FormWidth = BookFormSize.X;
+		FormTitle = MakeText(TEXT("ORDER FORM"), TEXT("Black"), 38, BookInk());
+		Form->AddChildToVerticalBox(FormTitle);
+		// "Lava lamp . . . 400": the name shrinks, then ends in an ellipsis; the price always shows
+		UHorizontalBox* LineRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		FormLine = MakeText(TEXT(""), TEXT("Mono"), 24, BookInk());
+		MakeOneLine(FormLine);
+		UHorizontalBoxSlot* NameSlot = LineRow->AddChildToHorizontalBox(FormLine);
+		NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		NameSlot->SetVerticalAlignment(VAlign_Bottom);
+		FormPrice = MakeText(TEXT(""), TEXT("Mono"), 24, BookInk());
+		LineRow->AddChildToHorizontalBox(FormPrice)->SetVerticalAlignment(VAlign_Bottom);
+		Form->AddChildToVerticalBox(LineRow)->SetPadding(FMargin(0.0f, 14.0f, 0.0f, 0.0f));
+		FormFitted = MakeText(TEXT("Fitted at the gate by Gibby's Fit-Out Crew*\n*Mostly."), TEXT("Regular"), 17, BookInk(), FormWidth);
+		Form->AddChildToVerticalBox(FormFitted)->SetPadding(FMargin(0.0f, 10.0f, 0.0f, 0.0f));
+		UTextBlock* OrderLabelRaw = nullptr;
+		OrderButton = MakeButton(TEXT("ORDER"), OrderLabelRaw);
+		OrderLabel = OrderLabelRaw;
+		OrderButton->OnClicked.AddDynamic(this, &UWishBookWidget::HandleOrderClicked);
+		USizeBox* OrderSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		OrderSize->SetWidthOverride(260.0f);
+		OrderSize->SetHeightOverride(84.0f);
+		OrderSize->SetContent(OrderButton);
+		UVerticalBoxSlot* OrderSlot = Form->AddChildToVerticalBox(OrderSize);
+		OrderSlot->SetHorizontalAlignment(HAlign_Center);
+		OrderSlot->SetPadding(FMargin(0.0f, 40.0f, 0.0f, 0.0f));
+		OrderNote = MakeText(TEXT(""), TEXT("Bold"), 17, BookInk(), FormWidth);
+		OrderNote->SetJustification(ETextJustify::Center);
+		Form->AddChildToVerticalBox(OrderNote)->SetPadding(FMargin(0.0f, 14.0f, 0.0f, 0.0f));
+		// Review 1, N5: what happens next, on the live order page; the box grows with its text ("*Mostly." stays inside)
+		NextBox = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		NextBox->SetBrushColor(BookInk());
+		NextBox->SetPadding(FMargin(2.0f));
 		UBorder* NextInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 		NextInner->SetBrushColor(BookStarlight());
-		NextInner->SetPadding(FMargin(16.0f, 10.0f));
+		NextInner->SetPadding(FMargin(16.0f, 10.0f, 16.0f, 12.0f));
 		NextBox->SetContent(NextInner);
-		UTextBlock* NextText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		NextText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 17));
-		NextText->SetColorAndOpacity(FSlateColor(BookInk()));
-		NextText->SetAutoWrapText(true);
-		NextText->SetText(FText::FromString(TEXT("WHAT HAPPENS NEXT\n1. Order.\n2. A crewmate countersigns.\n3. Gibby's Fit-Out Crew does the rest.*\n*Mostly.")));
+		UTextBlock* NextText = MakeText(TEXT("WHAT HAPPENS NEXT\n1. Order.\n2. A crewmate countersigns.\n3. Gibby's Fit-Out Crew does the rest.*\n*Mostly."),
+			TEXT("Regular"), 17, BookInk(), 420.0f - 36.0f);
 		NextInner->SetContent(NextText);
+		UVerticalBoxSlot* NextSlot = Form->AddChildToVerticalBox(NextBox);
+		NextSlot->SetHorizontalAlignment(HAlign_Center);
+		NextSlot->SetPadding(FMargin(0.0f, 18.0f, 0.0f, 0.0f));
+		PlaceColumn(Form, BookFormAt, BookFormSize, TEXT("FormFit"));
 	}
 	CouponImage = AddImage(TEXT("T_WB_Coupon"), FVector2D(940.0f, 390.0f), FVector2D(480.0f, 220.0f), BookStarlight());
 	CouponText = AddText(TEXT("Gibby's 100% Satisfaction Guarantee*\n*Until the gate opens."), TEXT("Bold"), 15, BookInk(), FVector2D(960.0f, 540.0f),
@@ -371,9 +569,12 @@ void UWishBookWidget::BuildLayout()
 	// ---- Right page: the requisition slip (pending order) ----
 	SlipImage = AddImage(TEXT("T_WB_Slip"), BookSlipAt, FVector2D(640.0f, 420.0f) * BookSlipScale, BookStarlight());
 	SlipNo = AddText(TEXT(""), TEXT("Mono"), 19, BookInk(), BookSlipField(470.0f, 44.0f));
-	SlipItem = AddText(TEXT(""), TEXT("Mono"), 19, BookInk(), BookSlipField(150.0f, 130.0f));
+	SlipItem = AddText(TEXT(""), TEXT("Mono"), 19, BookInk(), BookSlipField(150.0f, 130.0f), FVector2D(BookSlipItemWidth, 30.0f));
+	MakeOneLine(SlipItem);
 	SlipAmount = AddText(TEXT(""), TEXT("Mono"), 19, BookInk(), BookSlipField(150.0f, 180.0f));
-	SlipRequested = AddText(TEXT(""), TEXT("Italic"), 22, BookSlate(), BookSlipField(250.0f, 262.0f));
+	// Long player names ("ThePower-3D799D61456") shrink, then end in an ellipsis inside the slip
+	SlipRequested = AddText(TEXT(""), TEXT("Italic"), 22, BookSlate(), BookSlipField(250.0f, 262.0f), FVector2D(BookSlipNameWidth, 36.0f));
+	MakeOneLine(SlipRequested);
 	SlipCountdown = AddText(TEXT(""), TEXT("Black"), 26, BookInk(), BookSlipField(470.0f, 176.0f), FVector2D(90.0f, 36.0f) * BookSlipScale);
 	SlipCountdown->SetJustification(ETextJustify::Right);
 	SlipHint = AddText(TEXT(""), TEXT("Bold"), 18, BookInk(), FVector2D(870.0f, 530.0f), FVector2D(500.0f, 80.0f));
@@ -395,17 +596,18 @@ void UWishBookWidget::BuildLayout()
 	NextButton = AddButton(TEXT(">"), FVector2D(1330.0f, 880.0f), FVector2D(70.0f, 56.0f), NextLabel);
 	NextButton->OnClicked.AddDynamic(this, &UWishBookWidget::HandleNextClicked);
 	UTextBlock* CloseLabel = nullptr;
-	UButton* CloseButton = AddButton(TEXT("CLOSE  [Esc]"), FVector2D(1340.0f, 30.0f), FVector2D(220.0f, 56.0f), CloseLabel);
+	CloseButton = AddButton(TEXT("CLOSE  [Esc]"), FVector2D(1340.0f, 30.0f), FVector2D(220.0f, 56.0f), CloseLabel);
 	CloseLabel->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Black"), 18));
 	CloseButton->SetBackgroundColor(BookCream());
 	CloseButton->OnClicked.AddDynamic(this, &UWishBookWidget::HandleCloseClicked);
 
 	// ---- Across the spread: CREDIT HOLD (the texture is turned -10 deg already) ----
 	const bool bHoldArt = BookTexture(TEXT("T_WB_Stamp_CreditHold")) != nullptr;
-	CreditHoldStamp = AddImage(TEXT("T_WB_Stamp_CreditHold"), FVector2D(320.0f, 300.0f), FVector2D(960.0f, 400.0f), BookRed() * FLinearColor(1, 1, 1, 0.25f));
+	// Above the copy column (R2 editor round: it covered the headline): ends at y 530, the column starts at 580
+	CreditHoldStamp = AddImage(TEXT("T_WB_Stamp_CreditHold"), FVector2D(380.0f, 180.0f), FVector2D(840.0f, 350.0f), BookRed() * FLinearColor(1, 1, 1, 0.25f));
 	CreditHoldStamp->SetVisibility(ESlateVisibility::HitTestInvisible);
-	CreditHoldText = AddText(TEXT("CREDIT HOLD\nThe team side is closed until the bank is back above 0."), TEXT("Black"), 44, BookRed(), FVector2D(380.0f, 420.0f),
-		FVector2D(840.0f, 160.0f));
+	CreditHoldText = AddText(TEXT("CREDIT HOLD\nThe team side is closed until the bank is back above 0."), TEXT("Black"), 40, BookRed(), FVector2D(440.0f, 270.0f),
+		FVector2D(720.0f, 160.0f));
 	CreditHoldText->SetJustification(ETextJustify::Center);
 	CreditHoldText->SetRenderTransformAngle(-10.0f);
 	if (bHoldArt)
@@ -539,12 +741,21 @@ void UWishBookWidget::Refresh()
 		: FString::Printf(TEXT("T_WB_Item_%s"), *Id.ToString());
 	if (UTexture2D* Ad = BookTexture(*AdName))
 	{
-		AdImage->SetBrushFromTexture(Ad, false);
-		AdImage->SetColorAndOpacity(bGrey ? BookGreyTint : FLinearColor::White);
+		if (bGrey)
+		{
+			SetAdGrey(Ad, AdName);
+		}
+		else
+		{
+			AdImage->SetBrushFromTexture(Ad, false);
+			AdImage->SetColorAndOpacity(FLinearColor::White);
+			SetShown(AdWash, false);
+		}
 	}
 	else
 	{
 		AdImage->SetColorAndOpacity(BookGreyPanel());
+		SetShown(AdWash, false);
 	}
 	// The price flash: FREE! for 0; grey with Ink text when COMING SOON (review 1, W5)
 	// T_WB_PriceFlash_Grey for COMING SOON (pipeline-artist, 90a479c), else the orange one greyed, else a drawn panel
@@ -595,9 +806,9 @@ void UWishBookWidget::Refresh()
 	if (bPendingHere)
 	{
 		SlipNo->SetText(FText::FromString(FString::Printf(TEXT("No. %04d"), Pending.RequisitionNo)));
-		SlipItem->SetText(FText::FromString(TTMCatalogue::GetShortName(View.Row)));
+		SetFittedLine(SlipItem, TTMCatalogue::GetShortName(View.Row), TEXT("Mono"), 19, BookSlipItemWidth);
 		SlipAmount->SetText(FText::AsNumber(Pending.Price));
-		SlipRequested->SetText(FText::FromString(Pending.RequesterName));
+		SetFittedLine(SlipRequested, Pending.RequesterName, TEXT("Italic"), 22, BookSlipNameWidth);
 		SlipHint->SetText(FText::FromString(bMine
 			? TEXT("Waiting for a crewmate to countersign at the lectern (hold Use 1 s).")
 			: FString::Printf(TEXT("Countersign %s's order: close the book and hold Use on the lectern for 1 s."), *Pending.RequesterName)));
@@ -608,7 +819,16 @@ void UWishBookWidget::Refresh()
 	SetShown(FormLine, bForm);
 	SetShown(FormFitted, bForm && !View.bLocked);
 	FormTitle->SetColorAndOpacity(FSlateColor(bGrey ? BookSlate() * FLinearColor(1, 1, 1, 0.5f) : BookInk()));
-	FormLine->SetText(FText::FromString(FString::Printf(TEXT("%s . . . %s"), *View.Row.Name, *FText::AsNumber(View.Row.Price).ToString())));
+	// The short name (R2 editor round: "Lava lamp (cockpit shelf)" wrapped over the fit-out line), shrunk to fit beside the price
+	SetShown(FormPrice, bForm);
+	const FString PriceTail = FString::Printf(TEXT(" . . . %s"), *FText::AsNumber(View.Row.Price).ToString());
+	FormPrice->SetText(FText::FromString(PriceTail));
+	float PriceWidth = 160.0f;
+	if (FSlateApplication::IsInitialized())
+	{
+		PriceWidth = FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(PriceTail, FCoreStyle::GetDefaultFontStyle(TEXT("Mono"), 24)).X;
+	}
+	SetFittedLine(FormLine, TTMCatalogue::GetShortName(View.Row), TEXT("Mono"), 24, BookFormSize.X - PriceWidth);
 	const bool bShowOrder = bForm && !View.bOwned;
 	OrderButton->SetVisibility(bShowOrder ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	OrderButton->SetIsEnabled(View.bCanOrder);

@@ -822,18 +822,6 @@ void AToTheMoonHUD::DrawHUD()
 		}
 		DrawPilotPanel();
 
-		// R2: the bank in the top right corner while in the Hangar (red in debt)
-		{
-			FString BankLine;
-			bool bBankRed = false;
-			if (TTMHangar::GetBankReadout(GetOwningPlayerController(), BankLine, bBankRed))
-			{
-				TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { BankLine },
-					{ bBankRed ? TTMHudDrawLocal::HudHazardRed() : TTMHudDrawLocal::HudCream() }, Canvas->ClipX * 0.86f, Canvas->ClipY * 0.02f,
-					-1.0f, false, false);
-			}
-		}
-
 		// F5 held-tool strip, bottom centre: "Extinguisher 9.5 s", "Welder: cable 6/9 m" (amber near the end), "Tape 3/4"
 		FString ToolLine;
 		bool bToolAmber = false;
@@ -1449,7 +1437,10 @@ float AToTheMoonHUD::DrawNextStep()
 
 	TArray<FString> Lines;
 	BuildNextStepLines(GetOwningPlayerController(), Lines);
-	if (Lines.Num() == 0)
+	FString BankLine;
+	bool bBankRed = false;
+	const bool bBank = TTMHangar::GetBankReadout(GetOwningPlayerController(), BankLine, bBankRed);
+	if (Lines.Num() == 0 && !bBank)
 	{
 		return 0.0f;
 	}
@@ -1462,6 +1453,16 @@ float AToTheMoonHUD::DrawNextStep()
 	}
 	TArray<FLinearColor> Colors;
 	Colors.Init(HudCream(), Wrapped.Num());
+	// R2: in the Hangar the bank is the panel's last line (red in debt), so it never overlaps the step lines at any width
+	if (bBank)
+	{
+		const int32 Before = Wrapped.Num();
+		HudWrapLine(Canvas, Font, Scale, BankLine, Canvas->ClipX * 0.8f, Wrapped);
+		for (int32 Index = Before; Index < Wrapped.Num(); ++Index)
+		{
+			Colors.Add(bBankRed ? HudHazardRed() : HudCream());
+		}
+	}
 	return HudDrawPanel(Canvas, Font, Scale, Wrapped, Colors, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.02f, -1.0f, true);
 }
 

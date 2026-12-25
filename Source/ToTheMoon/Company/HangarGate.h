@@ -7,6 +7,7 @@
 #include "Cargo/UseInteractable.h"
 #include "HangarGate.generated.h"
 
+class UAudioComponent;
 class UBoxComponent;
 class UStaticMeshComponent;
 class USoundBase;
@@ -25,7 +26,8 @@ namespace TTMHangar
 	 *  outside the Hangar. */
 	TOTHEMOON_API bool BuildHudLines(const APlayerController* PC, TArray<FString>& OutLines);
 
-	/** Local: the top-corner bank readout in the Hangar ("COMPANY ACCOUNT 1,240"); bOutRed in debt or CREDIT HOLD. */
+	/** Local: the bank line the HUD's Next step panel ends with in the Hangar ("Bank 1,240", "Bank -500 (CREDIT HOLD)");
+	 *  bOutRed in debt or CREDIT HOLD. */
 	TOTHEMOON_API bool GetBankReadout(const UObject* WorldContextObject, FString& OutText, bool& bOutRed);
 }
 
@@ -64,7 +66,11 @@ public:
 protected:
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** Local: the ratchet loop (one component) runs while the handle is held, and stops otherwise. */
+	void SetRatchetPlaying(bool bPlay);
 
 	/** Swaps in the kit meshes and puts the handle and lamp on the post's sockets. */
 	void ApplyArt();
@@ -97,7 +103,10 @@ protected:
 	float ShownPitch = 35.0f;
 	bool bSeenSeeded = false;
 	bool bSeenInHangar = false;
-	double NextRatchetTime = 0.0;
+
+	/** Local: the looping SFX_GateLeverRatchet while held (made on the first hold, at the pivot). */
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> RatchetAudio;
 
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> ClunkSound;

@@ -54,9 +54,29 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Board")
 	TObjectPtr<UTextRenderComponent> RowsText;
 
+	/** R2 art review [Claude, 25 Dec 2026]: the same text on the board's back face (crew come from the hold door and saw
+	 *  the mesh's black Ink back). Each mirrors its front text through the board's centre line (X and Y negated, turned
+	 *  180 deg), with the front's size, colour and font, so the Blueprint's front placement decides both. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Board")
+	bool bTextOnBothFaces = true;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Board")
+	TObjectPtr<UTextRenderComponent> BackHeaderText;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Board")
+	TObjectPtr<UTextRenderComponent> BackRowsText;
+
+	virtual void OnConstruction(const FTransform& Transform) override;
+
 private:
 
 	void Refresh();
+
+	/** Places and styles the back texts from the front ones (OnConstruction and BeginPlay). */
+	void MirrorBackFaces();
+
+	/** Both faces get the same lines. */
+	void SetBoardText(const FString& Header, const FString& Rows);
 
 	FTimerHandle RefreshTimerHandle;
 	bool bSeenState = false;

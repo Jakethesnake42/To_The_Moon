@@ -46,11 +46,64 @@ ADepartureBoard::ADepartureBoard()
 	HeaderText->SetTextRenderColor(FColor(255, 122, 47));
 	RowsText = TTMCabinSignsLocal::MakeSignText(this, Root, TEXT("RowsText"), FVector(2.0f, 0.0f, 38.0f), 8.0f);
 	RowsText->SetTextRenderColor(FColor(244, 234, 213));
+	BackHeaderText = TTMCabinSignsLocal::MakeSignText(this, Root, TEXT("BackHeaderText"), FVector(-2.0f, 0.0f, 60.0f), 14.0f);
+	BackRowsText = TTMCabinSignsLocal::MakeSignText(this, Root, TEXT("BackRowsText"), FVector(-2.0f, 0.0f, 38.0f), 8.0f);
+}
+
+void ADepartureBoard::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	MirrorBackFaces();
+}
+
+void ADepartureBoard::MirrorBackFaces()
+{
+	const TPair<UTextRenderComponent*, UTextRenderComponent*> Pairs[] = { { HeaderText, BackHeaderText }, { RowsText, BackRowsText } };
+	for (const TPair<UTextRenderComponent*, UTextRenderComponent*>& Pair : Pairs)
+	{
+		UTextRenderComponent* Front = Pair.Key;
+		UTextRenderComponent* Back = Pair.Value;
+		if (!Front || !Back)
+		{
+			continue;
+		}
+		Back->SetVisibility(bTextOnBothFaces);
+		const FVector At = Front->GetRelativeLocation();
+		Back->SetRelativeLocationAndRotation(FVector(-At.X, -At.Y, At.Z), Front->GetRelativeRotation() + FRotator(0.0f, 180.0f, 0.0f));
+		Back->SetRelativeScale3D(Front->GetRelativeScale3D());
+		Back->SetWorldSize(Front->WorldSize);
+		Back->SetXScale(Front->XScale);
+		Back->SetYScale(Front->YScale);
+		Back->SetTextRenderColor(Front->TextRenderColor);
+		Back->SetHorizontalAlignment(Front->HorizontalAlignment);
+		Back->SetVerticalAlignment(Front->VerticalAlignment);
+		if (Front->Font)
+		{
+			Back->SetFont(Front->Font);
+		}
+		if (Front->TextMaterial)
+		{
+			Back->SetTextMaterial(Front->TextMaterial);
+		}
+		Back->SetText(Front->Text);
+	}
+}
+
+void ADepartureBoard::SetBoardText(const FString& Header, const FString& Rows)
+{
+	HeaderText->SetText(FText::FromString(Header));
+	RowsText->SetText(FText::FromString(Rows));
+	if (bTextOnBothFaces)
+	{
+		BackHeaderText->SetText(FText::FromString(Header));
+		BackRowsText->SetText(FText::FromString(Rows));
+	}
 }
 
 void ADepartureBoard::BeginPlay()
 {
 	Super::BeginPlay();
+	MirrorBackFaces();
 	Refresh();
 	GetWorldTimerManager().SetTimer(RefreshTimerHandle, this, &ADepartureBoard::Refresh, TTMCabinSignsLocal::CabinSignRefreshSeconds, true);
 }
@@ -73,8 +126,7 @@ void ADepartureBoard::Refresh()
 	// R2: the Hangar holds: the gate stays closed until the host opens it (no chimes; boarding starts at the gate)
 	if (const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this); Director && Director->IsInHangar())
 	{
-		HeaderText->SetText(FText::FromString(TEXT("GATE 3  CLOSED")));
-		RowsText->SetText(FText::FromString(TEXT("BOARDING SOON")));
+		SetBoardText(TEXT("GATE 3  CLOSED"), TEXT("BOARDING SOON"));
 		return;
 	}
 
@@ -109,8 +161,7 @@ void ADepartureBoard::Refresh()
 		Rows.Add(FString::Printf(TEXT("%s  %-12s  %s  %s"), *Entry.PassengerId.ToString(), *Entry.ShortName.ToUpper(), *Entry.AssignedSeat.ToString(), Word));
 	}
 
-	HeaderText->SetText(FText::FromString(Header));
-	RowsText->SetText(FText::FromString(FString::Join(Rows, TEXT("<br>"))));
+	SetBoardText(Header, FString::Join(Rows, TEXT("<br>")));
 
 	// Chimes on changes only (a late joiner's first look is silent)
 	const bool bBoardingStarted = bAnyReleased && State.bOpen;

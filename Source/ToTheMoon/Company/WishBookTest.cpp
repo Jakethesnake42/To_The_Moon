@@ -10,18 +10,25 @@
 //    countersign, another's countersign charges once, a second countersign refused, a return only by the buyer or the host,
 //    cancel only by the requester or the host, the lapse spends nothing;
 //  - the lectern's prompts, the lever's host rule and its completion (the gate opens), the gate cancelling a pending
-//    order and closing the returns; the pair debt floor -2,250 and the solo floor -2,000.
+//    order and closing the returns; the pair debt floor -2,250 and the solo floor -2,000;
+//  - the book's panel through Slate itself (R2 editor round): pointer clicks on ORDER, RETURN, CANCEL and CLOSE, then Esc
+//    and the Use key, each close giving the input back to the game. Slate skips drawing under -nullrhi, so the run turns
+//    Slate.SkipWidgetDrawingInHeadlessMode off for these steps (the hit-test grid is built while drawing).
 // The bank and the owned items are put back at the end.
 
 #include "Company/Catalogue.h"
 #include "Company/CompanyComponent.h"
 #include "Company/HangarGate.h"
 #include "Company/WishBookLectern.h"
+#include "Company/WishBookWidget.h"
+#include "Components/Button.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Vitals/CrewSpectate.h"
 #include "ToTheMoonGameMode.h"
 #include "ToTheMoonPlayerController.h"
+#include "Algo/Find.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -94,6 +101,7 @@ namespace TTMWishBookTestLocal
 
 		bool Finish(UCompanyComponent* Company, APlayerController* PC)
 		{
+			EndUiChecks();
 			if (Company && bSaved)
 			{
 				// The company back as it was, in memory; the save on disk was never written (the sandbox)
@@ -124,6 +132,209 @@ namespace TTMWishBookTestLocal
 			int32 ExpectedNo = 0)
 		{
 			return Company->ServerShopAction(Action, Id, Key, Name, bHost, OutLine, bOutMoney, ExpectedNo);
+		}
+
+		// ---- The panel through Slate (pointer and key events), steps 1-6 ----
+
+		/** Slate.SkipWidgetDrawingInHeadlessMode before the UI steps (-1 = not changed). */
+		int32 SavedSkipDrawing = -1;
+		bool bUiSkipped = false;
+		TWeakObjectPtr<AWishBookLectern> UiLectern;
+
+		static IConsoleVariable* SkipDrawingCVar()
+		{
+			return IConsoleManager::Get().FindConsoleVariable(TEXT("Slate.SkipWidgetDrawingInHeadlessMode"));
+		}
+
+		void EndUiChecks()
+		{
+			if (IConsoleVariable* CVar = SkipDrawingCVar(); CVar && SavedSkipDrawing >= 0)
+			{
+				CVar->Set(SavedSkipDrawing, ECVF_SetByCode);
+				SavedSkipDrawing = -1;
+			}
+			if (AWishBookLectern* Lectern = UiLectern.Get())
+			{
+				Lectern->Destroy();
+			}
+			UiLectern.Reset();
+		}
+
+		/** A left click at the widget's centre through FSlateApplication: move, down, up (hover, capture, click). */
+		static bool ClickSlate(UWidget* Widget, FString& OutWhere)
+		{
+			const TSharedPtr<SWidget> Slate = Widget ? Widget->GetCachedWidget() : nullptr;
+			if (!Slate.IsValid() || !Widget->IsVisible() || !FSlateApplication::IsInitialized())
+			{
+				OutWhere = TEXT("not shown");
+				return false;
+			}
+			const FGeometry Geometry = Slate->GetTickSpaceGeometry();
+			const FVector2D Size = FVector2D(Geometry.GetLocalSize());
+			if (Size.X < 1.0 || Size.Y < 1.0)
+			{
+				OutWhere = TEXT("no layout yet (not drawn)");
+				return false;
+			}
+			const FVector2D At = FVector2D(Geometry.LocalToAbsolute(Size * 0.5));
+			FSlateApplication& App = FSlateApplication::Get();
+			const uint32 User = static_cast<uint32>(App.GetUserIndexForMouse());
+			const uint32 Pointer = FSlateApplicationBase::CursorPointerIndex;
+			App.ProcessMouseMoveEvent(FPointerEvent(User, Pointer, At, At, TSet<FKey>(), EKeys::Invalid, 0.0f, FModifierKeysState()));
+			App.ProcessMouseButtonDownEvent(nullptr, FPointerEvent(User, Pointer, At, At, TSet<FKey>({ EKeys::LeftMouseButton }), EKeys::LeftMouseButton, 0.0f,
+				FModifierKeysState()));
+			App.ProcessMouseButtonUpEvent(FPointerEvent(User, Pointer, At, At, TSet<FKey>(), EKeys::LeftMouseButton, 0.0f, FModifierKeysState()));
+			OutWhere = FString::Printf(TEXT("at %.0f,%.0f"), At.X, At.Y);
+			return true;
+		}
+
+		static void PressKeySlate(const FKey& Key)
+		{
+			FSlateApplication& App = FSlateApplication::Get();
+			const uint32 User = 0;
+			App.ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), User, false, 0, 0));
+			App.ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), User, false, 0, 0));
+		}
+
+		/** The book closed and the game has the input: no widget, no cursor, Game Only. */
+		void CheckInputBack(AToTheMoonPlayerController* TTMPC, const TCHAR* How)
+		{
+			FString Mode = TEXT("?");
+#if UE_ENABLE_DEBUG_DRAWING
+			Mode = TTMPC->GetCurrentInputModeDebugString();
+#endif
+			WISHBOOKTEST_CHECK(!TTMPC->IsWishBookShown() && !TTMPC->ShouldShowMouseCursor() && (Mode == TEXT("?") || Mode.StartsWith(TEXT("Game Only"))),
+				FString::Printf(TEXT("%s closes the book; the input is the game's (cursor %s, %s)"), How, TTMPC->ShouldShowMouseCursor() ? TEXT("on") : TEXT("off"),
+				*Mode.Left(9)));
+		}
+
+		UWishBookWidget* OpenBookForUi(AToTheMoonPlayerController* TTMPC)
+		{
+			TTMPC->ShowWishBook(true);
+			UWishBookWidget* Book = Cast<UWishBookWidget>(TTMPC->GetWishBookWidget());
+			if (Book)
+			{
+				Book->bDebugKeepOpen = true;
+				Book->ShowItemForTest(TTMWishBookTestLocal::WishTestLamp);
+			}
+			return Book;
+		}
+
+		/** Sub-step 0-5 of the Slate checks; returns the seconds to wait. */
+		float UiStep(UWorld* W, APlayerController* PC, UCompanyComponent* Company, int32 Sub)
+		{
+			using namespace TTMWishBookTestLocal;
+			AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC);
+			const FCompanyNetState& Net = Company->GetNetState();
+			const FString KeyA = UCrewLossSubsystem::GetPlayerKey(PC->PlayerState);
+			const FString NameA = PC->PlayerState->GetPlayerName();
+			FString Line;
+			FString Where;
+			bool bMoney = false;
+			if (bUiSkipped)
+			{
+				return 0.0f;
+			}
+			if (Sub == 0)
+			{
+				IConsoleVariable* CVar = SkipDrawingCVar();
+				if (!TTMPC || !TTMPC->GetPawn() || !FSlateApplication::IsInitialized() || !CVar)
+				{
+					Note(TEXT("no pawn, Slate or Slate.SkipWidgetDrawingInHeadlessMode: the panel's Slate checks are not run"));
+					bUiSkipped = true;
+					return 0.0f;
+				}
+				SavedSkipDrawing = CVar->GetInt();
+				CVar->Set(0, ECVF_SetByCode);
+				// A lectern in reach (the book's buttons work at a lectern only)
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				const APawn* Pawn = TTMPC->GetPawn();
+				UiLectern = W->SpawnActor<AWishBookLectern>(Pawn->GetActorLocation() + Pawn->GetActorForwardVector() * 120.0f - FVector(0.0f, 0.0f, 90.0f),
+					FRotator::ZeroRotator, Params);
+				Company->DebugShopCrewOverride = 1;
+				UWishBookWidget* Book = OpenBookForUi(TTMPC);
+				FString Mode = TEXT("?");
+#if UE_ENABLE_DEBUG_DRAWING
+				Mode = TTMPC->GetCurrentInputModeDebugString();
+#endif
+				WISHBOOKTEST_CHECK(Book && TTMPC->ShouldShowMouseCursor() && (Mode == TEXT("?") || Mode.StartsWith(TEXT("UI Only"))),
+					FString::Printf(TEXT("the book opens: UI input, the cursor on (%s)"), *Mode.Left(7)));
+				if (!Book)
+				{
+					bUiSkipped = true;
+				}
+				return 0.5f;
+			}
+			UWishBookWidget* Book = TTMPC ? Cast<UWishBookWidget>(TTMPC->GetWishBookWidget()) : nullptr;
+			switch (Sub)
+			{
+			case 1:
+			{
+				const bool bClicked = Book && ClickSlate(Book->GetButtonForTest(TEXT("ORDER")), Where);
+				WISHBOOKTEST_CHECK(bClicked && Net.Company.OwnedIds.Contains(WishTestLamp) && Net.Company.Bank == 600,
+					FString::Printf(TEXT("ORDER clicked through Slate (%s): solo, paid at once (bank %d)"), *Where, Net.Company.Bank));
+				if (!bClicked)
+				{
+					Note(TEXT("the pointer click did not reach the button: the rest of the panel's clicks are not run"));
+					bUiSkipped = true;
+					TTMPC->ShowWishBook(false);
+				}
+				return 0.4f;
+			}
+			case 2:
+			{
+				const bool bClicked = Book && ClickSlate(Book->GetButtonForTest(TEXT("RETURN")), Where);
+				WISHBOOKTEST_CHECK(bClicked && !Net.Company.OwnedIds.Contains(WishTestLamp) && Net.Company.Bank == 1000,
+					FString::Printf(TEXT("RETURN clicked through Slate (%s): refunded (bank %d)"), *Where, Net.Company.Bank));
+				// Bee's order, pending: the host may CANCEL it from the slip
+				Company->DebugShopCrewOverride = 2;
+				Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+				return 0.4f;
+			}
+			case 3:
+			{
+				const bool bClicked = Book && ClickSlate(Book->GetButtonForTest(TEXT("CANCEL")), Where);
+				WISHBOOKTEST_CHECK(bClicked && !Net.PendingOrder.bValid && Net.Company.Bank == 1000,
+					FString::Printf(TEXT("CANCEL clicked through Slate (%s): Bee's order cancelled by the host"), *Where));
+				return 0.3f;
+			}
+			case 4:
+			{
+				const bool bClicked = Book && ClickSlate(Book->GetButtonForTest(TEXT("CLOSE")), Where);
+				WISHBOOKTEST_CHECK(bClicked, FString::Printf(TEXT("CLOSE clicked through Slate (%s)"), *Where));
+				CheckInputBack(TTMPC, TEXT("CLOSE"));
+				OpenBookForUi(TTMPC);
+				return 0.4f;
+			}
+			case 5:
+			{
+				WISHBOOKTEST_CHECK(Book != nullptr, TEXT("the book reopened for Esc"));
+				PressKeySlate(EKeys::Escape);
+				CheckInputBack(TTMPC, TEXT("Esc"));
+				OpenBookForUi(TTMPC);
+				return 0.4f;
+			}
+			case 6:
+			{
+				const FKey Candidates[] = { EKeys::E, EKeys::F, EKeys::Gamepad_FaceButton_Left, EKeys::Gamepad_FaceButton_Bottom };
+				const FKey* UseKey = Algo::FindByPredicate(Candidates, [TTMPC](const FKey& Key) { return TTMPC->IsUseKey(Key); });
+				if (Book && UseKey)
+				{
+					PressKeySlate(*UseKey);
+					CheckInputBack(TTMPC, *FString::Printf(TEXT("The Use key (%s)"), *UseKey->ToString()));
+				}
+				else
+				{
+					Note(Book ? TEXT("no Use key bound in the mapping contexts: the Use-key close is not checked") : TEXT("the book did not reopen for the Use key"));
+					TTMPC->ShowWishBook(false);
+				}
+				EndUiChecks();
+				return 0.1f;
+			}
+			default:
+				return 0.0f;
+			}
 		}
 
 		void SetBank(UCompanyComponent* Company, APlayerController* PC, int32 Bank)
@@ -446,6 +657,20 @@ namespace TTMWishBookTestLocal
 			{
 				WISHBOOKTEST_CHECK(!Net.PendingOrder.bValid && Net.Company.Bank == 1000 && !Net.Company.OwnedIds.Contains(WishTestLamp),
 					TEXT("the order lapsed: nothing spent"));
+				return UiStep(W, PC, Company, 0);
+			}
+			case 2: case 3: case 4: case 5: case 6: case 7:
+				return UiStep(W, PC, Company, Step - 1);
+			case 8:
+			{
+				// After the panel's checks: the crew of 2 again, the book shut, the bank as it was
+				Company->DebugShopCrewOverride = 2;
+				if (AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC))
+				{
+					TTMPC->ShowWishBook(false);
+				}
+				SetBank(Company, PC, 1000);
+				Take(Company, PC, WishTestLamp);
 
 				// The gate: a purchase stops being returnable, a pending order is cancelled
 				Act(Company, EWishBookAction::Order, WishTestLamp, KeyA, NameA, true, Line, bMoney);

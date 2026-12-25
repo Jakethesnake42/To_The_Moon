@@ -97,6 +97,9 @@ public:
 	/** Local: display name of the keyboard/mouse key bound to UseAction in the active mapping contexts (e.g. "E"). */
 	FText GetUseKeyLabel() const;
 
+	/** Local: true if Key is bound to UseAction (the active contexts, else the default ones). The Wish Book closes on it. */
+	bool IsUseKey(const FKey& Key) const;
+
 	/**
 	 *  Server: ends every player's Use hold on Target (OnUseStopped(false), the client is told). For a target that
 	 *  stops being usable mid-hold, e.g. the refuel closing while someone holds the pump handle.
@@ -609,6 +612,9 @@ public:
 	void ShowWishBook(bool bShow);
 
 	bool IsWishBookShown() const { return WishBookWidget != nullptr; }
+
+	/** The open book's widget (null when closed): the headless UI check drives it. */
+	UUserWidget* GetWishBookWidget() const { return WishBookWidget; }
 
 	/** The book's widget. Empty = the code-built UWishBookWidget; set a Blueprint subclass (WBP_WishBook) to restyle it. */
 	UPROPERTY(EditAnywhere, Category = "HUD")

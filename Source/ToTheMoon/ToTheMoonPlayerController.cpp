@@ -456,6 +456,30 @@ FText AToTheMoonPlayerController::GetUseKeyLabel() const
 	{
 		const TArray<FKey> Keys = Subsystem->QueryKeysMappedToAction(UseAction);
 		const FKey* Picked = Keys.FindByPredicate([](const FKey& Key) { return !Key.IsGamepadKey() && !Key.IsTouch(); });
+		// R2 editor round: after a reconnect the live query can hold only the gamepad key ("Gamepad Face Button Left").
+		// Look for the keyboard key in the default contexts before falling back to a gamepad key.
+		FKey FromDefaults;
+		if (!Picked)
+		{
+			for (const TArray<UInputMappingContext*>* Contexts : { &DefaultMappingContexts, &MobileExcludedMappingContexts })
+			{
+				for (const UInputMappingContext* Context : *Contexts)
+				{
+					if (!Context)
+					{
+						continue;
+					}
+					for (const FEnhancedActionKeyMapping& Mapping : Context->GetMappings())
+					{
+						if (!FromDefaults.IsValid() && Mapping.Action == UseAction && !Mapping.Key.IsGamepadKey() && !Mapping.Key.IsTouch())
+						{
+							FromDefaults = Mapping.Key;
+						}
+					}
+				}
+			}
+			Picked = FromDefaults.IsValid() ? &FromDefaults : nullptr;
+		}
 		if (!Picked && Keys.Num() > 0)
 		{
 			Picked = &Keys[0];
@@ -466,6 +490,32 @@ FText AToTheMoonPlayerController::GetUseKeyLabel() const
 		}
 	}
 	return NSLOCTEXT("ToTheMoon", "UseKeyUnbound", "Use");
+}
+
+bool AToTheMoonPlayerController::IsUseKey(const FKey& Key) const
+{
+	if (!UseAction || !Key.IsValid())
+	{
+		return false;
+	}
+	const ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	const UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (Subsystem && Subsystem->QueryKeysMappedToAction(UseAction).Contains(Key))
+	{
+		return true;
+	}
+	for (const TArray<UInputMappingContext*>* Contexts : { &DefaultMappingContexts, &MobileExcludedMappingContexts })
+	{
+		for (const UInputMappingContext* Context : *Contexts)
+		{
+			if (Context && Context->GetMappings().ContainsByPredicate([this, &Key](const FEnhancedActionKeyMapping& Mapping)
+				{ return Mapping.Action == UseAction && Mapping.Key == Key; }))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 void AToTheMoonPlayerController::OnUsePressed()

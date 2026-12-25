@@ -145,8 +145,10 @@ bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMis
 		*GetRunTypeDisplayName(RunType).ToString(), ActivePhases.Num(), *SourceName);
 
 	// Per-mission systems reset before the first phase change goes out (OnMissionStarting first: stage 17 V2)
+	bStartingIntoHangar = bHoldInHangar;
 	OnMissionStarting.Broadcast();
 	OnMissionStarted.Broadcast(RunType);
+	bStartingIntoHangar = false;
 
 	if (bHoldInHangar)
 	{

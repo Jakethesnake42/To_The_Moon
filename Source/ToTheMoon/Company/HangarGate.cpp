@@ -8,6 +8,7 @@
 #include "Cargo/CargoItemComponent.h"
 #include "EVA/EvaTypes.h"
 #include "Payout/PayoutComponent.h"
+#include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -33,7 +34,8 @@ namespace TTMHangarGateLocal
 	/** The handle springs back (released early) or settles at this rate (deg/s). */
 	constexpr float GateLeverReturnDegPerSecond = 240.0f;
 	/** The ratchet clicks every this long while held (the 0.5 s loop). */
-	constexpr double GateLeverRatchetSeconds = 0.5;
+	/** The ratchet loop stops this long after a full hold should have ended (a lost stop). */
+	constexpr double GateLeverRatchetStaleSeconds = 1.0;
 	/** Without the art: the post's Pivot and Lamp sockets (UE cm, the mesh notes). */
 	const FVector GateLeverPivotAt(0.0f, 0.0f, 134.0f);
 	const FVector GateLeverLampAt(15.7f, 0.0f, 128.0f);
@@ -146,7 +148,7 @@ bool TTMHangar::GetBankReadout(const UObject* WorldContextObject, FString& OutTe
 	}
 	const FCompanyNetState& Net = Company->GetNetState();
 	bOutRed = Net.Company.Bank < 0 || Net.bCreditHold;
-	OutText = FString::Printf(TEXT("COMPANY ACCOUNT  %s%s"), *FText::AsNumber(Net.Company.Bank).ToString(), Net.bCreditHold ? TEXT("  CREDIT HOLD") : TEXT(""));
+	OutText = FString::Printf(TEXT("Bank %s%s"), *FText::AsNumber(Net.Company.Bank).ToString(), Net.bCreditHold ? TEXT(" (CREDIT HOLD)") : TEXT(""));
 	return true;
 }
 
@@ -290,6 +292,34 @@ bool AHangarGateLever::CanStartUse(APlayerController* User, FText& OutRefusal) c
 	return true;
 }
 
+void AHangarGateLever::SetRatchetPlaying(bool bPlay)
+{
+	if (bPlay && !RatchetAudio && RatchetSound && HandlePivot)
+	{
+		RatchetAudio = UGameplayStatics::SpawnSoundAttached(RatchetSound, HandlePivot, NAME_None, FVector::ZeroVector, EAttachLocation::KeepRelativeOffset,
+			true, 1.0f, 1.0f, 0.0f, nullptr, nullptr, false);
+		// Made playing; kept (not auto-destroyed) for every later hold
+	}
+	if (!RatchetAudio)
+	{
+		return;
+	}
+	if (bPlay && !RatchetAudio->IsPlaying())
+	{
+		RatchetAudio->Play();
+	}
+	else if (!bPlay && RatchetAudio->IsPlaying())
+	{
+		RatchetAudio->Stop();
+	}
+}
+
+void AHangarGateLever::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	SetRatchetPlaying(false);
+	Super::EndPlay(EndPlayReason);
+}
+
 void AHangarGateLever::OnUseStarted(APlayerController* User)
 {
 	HoldStartServerTime = static_cast<float>(TTMHangarGateLocal::HangarServerNow(GetWorld()));
@@ -330,18 +360,15 @@ void AHangarGateLever::Tick(float DeltaSeconds)
 		const float Hold = FMath::Max(0.1f, HangarLeverHoldSeconds(this));
 		const float Alpha = FMath::Clamp(static_cast<float>(HangarServerNow(GetWorld()) - HoldStartServerTime) / Hold, 0.0f, 1.0f);
 		ShownPitch = FMath::Lerp(GateLeverRestPitch, GateLeverPulledPitch, Alpha);
-		const double Now = GetWorld()->GetTimeSeconds();
-		if (RatchetSound && Now >= NextRatchetTime)
-		{
-			NextRatchetTime = Now + GateLeverRatchetSeconds;
-			UGameplayStatics::PlaySoundAtLocation(this, RatchetSound, HandlePivot->GetComponentLocation());
-		}
 	}
 	else
 	{
-		NextRatchetTime = 0.0;
 		ShownPitch = FMath::FInterpConstantTo(ShownPitch, Target, DeltaSeconds, GateLeverReturnDegPerSecond);
 	}
+	// The ratchet runs while held; a hold the server never ended (a stale replicated start) stops after the hold time
+	// and its slack, as do a cancel (the start goes back to -1), the gate opening and EndPlay
+	const bool bRatchet = bHeld && HangarServerNow(GetWorld()) - HoldStartServerTime < HangarLeverHoldSeconds(this) + GateLeverRatchetStaleSeconds;
+	SetRatchetPlaying(bRatchet);
 	if (!bSeenSeeded)
 	{
 		// A late joiner sees the end state, no clunk

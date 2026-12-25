@@ -52,6 +52,10 @@ public:
 	/** R2, any side: the Hangar holds (between StartMission and the gate). */
 	bool IsInHangar() const { return PhaseState.bInHangar; }
 
+	/** R2, server: true during StartMission's OnMissionStarting / OnMissionStarted broadcasts when the run will hold in the
+	 *  Hangar (bInHangar is set only after them), so a reset can leave the gate-side setup (the passengers) for the gate. */
+	bool IsStartingIntoHangar() const { return bStartingIntoHangar; }
+
 	/** Moves to the next phase. Refuel goes straight to Payout; Payout completes the mission. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
 	bool AdvancePhase();
@@ -241,6 +245,9 @@ private:
 	 *  replicated PhaseDuration carries the scaled length, so clients need nothing else.
 	 */
 	float SoloTimerMultiplier = 1.0f;
+
+	/** Server: StartMission is broadcasting its resets for a run that will hold in the Hangar. */
+	bool bStartingIntoHangar = false;
 
 	/** Server: a crew-size rescale that shortens a running timer always leaves at least this many seconds. */
 	static constexpr float RescaleMinRemainingSeconds = 30.0f;

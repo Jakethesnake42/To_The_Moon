@@ -354,6 +354,8 @@ void UCompanyComponent::ShopTellAll(const FString& Line) const
 	{
 		return;
 	}
+	// Every notice in the log too (the editor round: an order cleared with no log line saying why)
+	UE_LOG(LogCompany, Log, TEXT("[WishBook] Notice to all: %s"), *Line);
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
 		if (APlayerController* PC = It->Get())
@@ -425,11 +427,21 @@ void UCompanyComponent::ShopHandleLeave(AController* Exiting)
 	using namespace TTMCompanyShopLocal;
 
 	const APlayerState* PS = Exiting ? Exiting->PlayerState.Get() : nullptr;
-	if (!PS || !IsPendingOrderBy(UCrewLossSubsystem::GetPlayerKey(PS)))
+	if (!PS || !NetState.PendingOrder.bValid)
 	{
 		return;
 	}
+	if (!IsPendingOrderBy(UCrewLossSubsystem::GetPlayerKey(PS)))
+	{
+		// Someone else left: the order stays for the rest (it lapses if nobody is left to countersign)
+		UE_LOG(LogCompany, Log, TEXT("[WishBook] %s left with %s pending (%s's): the order stays; %d crew left to countersign."),
+			*PS->GetPlayerName(), *ShopRequisition(NetState.PendingOrder.RequisitionNo), *NetState.PendingOrder.RequesterName,
+			FMath::Max(0, GetShopCrewCount() - 2));
+		return;
+	}
 	const FCompanyPendingOrder Dropped = NetState.PendingOrder;
+	UE_LOG(LogCompany, Log, TEXT("[WishBook] Order %s (%s, %d) cleared: the requester %s left the session. Nothing was spent."),
+		*ShopRequisition(Dropped.RequisitionNo), *Dropped.ItemId.ToString(), Dropped.Price, *Dropped.RequesterName);
 	NetState.PendingOrder = FCompanyPendingOrder();
 	if (UWorld* World = GetWorld())
 	{
