@@ -1,0 +1,10 @@
+T_WB_Spread: 1600 x 1000, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_Tab: 96 x 64, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_Item_LavaLamp: 600 x 600, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_Item_Bobblehead: 600 x 600, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_PriceFlash: 160 x 160, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_Coupon: 480 x 220, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_Stamp_Sold: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_Banner_Soon: 820 x 220, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_Stamp_CreditHold: 960 x 400, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_Slip: 640 x 420, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
