@@ -8,6 +8,12 @@
 hatch at HF (1500, 0, 342)), the F4 asteroid field (`UAsteroidFieldComponent`), the pilot seat rules (`APilotSeat`).
 P3 also needs the milestone 5 shop, which has no spec yet.
 
+> **Build spec (25 Dec 2026): `Docs/RewardLoop_Plan.md`, "Pillbox build spec", wins where it differs.** Changes: no
+> `bHasPillbox` flag (ownership through `IsOwned(UPG_Pillbox)` from P1); P1 measures the rocks from the dome (M1-M7)
+> before any gun number is trusted; the gun is armed only in space (the Earth launch put the ground roll inside Launch);
+> the gunner's pawn stays in the cabin in a shrunk capsule; a SAVE cue and a threat repeater in the dome; the shot test
+> follows the crossers' re-aims; P3 turns the starter field on in real runs (none has one as built).
+
 All numbers are PLACEHOLDERS for playtest unless marked otherwise. Coordinates are HF (hull frame, Unreal cm: +X nose,
 +Y starboard, +Z up), as `Docs/ShipLayout_Plan.md`.
 
