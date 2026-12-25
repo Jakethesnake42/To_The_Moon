@@ -2649,6 +2649,24 @@ x0.5 across to fit one line; the valve's JET TOP-UP plaque 2 mm proud of the haz
 fx_f6e_build.py carries the J1-J3 values, `User.LifeScale` (float, 1: multiplies every life) and kick(), which rewrites one
 HLSL input per emitter after the stack is built so the compile is not stale.
 
+## Stage 17 V5: vitals and death look (built 25 Dec 2026; import `--set Vitals`, all new)
+
+Brief: `Docs/Art/Brief_Stage17V5_Vitals.md`. Build: `blender -b --factory-startup --python build_first_playable.py -- <out> --only Vitals`
+(`VITALS_NORENDER=1` skips the sheet `Renders/57_Vitals(_Gray).png`). Script: `build_vitals.py`.
+
+| Asset | Tris (budget) | Notes |
+| --- | --- | --- |
+| SM_Body_Halo | 240 (240) | Flat torus r 14 x 1.6, Starlight_Glow on MI_Palette_Sign (SIGN_FACES). Pivot = ring centre, +Z up |
+| SM_FX_DizzyStar | 16 (40) | Four-point Starlight star 7 cm, lit. Faces +-X. Particle mesh of NS_DizzyStars |
+| SM_Float_Hood_Crew | 550 (700) | Clear bag on the glass slot (GLASS_SLOTS), ECONOMY - ONE SIZE band, drawstring, orange twist-tie. Pivot as SM_Float_Bubble |
+| SM_AirCanister | 864 (900) | Chrome siphon, +X along the bottle to the nozzle, +Z = lever side, pivot = centre of mass. Sockets Grip, Nozzle, Tag. UCX: one capsule hull r 6.5 x 50 |
+| SM_AirCanister_EmptyTag | 128 (60) | Over: EMPTY on both faces (the tag swings). Pivot = the string top, hangs -Z, faces +-Y |
+| SM_SpareAirRack | 951 (1000) | Pivot = the wall contact at the back centre; the plate stands off the r 200 hold wall by the sagitta (3.3 cm). Sockets Bay_0, Bay_1 (+ aliases Home_CanisterL, Home_CanisterR): +X up, +Z out of the wall = the canister's own frame. One UCX box |
+
+The toe tag (Could) is not built. NS_DizzyStars: `fx_vitals_build.py`, run in the open editor by editor-operator (Niagara
+has no headless authoring API). HUD textures: `Art/UI/HUD/build_vitals_hud.py` (Pillow) and `Art/UI/HUD/import_vitals_hud.py`
+(headless) into `/Game/UI/HUD`; review sheet `Renders/58_Vitals_HUD(_Gray).png`.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

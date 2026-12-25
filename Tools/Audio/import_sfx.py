@@ -80,8 +80,22 @@ SETTINGS = {
     'JetLowBeep': ('S', 0.4, False),
     'ValveHissLoop': ('S', 0.5, True),
     'ValveDialTick': ('S', 0.35, False),
+    # Stage 17 V5 vitals (Docs/Art/Brief_Stage17V5_Vitals.md section 6). Owner-only sounds are 2D; the heartbeat carries
+    # ATT_SFX_Heartbeat for the others (PlaySound2D for the owner ignores it). 'H' is made below if it is missing.
+    'BreathLoop': (None, 0.5, True),
+    'ColdChatter': (None, 0.45, True),
+    'HeartbeatLubDub': ('H', 0.7, False),
+    'BlackoutDown': (None, 0.7, False),
+    'WakeUp': ('S', 0.7, False),
+    'CanisterHissLoop': ('S', 0.5, True),
+    'CanisterPop': ('S', 0.7, False),
+    'DeathSting': ('M', 0.8, False),
+    'HaloChime': ('S', 0.5, False),
+    'HeckleBoop': ('S', 0.6, False),
+    'CrewLostSting': (None, 0.7, False),
 }
-ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large'}
+ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large',
+       'H': '/Game/Audio/ATT_SFX_Heartbeat'}
 
 
 def log(msg):
@@ -94,6 +108,51 @@ unknown = [n for n in names if n not in SETTINGS]
 if unknown:
     log('ERROR no SETTINGS row for: ' + ', '.join(unknown))
     names = [n for n in names if n in SETTINGS]
+
+
+def ensure_vitals_audio_assets():
+    """V5: ATT_SFX_Heartbeat (a copy of ATT_SFX_Small: full at 0, silent at 300 cm, so only someone close hears a
+    crewmate's heart) and SMX_Blackout (the owner's muffle while blacked out: every sound of the SFX sound class
+    low-passed to 800 Hz at -8 dB; the code pushes it on BlackoutBegin and pops it on waking or death)."""
+    eal = unreal.EditorAssetLibrary
+    hb = ATT['H']
+    if not eal.does_asset_exist(hb):
+        eal.duplicate_asset(ATT['S'], hb)
+    att = unreal.load_asset(hb)
+    if att:
+        st = att.get_editor_property('attenuation')
+        st.set_editor_property('attenuation_shape', unreal.AttenuationShape.SPHERE)
+        st.set_editor_property('attenuation_shape_extents', unreal.Vector(0.0, 0.0, 0.0))
+        st.set_editor_property('falloff_distance', 300.0)
+        att.set_editor_property('attenuation', st)
+        log('ATT_SFX_Heartbeat: inner radius %.0f, falloff %.0f cm, saved %s' % (
+            st.get_editor_property('attenuation_shape_extents').x, st.get_editor_property('falloff_distance'),
+            eal.save_loaded_asset(att, only_if_is_dirty=False)))
+    mix_path = '/Game/Audio/SMX_Blackout'
+    mix = unreal.load_asset(mix_path) if eal.does_asset_exist(mix_path) else None
+    if mix is None:
+        mix = unreal.AssetToolsHelpers.get_asset_tools().create_asset('SMX_Blackout', '/Game/Audio', unreal.SoundMix,
+                                                                     unreal.SoundMixFactory())
+    ref_w = unreal.load_asset(DST + '/SFX_BoltClunk')
+    sc = ref_w.get_editor_property('sound_class_object') if ref_w else None
+    if mix and sc:
+        adj = unreal.SoundClassAdjuster()
+        adj.set_editor_property('sound_class_object', sc)
+        adj.set_editor_property('volume_adjuster', 0.4)          # -8 dB
+        adj.set_editor_property('pitch_adjuster', 1.0)
+        adj.set_editor_property('lowpass_filter_frequency', 800.0)
+        adj.set_editor_property('apply_to_children', True)
+        mix.set_editor_property('sound_class_effects', [adj])
+        mix.set_editor_property('fade_in_time', 0.3)
+        mix.set_editor_property('fade_out_time', 0.4)
+        log('SMX_Blackout: class %s, volume 0.40, low-pass 800 Hz, saved %s' % (
+            sc.get_name(), eal.save_loaded_asset(mix, only_if_is_dirty=False)))
+    elif not sc:
+        log('ERROR SMX_Blackout: no sound class on SFX_BoltClunk to adjust')
+
+
+if any(SETTINGS[n][0] == 'H' for n in names):
+    ensure_vitals_audio_assets()
 tasks = []
 for n in names:
     t = unreal.AssetImportTask()

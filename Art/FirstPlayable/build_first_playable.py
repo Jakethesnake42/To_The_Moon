@@ -4577,6 +4577,11 @@ F6E_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_f6e.py'
 if os.path.isfile(F6E_PY):
     exec(compile(open(F6E_PY, encoding='utf-8').read(), F6E_PY, 'exec'))
     f6e_meshes()
+# ================================================================ 29. Stage 17 V5 vitals and death (look): build_vitals.py
+VITALS_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_vitals.py')
+if os.path.isfile(VITALS_PY):
+    exec(compile(open(VITALS_PY, encoding='utf-8').read(), VITALS_PY, 'exec'))
+    vitals_meshes()
 
 SECTION = 'Kit'
 
@@ -4610,7 +4615,9 @@ if 'earthsky_post_build' in globals():
 if 'dome_post_build' in globals():
     dome_post_build()
 if 'f6e_post_build' in globals():
-    f6e_post_build()                            # F6e-3: tris, bounds, sockets (UE), the valve's Use box                           # dome terminal T2: tris, bounds, sockets (UE), arch fit, tube end
+    f6e_post_build()                            # F6e-3: tris, bounds, sockets (UE), the valve's Use box
+if 'vitals_post_build' in globals():
+    vitals_post_build()                         # stage 17 V5: tris vs budget, bounds, sockets (UE)                           # dome terminal T2: tris, bounds, sockets (UE), arch fit, tube end
 
 # ================================================================ preview layouts
 
@@ -5780,7 +5787,9 @@ if 'earthfield_previews' in globals():
 if 'dome_previews' in globals():
     dome_previews()
 if 'f6e_previews' in globals():
-    f6e_previews()                              # F6e-3: suits with the Gibby Jets, mock jet puffs, the valve (Y -20 km)                             # dome terminal T2: the berth, gangway and dome at Y +20 km (render-hidden)
+    f6e_previews()                              # F6e-3: suits with the Gibby Jets, mock jet puffs, the valve (Y -20 km)
+if 'vitals_previews' in globals():
+    vitals_previews()                           # stage 17 V5: stars and halo, the rack, the canister, the hood (Y +41 km)                             # dome terminal T2: the berth, gangway and dome at Y +20 km (render-hidden)
 if 'earthsky_previews' in globals():
     earthsky_previews()                         # Earth launch E5: puffs, the punch shell, the Origin Earth, the cloud deck
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
@@ -6424,6 +6433,8 @@ if (not ONLY or ONLY == 'Dome') and 'dome_renders' in globals():
     dome_renders()                          # dome terminal T2: 53_Dome_Assets, 54_Dome_Layout
 if (not ONLY or ONLY == 'F6e') and 'f6e_renders' in globals():
     f6e_renders()                           # F6e-3: 55_GibbyJets_Pack, 56_GibbyJets_FX
+if (not ONLY or ONLY == 'Vitals') and 'vitals_renders' in globals():
+    vitals_renders()                        # stage 17 V5: 57_Vitals
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue
