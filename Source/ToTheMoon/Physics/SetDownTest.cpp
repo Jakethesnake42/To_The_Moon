@@ -244,13 +244,13 @@ namespace TTMSetDownTestLocal
 					return false;
 				}
 				DoorOut = DoorOut.GetSafeNormal2D();
-				// The two lightest manifest crates one player can lift (not bags, not the nozzle)
+				// The two lightest manifest crates one player can lift (BP_Crate_*: not bags, not the nozzles)
 				TArray<ACargoCrate*> Liftable;
 				for (TActorIterator<ACargoCrate> It(W); It; ++It)
 				{
 					const UCargoItemComponent* Item = It->FindComponentByClass<UCargoItemComponent>();
 					const UGrabbableComponent* Grab = It->GetGrabbable();
-					if (It->IsHidden() || !Item || Item->ManifestId.IsNone() || Item->ManifestId == TEXT("DEPOT_NOZZLE") || !Grab
+					if (It->IsHidden() || !Item || Item->ManifestId.IsNone() || !It->GetClass()->GetName().StartsWith(TEXT("BP_Crate_")) || !Grab
 						|| !Grab->CanLiftWith(1, Grabber->LiftCapacityKg) || (Item->CrateType && Item->CrateType->bIsLuggage))
 					{
 						continue;
@@ -292,7 +292,7 @@ namespace TTMSetDownTestLocal
 					Me->GetCharacterMovement()->Velocity = FVector::ZeroVector;
 					PC->SetControlRotation(FRotator(-35.f, Facing.Rotation().Yaw, 0.f));
 					PlaceCrate(*A, FloorUnder(W, Floor + Facing * SetDownTestAheadCm, Me), Facing.Rotation());
-					PlaceCrate(*B, FloorUnder(W, Floor + Side * 220.0, Me), Facing.Rotation());
+					PlaceCrate(*B, FloorUnder(W, Floor + Side * 130.0, Me), Facing.Rotation()); // inside the hull (its wall is about 220 out)
 				}
 				Next(ESetDownStep::Grab, Now);
 				break;
@@ -469,7 +469,8 @@ namespace TTMSetDownTestLocal
 					const bool bBlocked = W->LineTraceSingleByChannel(Hit, Anchor, Port->GetActorLocation(), ECC_WorldStatic, Params)
 						&& Hit.GetActor() != Port && Hit.GetActor() != Port->GetOwner();
 					UE_LOG(LogCargoPhysics, Display, TEXT("SETDOWNTEST hose: the straight line pump -> port is %s"),
-						bBlocked ? *FString::Printf(TEXT("blocked by %s (the drawn hose passes through it)"), *GetNameSafe(Hit.GetActor())) : TEXT("clear"));
+						bBlocked ? *FString::Printf(TEXT("blocked by %s at %s, %.0f cm before the port"), *GetNameSafe(Hit.GetActor()),
+							*Hit.ImpactPoint.ToCompactString(), FVector::Dist(Hit.ImpactPoint, Port->GetActorLocation())) : TEXT("clear"));
 					Check(ToPort < Tether->GetMaxLengthCm() - 50.f, FString::Printf(TEXT("hose: the port (%.0f cm) is in reach of the %.0f cm hose"), ToPort, Tether->GetMaxLengthCm()));
 					const bool bLonger = Tether->SetHoseLengthAtRest(1800.f);
 					Check(bLonger && FMath::IsNearlyEqual(Tether->GetMaxLengthCm(), 1800.f), FString::Printf(TEXT("hose: SetHoseLengthAtRest(1800) with the nozzle home: %s, length %.0f"),
@@ -500,6 +501,11 @@ namespace TTMSetDownTestLocal
 						return false;
 					}
 					const float Out = Tether->GetDistanceCm();
+					// Shorter than where the nozzle is: refused; then 1200 (the port is inside it): applied
+					const float Short = FMath::Max(Out - 100.f, 100.f);
+					const bool bRefused = !Tether->SetHoseLengthAtRest(Short);
+					Check(bRefused && FMath::IsNearlyEqual(Tether->GetMaxLengthCm(), 1800.f), FString::Printf(TEXT("hose: shorten to %.0f with the nozzle in the port %.0f cm out: %s"),
+						Short, Out, bRefused ? TEXT("refused, still 1800") : TEXT("APPLIED")));
 					const bool bShorter = Tether->SetHoseLengthAtRest(1200.f);
 					const bool bWant = Out <= 1200.f - SetDownTestTautSlackCm;
 					Check(bShorter == bWant, FString::Printf(TEXT("hose: shorten to 1200 with the nozzle in the port %.0f cm out: %s (want %s)"), Out,

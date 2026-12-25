@@ -1769,9 +1769,14 @@ void ACargoCrate::UpdateSetDownMark(float DeltaSeconds)
 	const float Spin = static_cast<float>(CrateMesh->GetPhysicsAngularVelocityInDegrees().Size());
 	if (State == ECargoSetDown::Set)
 	{
-		if (Speed > SetDownDisturbCmS || Spin > SetDownDisturbDegS)
+		// Sideways or spin is a knock or a push. Straight down is the jolt of a crate set on top (it can't sink
+		// through the floor), so only a fast upward move (a bounce up, a launch) counts vertically.
+		const FVector SetDownVel = CrateMesh->GetPhysicsLinearVelocity();
+		const float SideSpeed = static_cast<float>(SetDownVel.Size2D());
+		if (SideSpeed > SetDownDisturbCmS || SetDownVel.Z > SetDownMaxSpeedCmS || Spin > SetDownDisturbDegS)
 		{
-			ClearSetDownMark(*FString::Printf(TEXT("disturbed: moving %.0f cm/s, spinning %.0f deg/s"), Speed, Spin));
+			ClearSetDownMark(*FString::Printf(TEXT("disturbed: moving %.0f cm/s (%.0f sideways, %.0f up), spinning %.0f deg/s"),
+				Speed, SideSpeed, SetDownVel.Z, Spin));
 		}
 		return;
 	}

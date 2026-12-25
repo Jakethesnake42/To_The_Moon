@@ -169,12 +169,13 @@ public:
 	void ClearSetDownMark(const TCHAR* Why);
 
 	/** The first landing after a hand Drop must close slower than this (cm/s) to count as set down
-	 *  (Upgrade.QuickRatchetSetDownMaxSpeedCmS: about a 20 cm fall). */
+	 *  (Upgrade.QuickRatchetSetDownMaxSpeedCmS: about a 60 cm fall). A hand set-down at the lowest hold pitch lets go
+	 *  with the bottom about 32 cm up and lands at 240-290 cm/s; a drop from the waist (90 cm) lands at about 420. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|SetDown", meta=(ClampMin="10"))
-	float SetDownMaxSpeedCmS = 200.f;
+	float SetDownMaxSpeedCmS = 350.f;
 
-	/** Once set down and at rest, moving faster than this (cm/s) or spinning faster than SetDownDisturbDegS clears the
-	 *  mark: something knocked or pushed it. A crate set gently on top barely moves the one below (under 30 cm/s). */
+	/** Once set down and at rest, moving sideways faster than this (cm/s), upward faster than SetDownMaxSpeedCmS or
+	 *  spinning faster than SetDownDisturbDegS clears the mark: something knocked or pushed it. A crate set gently on top barely moves the one below (under 30 cm/s). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|SetDown", meta=(ClampMin="1"))
 	float SetDownDisturbCmS = 50.f;
 

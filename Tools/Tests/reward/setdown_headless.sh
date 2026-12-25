@@ -14,7 +14,7 @@ mkdir -p "$OUT"
 log="$OUT/setdown_${FPS}.log"
 rm -f "$log"
 timeout 500 "$EXE" "$ROOT/ToTheMoon.uproject" "/Game/Maps/Test/Lvl_CargoRun?listen" -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
-  -log -abslog="$(cygpath -w "$log" 2>/dev/null || echo "$log")" -ExecCmds="t.MaxFPS $FPS,ttm.SetDownTest quit" >/dev/null 2>&1
+  -log -abslog="$(cygpath -w "$log" 2>/dev/null || echo "$log")" -ExecCmds="t.MaxFPS $FPS,log LogCargoPhysics Verbose,ttm.SetDownTest quit" >/dev/null 2>&1
 grep -a "SETDOWNTEST \(ok\|FAIL\|PASS\|setup\|hose\|[a-z]*: let go\)" "$log" 2>/dev/null | sed 's/.*SETDOWNTEST /SETDOWNTEST /'
 grep -a "set-down:" "$log" 2>/dev/null | sed 's/.*\[Crate\]/  [Crate]/' | head -60
 grep -aq "SETDOWNTEST PASS" "$log"
