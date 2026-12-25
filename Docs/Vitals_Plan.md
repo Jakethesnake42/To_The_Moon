@@ -1440,6 +1440,15 @@ Try to break it:
 5. Should a second blackout in the same mission be shorter (15 s, then 10, then 5), so the same person can't keep
    being saved? V2 gives the full 15 s every time.
 
+#### Limp body settling (reviewer-qa, 25 Dec 2026; c034d32, 1be9bf1)
+
+- [ ] Solo: `Blackout` while standing and at a full sprint, 10 times, at `t.MaxFPS` 30 and 120: lies flat, face not down, no visible pop or late second flop; watch the own-camera view during the roll or tip.
+- [ ] Solo: black out on a crate, the luggage rack, a step and beside a wall or the pilot seat: no thrashing, asleep within a few seconds.
+- [ ] 2 players: carry, set down on a crate and on the floor, set down again after a few seconds; both screens look reasonable.
+- [ ] 2 players: a jolt or people pull on a resting body: it wakes, slides and settles again.
+- [ ] With lag (200 ms): the client faints while running; each screen ends with a body near the capsule.
+- [ ] Break it: black out and leave the ship within 4 s; blow the body out of the airlock; disconnect the carrier mid-carry; wake while rolling.
+
 ### V5 polish leftovers (25 Dec 2026, from the editor rounds)
 - When the body goes to sleep, its limbs drop from 80-200 cm/s to 0 in one step, so it can look like a small freeze (physics-netcode).
 - A blackout at a run takes 1.2-1.5 s to settle, against a target of about 1 s. Standing deaths settle in about 1 s.

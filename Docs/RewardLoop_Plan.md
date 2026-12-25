@@ -768,6 +768,28 @@ Try to break it:
 - [ ] Die solo or with a friend dead at Payout, CONTINUE: everyone alive in the Hangar, lives reset.
 - [ ] Packaged build: book textures, catalogue copy, meshes and sounds appear.
 
+#### Added after the R2 fixes (reviewer-qa, 25 Dec 2026)
+
+Set `ttm.Company.TestSaves 1` first.
+
+Solo:
+- [ ] Passenger run through the Hangar: nobody at the gate until it opens, then the whole roster; boarding, bags, tickets and SOULS ABOARD work.
+- [ ] Same run 4-5 times: a stowaway turns up about half the time (broken at 1be9bf1).
+- [ ] `ttm.SkipHangar 1` and `MissionStart passenger`: passengers there at once. `MissionStart` again while in the Hangar, then open: one set only.
+- [ ] Tap the lectern, close with E, Esc and CLOSE; hold the lever and let go early: the ratchet stops.
+
+2 players:
+- [ ] With an order pending, tap reads and hold signs, for both players; letting go between 0.4 and 1 s does nothing.
+- [ ] Only the buyer and the host see RETURN; walk away with the book open and press ORDER: refused.
+- [ ] Join during a passenger Hangar: empty board, then the roster for both at the gate.
+
+With lag (200 ms):
+- [ ] Tap and hold the lectern as a client; cancel and re-order while the other holds: the hold is refused.
+
+Try to break it:
+- [ ] Stand on the queue spots as the gate opens: no one is flung or stuck.
+- [ ] Switch `ttm.Company.TestSaves` with an order pending and mid-run: the real save's file time does not change.
+
 ### R3 build spec: the first three ship upgrades (25 Dec 2026, ready to build)
 
 Every call here is **[Claude, 25 Dec 2026]** unless marked. It builds on R2 as built ("R2 build notes" above) and
