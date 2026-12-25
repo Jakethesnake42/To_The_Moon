@@ -708,6 +708,12 @@ void UGrabberComponent::ReleaseInternal(EGrabReleaseReason Reason, const FVector
 	// Not the player's choice: the owning client learns of it a ping later, so both sides un-ignore the crate late
 	bServerInitiatedRelease = Reason != EGrabReleaseReason::Dropped && Reason != EGrabReleaseReason::Thrown;
 
+	// R3 set-down mark: the crate hears how it left the hands (a Drop by the last holder, a throw, a forced release)
+	if (ACargoCrate* ReleasedCrate = Cast<ACargoCrate>(Grabbable->GetOwner()))
+	{
+		ReleasedCrate->NoteHandRelease(Reason, Grabbable->GetNumHolders() <= 1);
+	}
+
 	Grabbable->RemoveHolder(this);
 
 	UPrimitiveComponent* Body = Grabbable->GetPhysicsBody();

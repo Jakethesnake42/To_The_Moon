@@ -352,6 +352,10 @@ public:
 		ServerGrab_Implementation(Target, HitLocation, 1);
 		return IsHolding();
 	}
+
+	/** Headless tests, server: the Drop / Throw request a client would send. */
+	void DebugServerDrop() { ServerDrop_Implementation(1); }
+	void DebugServerThrow() { ServerThrow_Implementation(1); }
 #endif
 
 	/** Jumping is blocked while holding something heavier than this player's own lift capacity. */

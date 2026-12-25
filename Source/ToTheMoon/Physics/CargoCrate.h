@@ -11,6 +11,7 @@ class UGrabbableComponent;
 class APawn;
 class UPhysicalMaterial;
 class ACargoCrate;
+enum class EGrabReleaseReason : uint8;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCargoSecuredChanged, ACargoCrate*, Crate, bool, bSecured);
 
@@ -134,6 +135,62 @@ public:
 	 *  clamped to MaxKickSpeedCmS. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Crate")
 	void Kick(const FVector& DeltaVelocityCmS);
+
+	// ---- R3 set-down mark (the Quick-Ratchet self-latch, Docs/RewardLoop_Plan.md "R3 build spec") ----
+
+	/** Server (false on clients): the crate was set down by hand and has not been disturbed since. True only when its last
+	 *  release was a Drop (not a throw) by its last holder (a co-lift counts; any throw during that carry spoils it), the
+	 *  first landing after it closed slower than SetDownMaxSpeedCmS, it has come to rest once since, and since then
+	 *  nothing moved it faster than SetDownDisturbCmS / SetDownDisturbDegS (a shove, kick, throw, knock, the cart,
+	 *  a docking push), no player walked into it, and it was not grabbed, strapped, locked or teleported. */
+	UFUNCTION(BlueprintPure, Category="Crate|SetDown")
+	bool WasSetDownByHand() const;
+
+	/** Server: the cheap "at rest, nobody holding or pushing" test for the self-latch's rest timer (no queries): simulating,
+	 *  not held, not secured or gliding, linear speed at most MaxSpeedCmS, spin at most SetDownRestDegS, and no player has
+	 *  walked into it for SetDownShoveGraceSeconds. Call it every tick of the 0.75 s; any false restarts the timer. */
+	UFUNCTION(BlueprintPure, Category="Crate|SetDown")
+	bool IsRestingUntouched(float MaxSpeedCmS) const;
+
+	/** Server: the crate rests on other cargo (another crate, a bag, the hold cart) rather than the floor: short traces
+	 *  down from its bottom face's centre and four inset corners; any of them landing on cargo within
+	 *  SetDownStackTraceCm counts. The self-latch skips such crates (a stacked crate is strapped by hand). Five line
+	 *  traces: call it once, when the rest timer completes, not every tick. */
+	UFUNCTION(BlueprintPure, Category="Crate|SetDown")
+	bool IsRestingOnCargo() const;
+
+	/** Server: UGrabberComponent::ReleaseInternal, before the holder leaves the list (bLastHolder: nobody else holds it). */
+	void NoteHandRelease(EGrabReleaseReason Reason, bool bLastHolder);
+
+	/** Server: a character walked into it (UToTheMoonCharacterMovementComponent's crate shove). Clears the mark. */
+	void NoteShovedByCharacter();
+
+	/** Server: clear the set-down mark (logs Why when it was set or pending). */
+	void ClearSetDownMark(const TCHAR* Why);
+
+	/** The first landing after a hand Drop must close slower than this (cm/s) to count as set down
+	 *  (Upgrade.QuickRatchetSetDownMaxSpeedCmS: about a 20 cm fall). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|SetDown", meta=(ClampMin="10"))
+	float SetDownMaxSpeedCmS = 200.f;
+
+	/** Once set down and at rest, moving faster than this (cm/s) or spinning faster than SetDownDisturbDegS clears the
+	 *  mark: something knocked or pushed it. A crate set gently on top barely moves the one below (under 30 cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|SetDown", meta=(ClampMin="1"))
+	float SetDownDisturbCmS = 50.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|SetDown", meta=(ClampMin="1"))
+	float SetDownDisturbDegS = 60.f;
+
+	/** IsRestingUntouched's spin limit (deg/s) and how long after a player last walked into it (s) it still counts as pushed. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|SetDown", meta=(ClampMin="1"))
+	float SetDownRestDegS = 20.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|SetDown", meta=(ClampMin="0"))
+	float SetDownShoveGraceSeconds = 0.25f;
+
+	/** IsRestingOnCargo: how far below its bottom face (cm) the traces look for cargo under it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|SetDown", meta=(ClampMin="1"))
+	float SetDownStackTraceCm = 6.f;
 
 	/** Fires on server and clients when the secured lock changes. */
 	UPROPERTY(BlueprintAssignable, Category="Crate")
@@ -449,6 +506,24 @@ private:
 
 	/** Server: holders last seen (a grab is an increase). */
 	int32 LastSeenHolderCount = 0;
+
+	/** Server: the set-down mark (CargoCrateLocal::ECargoSetDown as a byte: none, dropped and falling, landed softly and
+	 *  settling, set), when the current state began, how long it has been at rest in it, a throw during this carry, and
+	 *  when a character last walked into it. */
+	uint8 SetDownState = 0;
+	double SetDownStateSince = 0.0;
+	float SetDownStillSeconds = 0.f;
+	bool bThrownThisCarry = false;
+	double LastCharacterShoveTime = -1000.0;
+	float SetDownLandingCmS = 0.f;
+
+	/** Server, every tick: advance or clear the set-down mark. */
+	void UpdateSetDownMark(float DeltaSeconds);
+
+	/** Server, hit events while dropped and falling: the first landing's closing speed decides set down or dropped. */
+	void EvaluateSetDownLanding(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData);
+
+	void SetSetDownState(uint8 InState, const TCHAR* Why);
 
 	/** Server: bodies touched in the last few frames (a contact that persists is not a new knock). Null = unknown body. */
 	struct FCrateRecentContact
