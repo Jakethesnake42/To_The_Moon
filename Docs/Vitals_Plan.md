@@ -1086,6 +1086,31 @@ Inside the V2 `OnMissionStarting` handler (before the airlock's set-downs), for 
 | Lone Crew Policy respawn | Air 25, Warmth 25, Health 50, woozy 3 s, once per mission, solo only |
 | Watch list re-target | within 0.5 s |
 
+### V3 as built (gameplay-coder, 25 Dec 2026; awaiting the Editor build and the 2P tests)
+
+- Code: `Source/ToTheMoon/Vitals/CrewSpectate.h/.cpp` (`UCrewSpectateComponent` on the player controller,
+  `AHecklePingMarker`, `UCrewLossSubsystem`, the `TTMCrewSpectate` HUD helpers) and `Vitals/SpectateViewBridge.*` (the EYES
+  view seam, physics-netcode's body). Numbers are on `FCrewVitalsTuning` ("Vitals|Spectate", PLACEHOLDER).
+- Seams: `UCrewLossSubsystem::OnCrewLostBegin` (Where), `OnCrewUnpossessed` / `OnCrewRepossessed`, `ServerRepossessBody`;
+  `UCrewSpectateComponent::ServerSetWatchTarget` and the static `OnWatchTargetChanged`; `TTMSpectateView::GetRemoteEyeView`.
+- [Claude, 25 Dec 2026] One 10 Hz server poll runs the 2 s and 3 s delays and the watch re-target (0.25 s), not a timer per
+  death; `TestFlushPending` runs them at once for the headless test.
+- [Claude, 25 Dec 2026] The Lone Crew Policy reuses the body (reset, moved to the crew quarters, suit off, 25/25/50, woozy
+  3 s) instead of destroying it and calling RestartPlayer: the player sees the same thing, there is still no body to
+  recover, and nothing has to re-possess. Its PA line is a notice (`[Gibby] ...`) until the PA has a server path.
+- [Claude, 25 Dec 2026] The CREW row reads `Crew: X of N reported for duty` in both cases (the spec had `Crew 2/3` for
+  the normal run). N is everyone seen this mission (MissionStart, a join, a death); X leaves out the dead list. A debug
+  Revive or the last-leaver rule takes a player off the dead list, and their line then ends "Revived.".
+- Stand-in money: `bCrewLost` sets no contract pay and refunds fares (as the refused berth). Before the unload in flight,
+  everything aboard is returned to sender (`UDockingControlComponent::ServerBillReturnedToSender`, extracted from
+  `FinishRefusal`), even when towed, plus the tow line. A crew loss is always SEE ME.
+- The heckle "boop" has no sound yet (no asset). The marker is drawn by the HUD for 3 s.
+- Debug: `DeadList`, `CrewLostNow`, `Spectate [next|back|ping|list]`; `Revive <player>` also brings a spectator back
+  into their body.
+- Headless: `ttm.VitalsTest` V3 cases. The solo first death triggers the Lone Crew Policy. The second death in Cruise
+  gives spectating, CREW LOST, TOWED and Payout. The results line is checked, then MissionStart, with the body back in
+  first person, the ship at the home dock and the nav Parked.
+
 ## V4: money and the results
 
 **Must (economy-designer sets the numbers first):** the death fee and "Body recovered" half, the category label, the
