@@ -23,6 +23,9 @@ namespace TTMEvaJetsFXLocal
 	/** NS_GibbyJet's user parameter: 1 = the sputter look (pulse bursts, no steady stream). */
 	const FName EvaJetsFXThinParam(TEXT("User.Thin"));
 
+	/** NS_GibbyJet's user parameter: the puffs' lifetime scale (1 = the system's own). */
+	const FName EvaJetsFXLifeScaleParam(TEXT("User.LifeScale"));
+
 	/** The cut-out plays at these two sockets (the bottles' tails). */
 	const FName EvaJetsFXCutOutSocketL(TEXT("Jet_Down_L"));
 	const FName EvaJetsFXCutOutSocketR(TEXT("Jet_Down_R"));
@@ -258,6 +261,8 @@ void UEvaJetsFXComponent::UpdateNozzles(UStaticMeshComponent* Backpack, uint8 Ma
 		if (bFire && (bNew || !bWasFiring || bSputter != bLastSputter))
 		{
 			Nozzle->SetVariableFloat(EvaJetsFXThinParam, bSputter ? 1.0f : 0.0f);
+			// Art Review 1 (J4): the wearer's own braking puffs live longer, so they drift into the edges of the view
+			Nozzle->SetVariableFloat(EvaJetsFXLifeScaleParam, bWearer && EvaJetsFXWearerSees(i) ? WearerBrakeLifeScale : 1.0f);
 			// Each sputter pulse (and each new start) is the system's onset burst
 			Nozzle->Activate(true);
 		}

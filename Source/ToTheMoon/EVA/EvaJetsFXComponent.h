@@ -55,6 +55,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets FX")
 	TSoftObjectPtr<UNiagaraSystem> CutOutSystem;
 
+	/** NS_GibbyJet's User.LifeScale on the wearer's own Jet_Fwd pair (locally controlled only; 1 elsewhere): 1.5 makes
+	 *  the braking puffs last 0.45 s, into the edges of the view. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets FX", meta = (ClampMin = "0.1"))
+	float WearerBrakeLifeScale = 1.5f;
+
 	/** The wearer's own jets (2D): volume (0.5 = -6 dB) and the helmet's low-pass (Hz). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets FX|Sound", meta = (ClampMin = "0", ClampMax = "2"))
 	float WearerJetVolume = 0.5f;
