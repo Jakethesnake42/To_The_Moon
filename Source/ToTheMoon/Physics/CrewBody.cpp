@@ -111,6 +111,13 @@ namespace TTMCrewBodyLocal
 		return false;
 	}
 
+	/** The physics asset's own linear damping for a bone (Fallback without a body setup). */
+	float TTMCrewBodyAssetLinearDamping(const FBodyInstance& Body, float Fallback)
+	{
+		const UBodySetup* Setup = Cast<UBodySetup>(Body.BodySetup.Get());
+		return Setup ? Setup->DefaultInstance.LinearDamping : Fallback;
+	}
+
 	/** An angular axis's limit as a number (deg): locked 0, free 180. */
 	float TTMCrewBodyAxisLimit(EAngularConstraintMotion Motion, float Limit)
 	{
@@ -1153,6 +1160,7 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 			bCrewCarryPose = false;
 			CrewLiftBlendLeft = 0.0f;
 			bCrewCarryLimbsLoose = false;
+			CrewRagdollFallSeconds = 0.0f;
 			ApplyCrewRagdollLimits();
 			CrewRagdollProfile = static_cast<uint8>(TTMCrewBodyLocal::ECrewRagdollProfile::None);
 			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on (%d bodies)."), *GetNameSafe(CharacterOwner), Mesh->Bodies.Num());
@@ -1261,6 +1269,11 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 		return;
 	}
 
+	if (bGravity && CrewRagdollBlendOut <= 0.0f)
+	{
+		TickCrewRagdollRighting(DeltaTime);
+	}
+
 	// The leash: the pelvis follows the capsule (lying: near its bottom; floating: its centre)
 	FBodyInstance* Pelvis = Mesh->GetBodyInstance(RagdollLeashBone);
 	if (!Pelvis || !Pelvis->IsInstanceSimulatingPhysics())
@@ -1283,6 +1296,26 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	using namespace TTMCrewBodyLocal;
 	const bool bTargetStill = TargetVelocity.SizeSquared() < FMath::Square(TTMCrewBodyLeashStillTargetCmS);
 	CrewLeashTargetStillSeconds = bTargetStill ? CrewLeashTargetStillSeconds + DeltaTime : 0.0f;
+	// V5 settle: lying inside with the capsule still, the bones' damping ramps up (in eighths, by the capsule's still clock,
+	// so the pace is the same at any frame rate); any capsule move puts it back
+	const bool bLyingInside = bGravity && GetCrewCarrierHere() == nullptr;
+	{
+		const float Ramp = bLyingInside && bTargetStill
+			? FMath::Clamp((CrewLeashTargetStillSeconds - RagdollSettleDelaySeconds) / FMath::Max(RagdollSettleRampSeconds, 0.05f), 0.0f, 1.0f) : 0.0f;
+		ApplyCrewRagdollSettle(FMath::RoundToFloat(Ramp * 8.0f) / 8.0f);
+	}
+	// The fastest bone, for both sleeps (only while the capsule is still: that is when either can happen)
+	float MaxBoneSpeed = 0.0f;
+	if (bTargetStill)
+	{
+		for (const FBodyInstance* Body : Mesh->Bodies)
+		{
+			if (Body && Body->IsValidBodyInstance() && Body->IsInstanceSimulatingPhysics())
+			{
+				MaxBoneSpeed = FMath::Max(MaxBoneSpeed, static_cast<float>(Body->GetUnrealWorldVelocity().Size()));
+			}
+		}
+	}
 	if (bCrewLeashResting)
 	{
 		if (bTargetStill && FVector::DistSquared(Offset, CrewLeashRestOffset) < FMath::Square(TTMCrewBodyLeashWakeOffsetCm))
@@ -1293,7 +1326,8 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 		CrewLeashStillSeconds = 0.0f;
 		Mesh->WakeAllRigidBodies();
 	}
-	if (bTargetStill && Pelvis->GetUnrealWorldVelocity().SizeSquared() < FMath::Square(TTMCrewBodyLeashStillPelvisCmS))
+	if (bTargetStill && Pelvis->GetUnrealWorldVelocity().SizeSquared() < FMath::Square(TTMCrewBodyLeashStillPelvisCmS)
+		&& MaxBoneSpeed <= RagdollForceSleepMaxBoneCmS)
 	{
 		CrewLeashStillSeconds += DeltaTime;
 		if (CrewLeashStillSeconds >= TTMCrewBodyLeashStillSeconds)
@@ -1311,15 +1345,7 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	if (CrewLeashTargetStillSeconds >= RagdollForceSleepSeconds)
 	{
 		// Lying against something (luggage, a wall) the pelvis may never come to rest on the leash: the capsule has been
-		// still long enough, so if no bone is flying about, sleep anyway (it stays asleep until the capsule moves)
-		float MaxBoneSpeed = 0.0f;
-		for (const FBodyInstance* Body : Mesh->Bodies)
-		{
-			if (Body && Body->IsValidBodyInstance() && Body->IsInstanceSimulatingPhysics())
-			{
-				MaxBoneSpeed = FMath::Max(MaxBoneSpeed, static_cast<float>(Body->GetUnrealWorldVelocity().Size()));
-			}
-		}
+		// still long enough, so once the settle has every bone slow, sleep anyway (it stays asleep until the capsule moves)
 		if (MaxBoneSpeed <= RagdollForceSleepMaxBoneCmS)
 		{
 			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll forced to sleep (capsule still %.1f s, fastest bone %.0f cm/s, pelvis %.0f cm off its spot)."),
@@ -1348,7 +1374,12 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	}
 	const float K = RagdollLeashStiffness;
 	const float C = 2.0f * RagdollLeashDampingRatio * FMath::Sqrt(K);
-	const FVector Accel = (Offset * K + (TargetVelocity - Pelvis->GetUnrealWorldVelocity()) * C).GetClampedToMaxSize(TTMCrewBodyLocal::TTMCrewBodyLeashMaxAccel);
+	// Lying inside, the spring pulls only past the slack (the body lies where it fell; the damping still follows a moving
+	// capsule). Floating, it pulls to the capsule's centre as before
+	const float OffsetCm = static_cast<float>(Offset.Size());
+	const float Slack = bLyingInside ? RagdollLeashSlackCm : 0.0f;
+	const FVector Pull = OffsetCm > Slack && OffsetCm > KINDA_SMALL_NUMBER ? Offset * ((OffsetCm - Slack) / OffsetCm) : FVector::ZeroVector;
+	const FVector Accel = (Pull * K + (TargetVelocity - Pelvis->GetUnrealWorldVelocity()) * C).GetClampedToMaxSize(TTMCrewBodyLocal::TTMCrewBodyLeashMaxAccel);
 	Pelvis->AddForce(Accel, true, true);
 }
 
@@ -1467,6 +1498,77 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollFallKick()
 		*GetNameSafe(CharacterOwner), SideDeg, Legs, Upper);
 }
 
+void UToTheMoonCharacterMovementComponent::TickCrewRagdollRighting(float DeltaTime)
+{
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	CrewRagdollFallSeconds += DeltaTime;
+	if (!Mesh || RagdollRightingAccel <= 0.0f || CrewRagdollFallSeconds > RagdollRightingSeconds)
+	{
+		return;
+	}
+	static const FName PelvisName(TEXT("pelvis"));
+	static const FName HeadName(TEXT("head"));
+	static const FName ThighLName(TEXT("thigh_l"));
+	static const FName ThighRName(TEXT("thigh_r"));
+	if (Mesh->GetBoneIndex(HeadName) == INDEX_NONE || Mesh->GetBoneIndex(ThighLName) == INDEX_NONE || Mesh->GetBoneIndex(ThighRName) == INDEX_NONE)
+	{
+		return;
+	}
+	// The body's front from its hips and head (the same as the settle test's), and its long axis
+	const FVector Pelvis = Mesh->GetSocketLocation(PelvisName);
+	const FVector Long = (Mesh->GetSocketLocation(HeadName) - Pelvis).GetSafeNormal();
+	const FVector Right = Mesh->GetSocketLocation(ThighRName) - Mesh->GetSocketLocation(ThighLName);
+	const FVector Front = FVector::CrossProduct(Right, Long).GetSafeNormal();
+	const FVector Up = -GetGravityDirection();
+	if (Long.IsNearlyZero() || FVector::DotProduct(Front, Up) >= RagdollRightingBelowZ)
+	{
+		return;
+	}
+	// Roll about the long axis the way that lifts the front soonest (toward the side it already leans to)
+	const float Lift = static_cast<float>(FVector::DotProduct(FVector::CrossProduct(Long, Front), Up));
+	const FVector Accel = Long * (Lift >= 0.0f ? 1.0f : -1.0f) * RagdollRightingAccel;
+	for (FBodyInstance* Body : Mesh->Bodies)
+	{
+		const FName Bone = Body && Body->BodySetup.IsValid() ? Body->BodySetup->BoneName : NAME_None;
+		if (Bone != NAME_None && Body->IsInstanceSimulatingPhysics()
+			&& (Bone == PelvisName || (Mesh->BoneIsChildOf(Bone, PelvisName) && !Mesh->BoneIsChildOf(Bone, ThighLName) && !Mesh->BoneIsChildOf(Bone, ThighRName)
+				&& Bone != ThighLName && Bone != ThighRName)))
+		{
+			Body->AddTorqueInRadians(Accel, true, true);
+		}
+	}
+}
+
+float UToTheMoonCharacterMovementComponent::GetCrewRagdollBoneDamping() const
+{
+	using TTMCrewBodyLocal::ECrewRagdollProfile;
+	const ECrewRagdollProfile Profile = static_cast<ECrewRagdollProfile>(CrewRagdollProfile);
+	return Profile == ECrewRagdollProfile::Carried ? CarryLimbAngularDamping
+		: (Profile == ECrewRagdollProfile::Outside ? OutsideAngularDamping : RagdollAngularDamping);
+}
+
+void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollSettle(float Alpha)
+{
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	if (!Mesh || Alpha == CrewSettleApplied)
+	{
+		return;
+	}
+	CrewSettleApplied = Alpha;
+	const float BoneDamping = GetCrewRagdollBoneDamping();
+	for (FBodyInstance* Body : Mesh->Bodies)
+	{
+		if (!Body || !Body->IsValidBodyInstance())
+		{
+			continue;
+		}
+		const float AssetLinear = TTMCrewBodyLocal::TTMCrewBodyAssetLinearDamping(*Body, 0.0f);
+		Body->LinearDamping = FMath::Lerp(AssetLinear, FMath::Max(AssetLinear, RagdollSettleLinearDamping), Alpha);
+		Body->AngularDamping = FMath::Lerp(BoneDamping, FMath::Max(BoneDamping, RagdollSettleAngularDamping), Alpha);
+		Body->UpdateDampingProperties();
+	}
+}
+
 void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollProfile(uint8 InProfile)
 {
 	using namespace TTMCrewBodyLocal;
@@ -1476,6 +1578,7 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollProfile(uint8 InProfi
 		return;
 	}
 	CrewRagdollProfile = InProfile;
+	CrewSettleApplied = 0.0f;
 	const ECrewRagdollProfile Profile = static_cast<ECrewRagdollProfile>(InProfile);
 	const bool bOutside = Profile == ECrewRagdollProfile::Outside;
 	const bool bCarried = Profile == ECrewRagdollProfile::Carried;
@@ -1491,6 +1594,8 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollProfile(uint8 InProfi
 			continue;
 		}
 		Body->AngularDamping = BoneDamping;
+		// The settle ramp's linear damping off again (the asset's own)
+		Body->LinearDamping = TTMCrewBodyLocal::TTMCrewBodyAssetLinearDamping(*Body, Body->LinearDamping);
 		Body->UpdateDampingProperties();
 		Body->SetMaxAngularVelocityInRadians(MaxSpinRad, false, bOutside);
 		if (bOutside)

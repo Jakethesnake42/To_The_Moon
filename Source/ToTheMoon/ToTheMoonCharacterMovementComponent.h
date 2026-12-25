@@ -525,8 +525,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0.5"))
 	float RagdollForceSleepSeconds = 0.8f;
 
+	/** Both sleeps (the leash at rest, the forced one) wait until no bone moves faster than this (cm/s): the settle ramp
+	 *  brings them down first, so going to sleep is never a visible stop (V5 slept limbs moving 80-200 cm/s; 30 is a head twitch, a few mm a frame). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
-	float RagdollForceSleepMaxBoneCmS = 50.f;
+	float RagdollForceSleepMaxBoneCmS = 30.f;
+
+	/** Inside: the leash pulls the pelvis only once it is this far (cm) from its spot by the capsule. Within it the body
+	 *  lies where it fell: V5's leash dragged a body that landed 30 cm off across the floor, the slow second flop. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollLeashSlackCm = 35.f;
+
+	/** The settle (inside): once the capsule has been still RagdollSettleDelaySeconds, every bone's damping ramps over
+	 *  RagdollSettleRampSeconds to these (linear, angular), so the body comes to rest smoothly at the same pace whatever
+	 *  the frame rate, then sleeps. Any capsule move (a jolt, a carry) puts the normal damping back. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollSettleDelaySeconds = 0.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0.05"))
+	float RagdollSettleRampSeconds = 0.4f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollSettleLinearDamping = 4.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollSettleAngularDamping = 15.f;
+
+	/** Never face down (it buries the halo): for RagdollRightingSeconds after falling inside, while the body's front points
+	 *  below RagdollRightingBelowZ (world Z of the face direction, -1 face down), the torso is rolled about its long axis
+	 *  toward its side at this angular acceleration (rad/s^2). 0 turns it off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollRightingAccel = 30.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollRightingSeconds = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="-1", ClampMax="1"))
+	float RagdollRightingBelowZ = -0.15f;
 
 	/** Carried: the body is posed over the shoulder (the torso and head follow the carried capsule, the pelvis at its centre
 	 *  plus CrewCarryPoseOffset, capsule space cm); only the limbs under these bones dangle as ragdoll. The lift and the
@@ -1398,6 +1432,13 @@ private:
 	bool bCrewCarryLimbsLoose = false;
 	/** V5: the ragdoll pose profile applied now (TTMCrewBodyLocal::ECrewRagdollProfile; 0 = none yet). */
 	uint8 CrewRagdollProfile = 0;
+	/** The settle ramp's damping share applied now (0..1, in eighths). */
+	float CrewSettleApplied = 0.f;
+	/** Inside: seconds since the ragdoll came on (the righting's clock). */
+	float CrewRagdollFallSeconds = 0.f;
+	void TickCrewRagdollRighting(float DeltaTime);
+	void ApplyCrewRagdollSettle(float Alpha);
+	float GetCrewRagdollBoneDamping() const;
 	void ApplyCrewRagdollLimits();
 	void ApplyCrewRagdollFallKick();
 	void ApplyCrewRagdollProfile(uint8 Profile);

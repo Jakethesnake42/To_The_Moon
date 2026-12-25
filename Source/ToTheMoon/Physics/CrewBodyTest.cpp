@@ -38,6 +38,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "PhysicsEngine/BodyInstance.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "Camera/CameraComponent.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
@@ -80,9 +81,11 @@ namespace CrewBodyTestLocal
 	constexpr float CrewBodyTestTossRestMaxCm = 190.0f;
 	/** V5 settle (server's cosmetic ragdoll): the body counts as settled once no bone moves faster than this (cm/s); it must
 	 *  settle within CrewBodyTestSettleSeconds of going limp, and lie (its front not facing the floor: face up or on its side). */
+	//  Measured (R2 settle fix, 6 falls over 0/100/200 ms): 1.08-1.45 s, mean 1.27, sd 0.15, front Z 0.39-1.00. The limit
+	//  is about mean + 3 sd; 30 cm/s is the sleep threshold too (a few mm a frame, what a player reads as at rest).
 	constexpr float CrewBodyTestSettleBoneCmS = 30.0f;
-	constexpr float CrewBodyTestSettleSeconds = 1.5f;
-	constexpr float CrewBodyTestFaceDownZ = -0.6f;
+	constexpr float CrewBodyTestSettleSeconds = 1.75f;
+	constexpr float CrewBodyTestFaceDownZ = -0.3f;
 	/** V4 ring: the body floats this far (cm) out of the rear door; the ring is launched at it at this speed (cm/s). The reel
 	 *  must bring the unpossessed body back inside within CrewBodyTestRingReelSeconds, or at least this much closer (cm). */
 	constexpr float CrewBodyTestRingOutCm = 320.0f;
@@ -397,7 +400,7 @@ namespace CrewBodyTestLocal
 
 		/** The head bone, world (false when the mesh has no such bone). */
 		/** The fastest simulating bone of the body's mesh (cm/s), 0 when no ragdoll. */
-		static float FastestBone(const ACharacter* C)
+		static float FastestBone(const ACharacter* C, FName* OutBone = nullptr)
 		{
 			const USkeletalMeshComponent* Mesh = C ? C->GetMesh() : nullptr;
 			float Fastest = 0.0f;
@@ -405,15 +408,31 @@ namespace CrewBodyTestLocal
 			{
 				if (Body && Body->IsValidBodyInstance() && Body->IsInstanceSimulatingPhysics())
 				{
-					Fastest = FMath::Max(Fastest, static_cast<float>(Body->GetUnrealWorldVelocity().Size()));
+					const float Speed = static_cast<float>(Body->GetUnrealWorldVelocity().Size());
+					if (Speed > Fastest && OutBone)
+					{
+						*OutBone = Body->BodySetup.IsValid() ? Body->BodySetup->BoneName : NAME_None;
+					}
+					Fastest = FMath::Max(Fastest, Speed);
 				}
 			}
 			return Fastest;
 		}
 
+		double SettleTraceAt = -1.0;
+
 		void SettleSample(const ACharacter* C, double Now)
 		{
-			const float Fastest = FastestBone(C);
+			FName Bone;
+			const float Fastest = FastestBone(C, &Bone);
+			if (Now - SettleTraceAt >= 0.1 && C && C->GetMesh())
+			{
+				// The settle's trace (CREWTEST settle trace): the fastest bone, the pelvis height and its gap to the capsule
+				SettleTraceAt = Now;
+				const FVector Pelvis = C->GetMesh()->GetSocketLocation(TEXT("pelvis"));
+				UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST settle trace %.2f fastest %s %.0f cm/s pelvis z %.0f gap2d %.0f"), Now - StepAt,
+					*Bone.ToString(), Fastest, Pelvis.Z, FVector::Dist2D(Pelvis, C->GetActorLocation()));
+			}
 			SettleFastest = FMath::Max(SettleFastest, Fastest);
 			if (Fastest > CrewBodyTestSettleBoneCmS)
 			{
