@@ -18,6 +18,10 @@ Courier Prime and Kalam for paper). Writes (RGBA PNG, sRGB, straight alpha) into
   T_WB_Item_Bobblehead    600 x 600   the bobblehead ad: Gibby on a dash with motion lines round the head
   T_WB_PriceFlash         160 x 160   a 12-point Shuttle Orange starburst turned 8 deg with an Ink outline; the code
                                       writes the price in Righteous Starlight (or FREE! for 0) at the centre, turned 8 deg
+  T_WB_PriceFlash_Grey    160 x 160   the COMING SOON flash: Station Panel fill, Ink outline; the price in Righteous Ink
+  T_WB_BankTag             64 x 48    9-slice (margins 16): the COMPANY ACCOUNT tag, Cabin Teal; Starlight text
+  T_WB_BankTag_Debt        64 x 48    9-slice (margins 16): in debt, Hull Cream with a 2 px Hazard Red border; the label
+                                      Ink, the number and the triangle (T_Icon_Warn tinted) Hazard Red
   T_WB_Coupon             480 x 220   the RETURN coupon: a cream card with a dashed Ink cut line and scissors, the lines
                                       Gibby's 100% Satisfaction Guarantee* / *Until the gate opens. at the bottom; the
                                       code puts the Hi-Vis RETURN key cap in the top 130 px (centre 240, 70)
@@ -26,7 +30,7 @@ Courier Prime and Kalam for paper). Writes (RGBA PNG, sRGB, straight alpha) into
   T_WB_Stamp_CreditHold   960 x 400   a Hazard Red rectangular stamp (900 x 220) turned -10 deg: a warning triangle,
                                       CREDIT HOLD, and The team side is closed until the bank is back above 0.
   T_WB_Slip               640 x 420   the requisition slip: Starlight paper, a perforated top edge, the printed form
-                                      (GIBBY SPACELINES . REQUISITION, the field labels, the rules); the code types the
+                                      (GOPHER SPACELINES . REQUISITION, the field labels, the rules); the code types the
                                       fields (Courier Prime 22 px Ink) and pencils the names (Kalam 26 px Panel Slate) at:
                                         No.          x 470, y 64  (baseline left)
                                         ITEM         x 150, y 150
@@ -112,6 +116,42 @@ def grunge_mask(size, seed=0):
 def apply_grunge(img, seed):
     a = img.getchannel('A')
     img.putalpha(ImageChops.multiply(a, grunge_mask(img.size, seed)))
+    return img
+
+
+def _void_share(ink, kept, region):
+    """The share of the ink pixels inside region that the grunge voided (alpha falls under half)."""
+    n = v = 0
+    for i_, k_, r_ in zip(ink.tobytes(), kept.tobytes(), region.tobytes()):
+        if r_ > 127 and i_ > 127:
+            n += 1
+            v += k_ < 128
+    return v / max(1, n)
+
+
+def apply_grunge_limited(img, seed, spare, lim_spare=0.15, lim_rest=0.30, name=''):
+    """Grunge with limits (RewardLoop_Brief Review 1 W6): at most lim_spare of the ink voided inside spare (the
+    shapes that carry the meaning: the warning triangle, the subline), lim_rest elsewhere. The voids are shrunk (the
+    kept area grown with a max filter) in each zone until it is under its limit."""
+    ink = img.getchannel('A')
+    g = grunge_mask(img.size, seed)
+    rest = ImageOps.invert(spare)
+    out = {}
+    for zone, lim in (('spare', lim_spare), ('rest', lim_rest)):
+        region = spare if zone == 'spare' else rest
+        gz, k = g, 1
+        while True:
+            kept = ImageChops.multiply(ink, gz)
+            share = _void_share(ink, kept, region)
+            if share <= lim or k > 15:
+                break
+            k += 2
+            gz = g.filter(ImageFilter.MaxFilter(k))
+        out[zone] = (gz, share)
+    gm = Image.composite(out['spare'][0], out['rest'][0], spare)
+    img.putalpha(ImageChops.multiply(ink, gm))
+    print(f'grunge {name}: voids {out["spare"][1] * 100:.1f} % on the spared shapes (limit {lim_spare * 100:.0f}), '
+          f'{out["rest"][1] * 100:.1f} % elsewhere (limit {lim_rest * 100:.0f})')
     return img
 
 
@@ -275,6 +315,32 @@ def price_flash():
     return down(im)
 
 
+def price_flash_grey():
+    """COMING SOON state (Review 1 W5): the flash greys with the page: Station Panel fill, Ink outline; the code writes
+    the price in Righteous Ink."""
+    s = 160 * S
+    im = Image.new('RGBA', (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    poly_ink(d, star_pts(s / 2, s / 2, 58 * S, 76 * S, 12, 8.0), rgba('StationPanel'), w=4 * S)
+    return down(im)
+
+
+# ---------------------------------------------------------------- the bank tag (9-slice, margins 16)
+def bank_tag(debt=False):
+    """The COMPANY ACCOUNT tag (Review 1 W4). Live: Cabin Teal, the code writes Starlight text. In debt: Hull Cream with
+    a 2 px Hazard Red border, the code writes the triangle (T_Icon_Warn tinted Hazard Red) and the number in Hazard Red,
+    the label in Ink (red on cream separates by about 120 grey; red on teal by none)."""
+    w, h = 64 * S, 48 * S
+    im = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    if debt:
+        d.rounded_rectangle([0, 0, w - 1, h - 1], 8 * S, fill=rgba('HazardRed'))
+        d.rounded_rectangle([2 * S, 2 * S, w - 1 - 2 * S, h - 1 - 2 * S], 6 * S, fill=rgba('HullCream'))
+    else:
+        d.rounded_rectangle([0, 0, w - 1, h - 1], 8 * S, fill=rgba('CabinTeal'))
+    return down(im)
+
+
 # ---------------------------------------------------------------- RETURN coupon
 def coupon():
     w, h = 480 * S, 220 * S
@@ -346,7 +412,7 @@ def stamp_sold():
     ImageDraw.Draw(word).text((c, c + 2 * S), 'SOLD', font=righteous(56 * S), fill=255, anchor='mm')
     im.putalpha(ImageChops.subtract(im.getchannel('A'), word))
     text_on_arc(im, 'THANK YOU!', righteous(26 * S), c, c, 87 * S, 0, ink, 1.15)
-    text_on_arc(im, 'GIBBY SPACELINES', righteous(18 * S), c, c, 82 * S, 180, ink, 1.1, inward=True)
+    text_on_arc(im, 'GOPHER SPACELINES', righteous(17 * S), c, c, 82 * S, 180, ink, 1.1, inward=True)
     im = im.rotate(12, resample=Image.BICUBIC)                  # -12 deg (clockwise on screen)
     return apply_grunge(down(im), 1)
 
@@ -385,10 +451,20 @@ def stamp_credit_hold():
     d.text((545 * S, 92 * S), 'CREDIT HOLD', font=righteous(94 * S), fill=red, anchor='mm')
     d.text((w / 2, 178 * S), 'The team side is closed until the bank is back above 0.', font=nunito(30 * S, 800),
            fill=red, anchor='mm')
+    sp = Image.new('L', (w, h), 0)                       # the spared zone: the triangle and the subline
+    sd = ImageDraw.Draw(sp)
+    sd.rectangle([50 * S, 28 * S, 190 * S, 150 * S], fill=255)
+    sd.rectangle([40 * S, 156 * S, w - 40 * S, 200 * S], fill=255)
     im = Image.new('RGBA', (960 * S, 400 * S), (0, 0, 0, 0))
+    spi = Image.new('L', im.size, 0)
     st = st.rotate(10, resample=Image.BICUBIC, expand=True)
+    sp = sp.rotate(10, resample=Image.BICUBIC, expand=True)
     im.alpha_composite(st, ((im.width - st.width) // 2, (im.height - st.height) // 2))
-    return apply_grunge(down(im), 2)
+    spi.paste(sp, ((im.width - sp.width) // 2, (im.height - sp.height) // 2))
+    # the brief caps the voids at 15 % on the triangle and the subline; a void across a thin subline stroke still
+    # loses the letter, so they are held to 4 % (only fine speckle), the rest to the brief's 30 %
+    return apply_grunge_limited(down(im), 2, down(spi.convert('RGBA')).getchannel('R'), lim_spare=0.04,
+                                name='T_WB_Stamp_CreditHold')
 
 
 # ---------------------------------------------------------------- requisition slip
@@ -413,7 +489,7 @@ def slip():
     im = down(im)
     d = ImageDraw.Draw(im)
     ink = rgba('Ink')
-    d.text((30, 64), 'GIBBY SPACELINES  \u00b7  REQUISITION', font=nunito(20, 900), fill=ink, anchor='ls')
+    d.text((30, 64), 'GOPHER SPACELINES  \u00b7  REQUISITION', font=nunito(20, 900), fill=ink, anchor='ls')
     d.text((420, 64), 'No.', font=courier(22), fill=ink, anchor='ls')
     d.line([(30, 80), (610, 80)], fill=ink, width=2)
     d.text((30, 104), 'Form G-7  \u00b7  Cabin & Livery  \u00b7  Head Office copy', font=nunito(13, 600), fill=rgba('PanelSlate'),
@@ -462,12 +538,12 @@ def mock_page(tex, state):
             d.text((x + 96, y + 52), 'COMING SOON', font=nunito(10, 800), fill=rgba('Starlight'), anchor='mm')
     # the bank tag top left
     neg = state == 'hold'
-    d.rounded_rectangle([60, 40, 420, 88], 8, fill=rgba('CabinTeal'))
-    d.text((80, 64), 'COMPANY ACCOUNT', font=nunito(20, 800), fill=rgba('Starlight'), anchor='lm')
-    d.text((400, 64), '-2,140' if neg else '1,240', font=nunito(24, 900), fill=rgba('HazardRed') if neg else
+    sp.alpha_composite(VH.nine(tex['T_WB_BankTag_Debt' if neg else 'T_WB_BankTag'], 400, 48, 16), (60, 40))
+    d.text((80, 64), 'COMPANY ACCOUNT', font=nunito(20, 800), fill=rgba('Ink') if neg else rgba('Starlight'), anchor='lm')
+    d.text((440, 64), '-2,140' if neg else '1,240', font=nunito(24, 900), fill=rgba('HazardRed') if neg else
            rgba('Starlight'), anchor='rm')
     if neg:
-        warn_tri(d, 300, 64, 26, rgba('HazardRed'), rgba('CabinTeal'))
+        warn_tri(d, 330, 64, 26, rgba('HazardRed'), rgba('HullCream'))
     # the left page: the ad and the headline
     item = 'T_WB_Item_Bobblehead' if state == 'soon' else 'T_WB_Item_LavaLamp'
     ad = tex[item].resize((480, 480), Image.LANCZOS)
@@ -475,16 +551,20 @@ def mock_page(tex, state):
     left.alpha_composite(ad, (160, 110))
     ld = ImageDraw.Draw(left)
     name = 'Dashboard Gibby bobblehead' if state == 'soon' else 'Lava lamp'
-    ld.text((80, 640), name, font=righteous(54), fill=rgba('Ink'), anchor='ls')
-    wn = righteous(54).getlength(name)
+    px = 54                                              # shrink to fit the page (the code: min 70 %, then wrap)
+    while righteous(px).getlength(name) > SW // 2 - 160 and px > 38:
+        px -= 2
+    ld.text((80, 640), name, font=righteous(px), fill=rgba('Ink'), anchor='ls')
+    wn = righteous(px).getlength(name)
     ld.arc([80, 642, 80 + min(wn, 260), 672], 200, 340, fill=rgba('ShuttleOrange'), width=5)
     pitch = ('He nods along to every bump. The perfect co-pilot!' if state == 'soon' else
              'Groovy orange glow for the cockpit. Your pilot will love it!')
     ld.text((80, 712), pitch, font=nunito(24, 500), fill=rgba('Ink'), anchor='ls')
     ld.text((80, 760), 'What it does: sits on the pilot\'s dash and wobbles.' if state == 'soon' else
             'What it does: sits on the cockpit shelf and glows.', font=nunito(22, 700), fill=rgba('Ink'), anchor='ls')
-    ld.text((80, 800), '*Bulb not included. Blobs may stick. Gibby is not liable for grooviness.', font=nunito(14, 600),
-            fill=rgba('Ink', 200), anchor='ls')
+    fine = ('*Nodding not guaranteed in zero g. Head may be replaced by the real Gibby without notice.' if state == 'soon'
+            else '*Bulb not included. Blobs may stick. Gibby is not liable for grooviness.')
+    ld.text((80, 800), fine, font=nunito(14, 600), fill=rgba('Ink', 200), anchor='ls')
     if state == 'soon':
         left = to_grey(left)
         lg = ImageDraw.Draw(left)
@@ -494,11 +574,12 @@ def mock_page(tex, state):
         lg.text((120, 868), 'Complete your first run: 0/1', font=nunito(22, 800), fill=rgba('Ink'), anchor='ls')
     sp.alpha_composite(left)
     # the price flash on the ad
-    pf = tex['T_WB_PriceFlash'].resize((190, 190), Image.LANCZOS)
+    pf = tex['T_WB_PriceFlash_Grey' if state == 'soon' else 'T_WB_PriceFlash'].resize((190, 190), Image.LANCZOS)
     sp.alpha_composite(pf, (560, 130))
     lab = 'FREE!' if state == 'soon' else '400'
     tile = Image.new('RGBA', (190, 190), (0, 0, 0, 0))
-    ImageDraw.Draw(tile).text((95, 97), lab, font=righteous(44 if lab == '400' else 36), fill=rgba('Starlight'), anchor='mm')
+    ImageDraw.Draw(tile).text((95, 97), lab, font=righteous(44 if lab == '400' else 36),
+                              fill=rgba('Ink') if state == 'soon' else rgba('Starlight'), anchor='mm')
     sp.alpha_composite(tile.rotate(-8, resample=Image.BICUBIC), (560, 130))
     # the right page: the order form, per state
     rx = SW // 2 + 90
@@ -535,8 +616,6 @@ def mock_page(tex, state):
     if state == 'hold':
         st = tex['T_WB_Stamp_CreditHold']
         sp.alpha_composite(st, ((SW - st.width) // 2, (SH - st.height) // 2))
-        sd = ImageDraw.Draw(sp)
-        sd.text((SW - 300, 880), 'RETURN still open', font=nunito(16, 700), fill=rgba('Ink', 160), anchor='ls')
     return sp
 
 
@@ -556,6 +635,9 @@ def sheet(tex):
     loose.alpha_composite(tex['T_WB_Coupon'].resize((288, 132), Image.LANCZOS), (10, 200))
     loose.alpha_composite(tex['T_WB_Slip'].resize((288, 189), Image.LANCZOS), (310, 200))
     loose.alpha_composite(tex['T_WB_Tab'].resize((96, 64)), (620, 200))
+    loose.alpha_composite(tex['T_WB_PriceFlash_Grey'].resize((90, 90), Image.LANCZOS), (700, 10))
+    loose.alpha_composite(VH.nine(tex['T_WB_BankTag'], 160, 40, 16), (620, 280))
+    loose.alpha_composite(VH.nine(tex['T_WB_BankTag_Debt'], 160, 40, 16), (620, 330))
     loose.alpha_composite(tex['T_WB_Banner_Soon'].resize((410, 110), Image.LANCZOS), (5, 385))
     loose.alpha_composite(tex['T_WB_Stamp_CreditHold'].resize((360, 150), Image.LANCZOS), (420, 340))
     parts.append(loose)
@@ -576,6 +658,9 @@ def grey_checks():
     page = lum(C['HullCream'])
     for n in ('Ink', 'HazardRed', 'ShuttleOrange', 'SignalBlue'):
         print(f'grey check: {n} vs Hull Cream page: {abs(page - lum(C[n])):.0f} (need >= 60)')
+    print(f'grey check: bank tag in debt, HazardRed on HullCream: {abs(page - lum(C["HazardRed"])):.0f}; '
+          f'the old red on CabinTeal: {abs(lum(C["CabinTeal"]) - lum(C["HazardRed"])):.0f}')
+    print(f'grey check: grey flash, Ink on StationPanel: {abs(lum(C["StationPanel"]) - lum(C["Ink"])):.0f}')
 
 
 def main():
@@ -590,6 +675,9 @@ def main():
         'T_WB_Banner_Soon': banner_soon(),
         'T_WB_Stamp_CreditHold': stamp_credit_hold(),
         'T_WB_Slip': slip(),
+        'T_WB_PriceFlash_Grey': price_flash_grey(),
+        'T_WB_BankTag': bank_tag(False),
+        'T_WB_BankTag_Debt': bank_tag(True),
     }
     for n, im in tex.items():
         save(im, os.path.join(HERE, n + '.png'))

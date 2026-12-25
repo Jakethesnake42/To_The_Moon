@@ -12,7 +12,8 @@ import unreal
 ROOT = 'C:/Users/Mulli/Projects/To_the_Moon/Art/UI/WishBook'
 DST = '/Game/UI/WishBook'
 TEX = ['T_WB_Spread', 'T_WB_Tab', 'T_WB_Item_LavaLamp', 'T_WB_Item_Bobblehead', 'T_WB_PriceFlash', 'T_WB_Coupon',
-       'T_WB_Stamp_Sold', 'T_WB_Banner_Soon', 'T_WB_Stamp_CreditHold', 'T_WB_Slip']
+       'T_WB_Stamp_Sold', 'T_WB_Banner_Soon', 'T_WB_Stamp_CreditHold', 'T_WB_Slip',
+       'T_WB_PriceFlash_Grey', 'T_WB_BankTag', 'T_WB_BankTag_Debt']          # Review 1 W4/W5
 
 log = []
 tasks = []

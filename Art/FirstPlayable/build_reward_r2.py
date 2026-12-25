@@ -10,7 +10,7 @@
 # real fonts (Art/UI/WishBook). Text is the tri cost here: the over-budget meshes are reported in the post-build pass.
 R2 = {}
 R2_C = None
-R2_Y0 = 43000.0                                  # preview studio (Blender Y, m): past V5 (+41 km), the dome (+20 km)
+R2_Y0 = 1000.0           # preview studio (Blender Y, m). Was 43 km: float32 there snaps to 4 mm and broke text and badges (Review 1 W2/W3)
 R2_BUDGET = {'SM_WishBook_Lectern': 1200, 'SM_WishBook_Book': 600, 'SM_WishBook_Tube': 900, 'SM_WishBook_Capsule': 160,
              'SM_GateLever_Post': 700, 'SM_GateLever_Handle': 300, 'SM_GateLever_Lamp_On': 40,
              'SM_GateShutter': 400, 'SM_GateShutter_Slat': 30, 'SM_GateShutter_SlatPatch': 60,
@@ -53,6 +53,23 @@ def _globe_r(z):
     return r1 + (r2 - r1) * (z - z1) / (z2 - z1)
 
 
+def _circle(r, n):
+    return [(r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+
+
+def _coin(asset, r, frame, ring='ShuttleOrange', n=16, d=0.002):
+    """The G badge as a coin (RewardLoop_Brief Review 1 W2/W3): a complete disc d thick (no back cap: it sits on a face),
+    the cream disc and the Ink G stepped proud of it (no teal swoosh), so nothing z-fights or clips at any distance.
+    ring=None: a cream coin with the G only (the lectern placard's back). frame z = out."""
+    if ring:
+        asset.add(bm_extrude(_circle(r, n), 0.0, d, back=False), ring, mat=frame)
+        asset.add(bm_disc(0.8 * r, n), 'HullCream', mat=frame @ T(0, 0, d + 0.0005))
+        text(asset, 'G', 0.9 * r, 'Ink', frame, 0, 0.12 * r, d + 0.001, res=2, bold=0.03 * r)   # bold: the bar joins
+    else:
+        asset.add(bm_extrude(_circle(r, n), 0.0, d, back=False), 'HullCream', mat=frame)
+        text(asset, 'G', 1.1 * r, 'Ink', frame, 0, 0.15 * r, 2 * d, res=2)
+
+
 def _arc_xz(c, R_, a0, a1, n):
     """Points on an arc in the XZ plane about c (deg, 0 = +X, 90 = +Z)."""
     return [c + Vector((R_ * math.cos(math.radians(a0 + (a1 - a0) * k / (n - 1))), 0.0,
@@ -83,8 +100,8 @@ def _lectern():
     # the fine print on the apron's front face (under the top lip)
     AF = F @ T((LT_D - 0.06) / 2 - 0.01 + 0.0005, 0, -LT_T - 0.025) @ FACE['+X']
     a.add(bm_flat_polys([rect(-0.15, -0.021, 0.15, 0.021)], 0.0), 'HullCream', mat=AF)
-    text(a, '*FITTING TIMES MAY VARY.', 0.010, 'Ink', AF, 0, 0.007, 0.0006, max_w=0.28, res=1)
-    text(a, "MOSTLY THEY DON'T.", 0.010, 'Ink', AF, 0, -0.010, 0.0006, max_w=0.28, res=1)
+    text(a, '*FITTING TIMES MAY VARY.', 0.010, 'Ink', AF, 0, 0.007, 0.002, max_w=0.28, res=1)
+    text(a, "MOSTLY THEY DON'T.", 0.010, 'Ink', AF, 0, -0.010, 0.002, max_w=0.28, res=1)
     # the boomerang legs: chrome tubes from a splayed foot, kinked back, up under the top
     for sy in (-1, 1):
         pts = [Vector((0.07, sy * 0.34, 0.012)), Vector((-0.30, sy * 0.27, 0.46)), Vector((-0.20, sy * 0.21, 0.93))]
@@ -99,9 +116,12 @@ def _lectern():
     a.add(bm_cyl(0.012, 1.50 - bz + 0.02, 8), 'ChromeTrim', mat=T(bx, 0, (1.50 + bz) / 2))
     PF = T(bx, 0, 1.59) @ FACE['+X']
     a.add(bm_extrude(rrect(0.70, 0.18, 0.03, 2), -0.01, 0.01, cham=0.003), 'ShuttleOrange', mat=PF, sil='placard')
-    text(a, "GIBBY'S WISH BOOK", 0.06, 'HullCream', PF, 0, 0.024, 0.0105, max_w=0.64, res=2)
-    text(a, 'ORDER TODAY, FITTED TODAY!*', 0.018, 'HullCream', PF, 0, -0.052, 0.0105, max_w=0.60, res=1)
-    a.add(bm_box(0.002, 0.62, 0.004), 'HullCream', mat=T(bx + 0.0105, 0, 1.59 - 0.022))                # the cream rule
+    # Review 1 W3: the text 2 mm proud of the closed board's front (it was 0.5 mm and broke up in shade); the back is
+    # plain orange with a small cream G coin
+    text(a, "GIBBY'S WISH BOOK", 0.06, 'HullCream', PF, 0, 0.024, 0.012, max_w=0.64, res=2)
+    text(a, 'ORDER TODAY, FITTED TODAY!*', 0.018, 'HullCream', PF, 0, -0.052, 0.012, max_w=0.60, res=1)
+    a.add(bm_box(0.002, 0.62, 0.004), 'HullCream', mat=T(bx + 0.011, 0, 1.59 - 0.022))                 # the cream rule
+    _coin(a, 0.045, T(bx - 0.01, 0, 1.59) @ FACE['-X'], ring=None)
     a.socket('Book', mat=F @ T(LT_BOOK_X, 0, 0))
     a.socket('Use', mat=F @ T(LT_BOOK_X, 0, 0.06))
     a.col((LT_D + 0.02, LT_W + 0.02, 0.10), mat=F @ T(0, 0, -0.04))
@@ -240,8 +260,8 @@ def _lever():
     # the placard under the box
     PF = T(0.0712, 0, LV_TOP - 0.11) @ FACE['+X']
     a.add(bm_extrude(rrect(0.44, 0.14, 0.015, 2), 0.0, 0.008), 'HullCream', mat=PF)
-    text(a, 'OPEN THE GATE', 0.04, 'Ink', PF, 0, 0.022, 0.0085, max_w=0.40, res=2)
-    text(a, 'HOST ONLY. HOLD TO PULL.', 0.016, 'Ink', PF, 0, -0.036, 0.0085, max_w=0.40, res=1)
+    text(a, 'OPEN THE GATE', 0.04, 'Ink', PF, 0, 0.022, 0.010, max_w=0.40, res=2)                  # 2 mm proud
+    text(a, 'HOST ONLY. HOLD TO PULL.', 0.016, 'Ink', PF, 0, -0.036, 0.010, max_w=0.40, res=1)
     a.socket('Pivot', mat=T(*LV_PIV))
     a.col((0.16, 0.16, LV_TOP), loc=(0, 0, LV_TOP / 2))
     a.col((0.30, 0.20, 0.24), loc=(0, 0, BZ))
@@ -284,22 +304,22 @@ def _shutter():
     PEX = FACE['-Y']                                    # drawing (x, y) = (X, Z), extrude along -Y
     s = _r2('SM_GateShutter_Slat', 'One GATE CLOSED shutter slat (reward loop R2 brief 2): Hull Cream, 300 long x 12.5 tall with a soft rounded front. Pivot = its centre, +X toward the deck (its front), +Z up. 19 of the 20 slats (all but slat 7) at SM_GateShutter sockets Slat_*. No collision.')
     s.add(bm_extrude(_slat_profile(), -SH_W / 2, SH_W / 2), 'HullCream', mat=PEX, smooth_angle=20)
-    p = _r2('SM_GateShutter_SlatPatch', 'The mismatched replacement slat (reward loop R2 brief 2, the gag): SM_GateShutter_Slat in Panel Slate with two Hull Cream tape strips across it. Slat 7 (socket Slat_07). Pivot as the slat. No collision.')
+    p = _r2('SM_GateShutter_SlatPatch', 'The mismatched replacement slat (reward loop R2 brief 2, the gag): SM_GateShutter_Slat in Panel Slate with two Hull Cream tape strips 8 cm wide across it, 4 mm proud. Slat 7 (socket Slat_07). Pivot as the slat. No collision.')
     p.add(bm_extrude(_slat_profile(), -SH_W / 2, SH_W / 2), 'PanelSlate', mat=PEX, smooth_angle=20)
-    for y, rot in ((-0.62, 6), (0.48, -9)):
-        p.add(bm_box(0.003, 0.05, SH_SLAT + 0.04), 'HullCream', mat=T(0.0125, y, 0) @ R(rot, 0, 0))
+    for y, rot in ((-0.62, 6), (0.48, -9)):                     # Review 1 N2: 8 cm wide, 4 mm proud of the front
+        p.add(bm_box(0.006, 0.08, SH_SLAT + 0.04), 'HullCream', mat=T(0.012, y, 0) @ R(rot, 0, 0))
 
     g = _r2('SM_GateShutter_Sign', 'GATE CLOSED sign (reward loop R2 brief 2): a Hull Cream placard 120 x 40 x 1.5 with an Ink rim: GATE CLOSED (Ink) and BOARDING SOON. THANK YOU FOR YOUR PATIENCE! (Ink). Pivot = its back centre, +X out (SM_GateShutter socket Sign; attach it to slat 10 so it rises with it). No collision.')
     F = FACE['+X']
     g.add(bm_extrude(rrect(1.20, 0.40, 0.04, 2), 0.0, 0.015), 'Ink', mat=F)
     g.add(bm_extrude(rrect(1.16, 0.36, 0.03, 2), 0.0, 0.0165), 'HullCream', mat=F)
-    text(g, 'GATE CLOSED', 0.10, 'Ink', F, 0, 0.045, 0.017, max_w=1.08, res=2)
-    text(g, 'BOARDING SOON. THANK YOU FOR YOUR PATIENCE!', 0.024, 'Ink', F, 0, -0.095, 0.017, max_w=1.08, res=1)
+    text(g, 'GATE CLOSED', 0.10, 'Ink', F, 0, 0.045, 0.0185, max_w=1.08, res=2)                    # 2 mm proud
+    text(g, 'BOARDING SOON. THANK YOU FOR YOUR PATIENCE!', 0.024, 'Ink', F, 0, -0.095, 0.0185, max_w=1.08, res=1)
 
 
 # ---------------------------------------------------------------- 3a. the lava lamp
 def _lavalamp():
-    a = _r2('SM_Decor_LavaLamp', 'Lava lamp with its wall shelf (reward loop R2 brief 3a; cabin decor DECOR_LavaLamp): a walnut wall shelf 22 W x 14 D x 2 with a chrome front lip and two chrome brackets; a chrome cone foot r 6 to 3 x 10; the classic tapered bottle r 4 / 5.5 / 3.5 x 22 in OPAQUE Cabin Teal (12 sides); a chrome cone cap r 3.5 to 1.5 x 6. 40 cm tall from the shelf\'s underside. The blobs are separate (SM_Decor_LavaBlob, MI_Palette_Sign glow). Pivot = the shelf\'s back centre at its underside, against the wall; +X out of the wall, +Z up. Sockets Blob_0..2 (each blob\'s start, +X out of the bottle) and Sign (the Fit-Out clipboard\'s hang point, under the shelf lip). Blob motion (Should): each rises and sinks between Z 14 and Z 34 cm; keep it on the bottle\'s surface with its offset from the axis (X 7.2 cm, Y 0) = r(z) + 0.4 cm, r(z) = 4.0 at Z 12 -> 5.5 at Z 19 -> 3.5 at Z 34 (linear), along the socket\'s direction. Placed on the cockpit\'s rear wall by the door (ACompanyDecorSocket). No collision.')
+    a = _r2('SM_Decor_LavaLamp', 'Lava lamp with its wall shelf (reward loop R2 brief 3a; cabin decor DECOR_LavaLamp): a walnut wall shelf 22 W x 14 D x 2 with a chrome front lip and two chrome brackets; a chrome cone foot r 6 to 3 x 10; the classic tapered bottle r 4 / 5.5 / 3.5 x 22 in OPAQUE Cabin Teal (12 sides); a chrome cone cap r 3.5 to 1.5 x 6. 40 cm tall from the shelf\'s underside. The blobs are separate (SM_Decor_LavaBlob, MI_Palette_Sign glow). Pivot = the shelf\'s back centre at its underside, against the wall; +X out of the wall, +Z up. Sockets Blob_0..2 (each blob\'s start, +X out of the bottle) and Sign (the Fit-Out clipboard\'s hang point, under the shelf lip). Blob motion (Should): each rises and sinks between Z 14 and Z 34 cm; keep it in the bottle\'s surface with its centre\'s offset from the axis (X 7.2 cm, Y 0) = r(z) - 0.5 cm, r(z) = 4.0 at Z 12 -> 5.5 at Z 19 -> 3.5 at Z 34 (linear), along the socket\'s direction. Placed on the cockpit\'s rear wall by the door (ACompanyDecorSocket). No collision.')
     a.add(bm_box(0.14, 0.22, 0.02), 'WalnutVeneer', mat=T(0.07, 0, 0.01), sil='shelf')
     a.add(bm_box(0.006, 0.22, 0.01), 'ChromeTrim', mat=T(0.137, 0, 0.025))
     for sy in (-1, 1):
@@ -312,12 +332,14 @@ def _lavalamp():
     a.add(lathe_wind(gl, 12), 'CabinTeal', mat=T(LL_X, 0, 0), smooth_angle=40, sil='lamp')
     a.add(lathe_wind([(0.0, 0.34), (0.035, 0.34), (0.015, 0.40), (0.0, 0.40)], 12), 'ChromeTrim', mat=T(LL_X, 0, 0),
           smooth_angle=40, sil='lamp')
-    for i, (z, az) in enumerate(((0.16, -35.0), (0.24, 15.0), (0.30, 40.0))):
-        r_ = _globe_r(z) + 0.004
+    # Review 1 N3: each blob's centre 5 mm INSIDE the bottle, so a blob (scale <= 1) is at most 8 mm proud and stays
+    # inside the outline seen from the front and the sides; Blob_0 up off the narrow foot, the azimuths nearer the front
+    for i, (z, az) in enumerate(((0.17, -20.0), (0.23, 12.0), (0.29, 25.0))):
+        r_ = _globe_r(z) - 0.005
         d = Vector((math.cos(math.radians(az)), math.sin(math.radians(az)), 0.0))
         a.socket(f'Blob_{i}', mat=sock_xz(Vector((LL_X, 0, z)) + d * r_, d, Vector((0, 0, 1))))
     a.socket('Sign', mat=T(0.142, 0.06, 0.0))
-    b = _r2('SM_Decor_LavaBlob', 'A lava lamp blob (reward loop R2 brief 3a): a faceted lump r 2 (6 x 4 facets), squashed to 0.6 deep and 0.85 tall, Shuttle Orange glow (MI_Palette_Sign, a low glow, never red). Pivot = its centre, +X out of the bottle. Three at SM_Decor_LavaLamp sockets Blob_0..2 (scale 0.75-1.25 for r 1.5-2.5). No collision.')
+    b = _r2('SM_Decor_LavaBlob', 'A lava lamp blob (reward loop R2 brief 3a): a faceted lump r 2 (6 x 4 facets), squashed to 0.6 deep and 0.85 tall, Shuttle Orange glow (MI_Palette_Sign, a low glow, never red). Pivot = its centre, +X out of the bottle. Three at SM_Decor_LavaLamp sockets Blob_0..2 (scale 0.8-1.0: larger ones poke out of the bottle\'s outline). No collision.')
     b.add(bm_sphere(0.02, 6, 4), 'ShuttleOrange_Glow', mat=Matrix.Diagonal((0.6, 1.0, 0.85, 1.0)), smooth_angle=10)
 
 
@@ -326,11 +348,12 @@ BB_SOCK = 0.072                                  # the spring's top (the head so
 
 
 def _bobble():
-    a = _r2('SM_Decor_Bobblehead_Body', "Dashboard Gibby bobblehead, body (reward loop R2 brief 3b; DECOR_Bobblehead): a walnut puck base r 4 x 1.5 with a cream plate on the front (GIBBY, Ink); a chunky figure in the orange jumpsuit with teal collar and cuffs, a cream-gloved right thumb up, a chrome spring at the neck. Faceless until Gibby's design is final: the head is a separate mesh. Pivot = the base's bottom centre, +X toward the pilot, +Z up. Sockets Head (the spring's top: SM_Decor_Bobblehead_Head attaches here; wobble it about this point) and Sign (the Fit-Out clipboard: hung from the thumb; leave the clipboard off here if it covers an instrument). On the pilot's glare shield, left end. No collision.")
+    a = _r2('SM_Decor_Bobblehead_Body', "Dashboard Gibby bobblehead, body (reward loop R2 brief 3b; DECOR_Bobblehead): a walnut puck base r 4 x 1.5 with a cream plate 2 mm proud on the front (GIBBY, Ink); a chunky figure in the orange jumpsuit with teal collar and cuffs, a cream-gloved right thumb up, a chrome spring at the neck. Faceless until Gibby's design is final: the head is a separate mesh. Pivot = the base's bottom centre, +X toward the pilot, +Z up. Sockets Head (the spring's top: SM_Decor_Bobblehead_Head attaches here; wobble it about this point) and Sign (the Fit-Out clipboard: hung from the thumb; leave the clipboard off here if it covers an instrument). On the pilot's glare shield, left end. No collision.")
     a.add(bm_cyl(0.04, 0.015, 12), 'WalnutVeneer', mat=T(0, 0, 0.0075), sil='base')
-    PF = T(0.0402, 0, 0.0075) @ FACE['+X']
-    a.add(bm_flat_polys([rect(-0.016, -0.0055, 0.016, 0.0055)], 0.0), 'HullCream', mat=PF)
-    text(a, 'GIBBY', 0.008, 'Ink', PF, 0, 0.0, 0.0004, max_w=0.03, res=1)
+    # Review 1 W2: a flat cream slab 2 mm proud of the puck's front (the old flat plate's ends sank into the curve and
+    # cut the letters), GIBBY as one line of Ink 1 mm proud of it, round letters (res 2)
+    a.add(bm_box(0.010, 0.036, 0.011), 'HullCream', mat=T(0.037, 0, 0.0075))
+    text(a, 'GIBBY', 0.0075, 'Ink', T(0.042, 0, 0.0075) @ FACE['+X'], 0, 0.0, 0.001, max_w=0.032, res=2)
     for sy in (-1, 1):                                                       # legs and boots
         a.add(bm_cyl(0.0075, 0.022, 6), 'ShuttleOrange', mat=T(0, sy * 0.008, 0.026))
         a.add(bm_box(0.018, 0.012, 0.006), 'PanelSlate', mat=T(0.003, sy * 0.008, 0.018))
@@ -356,20 +379,27 @@ def _bobble():
     a.socket('Head', mat=T(0, 0, BB_SOCK))
     a.socket('Sign', mat=T(0.011, -0.030, 0.099))
 
-    h = _r2('SM_Decor_Bobblehead_Head', "Dashboard Gibby bobblehead, head (reward loop R2 brief 3b): a big orange ball r 3.2 whose front is flattened into the round G badge as the face (orange ring, cream disc, Ink G, teal swoosh, r 2.4); a Cabin Teal pilot cap with a chrome badge and a short Ink peak. No eyes, teeth or ears until Gibby is final: the real head swaps in here with no other change. Pivot = the neck point (SM_Decor_Bobblehead_Body socket Head), +X toward the pilot, +Z up; the ball's centre is 3 cm above it. Wobble (Should): a damped spring about the pivot, +-20 deg, settling in 1.5 s; a nod every 8 s at rest. No collision.")
+    h = _r2('SM_Decor_Bobblehead_Head', "Dashboard Gibby bobblehead, head (reward loop R2 brief 3b): a big orange ball r 3.2 (16 x 12, smooth) whose front is cut flat and carries the round G badge as the face: a complete coin r 2.4, 2 mm proud (orange ring, cream disc, Ink G; no swoosh); a Cabin Teal pilot cap with a chrome badge and a short Ink peak. No eyes, teeth or ears until Gibby is final: the real head swaps in here with no other change. Pivot = the neck point (SM_Decor_Bobblehead_Body socket Head), +X toward the pilot, +Z up; the ball's centre is 3 cm above it. Wobble (Should): a damped spring about the pivot, +-20 deg, settling in 1.5 s; a nod every 8 s at rest. No collision.")
+    # Review 1 W2: a round ball (16 round x 12 pole to pole, smooth), its front cut flat where its radius is 2.4 cm, the
+    # badge a complete coin r 2.4 standing 2 mm proud of the cut (ring, cream disc, Ink G; no teal swoosh: the bar of
+    # the G plus the swoosh read as an eye and a moustache)
     Rb, zc = 0.032, 0.030
-    face_x = 0.0212                                      # the flat face: the ball cut where its radius is 2.4 cm
-    prof = []
-    for k in range(7):                                   # from the back pole (-X) round to the face's rim
-        t_ = math.radians(180 - (180 - math.degrees(math.acos(face_x / Rb))) * k / 6)
-        prof.append((Rb * math.sin(t_), Rb * math.cos(t_)))
-    prof = [(0.0, -Rb)] + [p for p in prof if p[0] > 1e-6] + [(0.0, face_x)]
-    h.add(lathe_wind(prof, 12), 'ShuttleOrange', mat=T(0, 0, zc) @ R(0, 90, 0), smooth_angle=40, sil='head')
-    badge_lite(h, 0.024, T(face_x, 0, zc) @ FACE['+X'], n=12)
+    face_x = 0.0212
+    a_rim = math.degrees(math.acos(face_x / Rb))         # 48.5 deg from the face pole
+    prof = [(0.0, -Rb)]
+    for k in range(1, 12):                               # 15 deg rings from the back pole toward the face
+        t_ = 180.0 - 15.0 * k
+        if t_ <= a_rim + 1.0:
+            break
+        prof.append((Rb * math.sin(math.radians(t_)), Rb * math.cos(math.radians(t_))))
+    prof += [(Rb * math.sin(math.radians(a_rim)), face_x), (0.0, face_x)]
+    h.add(lathe_wind(prof, 16), 'ShuttleOrange', mat=T(0, 0, zc) @ R(0, 90, 0), smooth_angle=50, sil='head')
+    _coin(h, 0.024, T(face_x, 0, zc) @ FACE['+X'], n=16)
     # the cap: a teal crown over the top of the ball, a chrome badge, an Ink peak over the face
-    h.add(lathe_wind([(0.026, 0.022), (0.031, 0.030), (0.025, 0.040), (0.012, 0.046), (0.0, 0.047)], 12),
-          'CabinTeal', mat=T(0, 0, zc), smooth_angle=40, sil='cap')
-    h.add(bm_box(0.022, 0.04, 0.003), 'Ink', mat=T(0.037, 0, zc + 0.022) @ R(0, 8, 0))               # the peak
+    # the crown starts 1.5 mm above the badge coin's top (z +2.4) and closes its underside onto the ball
+    h.add(lathe_wind([(0.019, 0.0255), (0.027, 0.0255), (0.031, 0.032), (0.025, 0.041), (0.012, 0.046), (0.0, 0.047)],
+                     12), 'CabinTeal', mat=T(0, 0, zc), smooth_angle=40, sil='cap')
+    h.add(bm_box(0.022, 0.04, 0.003), 'Ink', mat=T(0.037, 0, zc + 0.026) @ R(0, 8, 0))               # the peak
     h.add(bm_disc(0.0055, 8), 'ChromeTrim', mat=T(0.0312, 0, zc + 0.031) @ R(0, 60, 0) @ T(0, 0, 0.0005))
 
 
@@ -487,12 +517,13 @@ def reward_r2_previews():
                            (bm_box(2.0, 3.0, 0.05), 'CabinTeal', DC @ T(0.6, 0, -0.025))])
     LL = DC @ T(0, -0.3, 1.25)
     inst('SM_Decor_LavaLamp', LL)
-    for i, sc in enumerate((1.0, 1.2, 0.8)):
+    for i, sc in enumerate((1.0, 0.9, 0.8)):
         inst('SM_Decor_LavaBlob', LL @ sk('SM_Decor_LavaLamp', f'Blob_{i}') @ Matrix.Diagonal((sc, sc, sc, 1)))
     o = inst('SM_FitOut_Sign', LL @ sk('SM_Decor_LavaLamp', 'Sign'))
     BB = DC @ T(0.30, 0.9, 1.0)
     inst('SM_Decor_Bobblehead_Body', BB)
-    inst('SM_Decor_Bobblehead_Head', BB @ sk('SM_Decor_Bobblehead_Body', 'Head') @ R(0, 6, 8))
+    hd = inst('SM_Decor_Bobblehead_Head', BB @ sk('SM_Decor_Bobblehead_Body', 'Head') @ R(0, 6, 8))
+    hd.visible_shadow = False      # preview only: Eevee's sun shadow is coarser than the 3 cm ball (blotches, not facets)
     R2['decor'] = DC
     R2['lamp'] = LL
     R2['bobble'] = BB
@@ -536,6 +567,10 @@ def reward_r2_renders():
     ts(ll + Vector((0.75, 0.15, 0.12)), ll + Vector((0.07, 0, 0.17)), 40)               # the lava lamp, the clipboard
     bb = R2['bobble'].translation
     ts(bb + Vector((0.45, -0.12, 0.10)), bb + Vector((0, 0, 0.075)), 45)                # the bobblehead at 60 cm
+    ts(bb + Vector((0.45, -0.05, 0.07)), bb + Vector((0, 0, 0.056)), 80)                # its face and plate, close
+    lc_ = R2['lc']
+    ts(lc_ @ Vector((-2.2, 0.9, 1.75)), lc_ @ Vector((-0.45, 0.0, 1.55)), 35)          # the placard from behind
+    ts(s + Vector((4.0, -0.6, 1.3)), s + Vector((0, -0.3, 1.0)), 40)                    # the patched slat at 4 m
     contact_sheet(tiles, 4, '60_RewardR2.png', '60_RewardR2_Gray.png')
     sun.rotation_euler, sun_d.energy = keep[0], keep[1]
     cam_d.clip_end, cam_d.clip_start = keep[2], keep[3]

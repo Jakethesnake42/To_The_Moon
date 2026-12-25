@@ -2674,7 +2674,7 @@ Brief: `Docs/Art/RewardLoop_Brief.md` sections 1-6. Build: `blender -b --factory
 
 | Asset | Tris (budget) | Pivot, sockets, notes |
 | --- | --- | --- |
-| SM_WishBook_Lectern | 1032 (1200) | Floor at the front centre, +X toward the reader. Sockets Book (on the 15 deg top), Use. UCX: 2 boxes |
+| SM_WishBook_Lectern | 1098 (1200) | Floor at the front centre, +X toward the reader. Sockets Book (on the 15 deg top), Use. UCX: 2 boxes. Placard text 2 mm proud of the closed board; a cream G coin on its back (Review 1 W3) |
 | SM_WishBook_Book | 172 (600) | Cover underside centre, +X toward the reader. Hi-Vis ribbon on the reader's left page, hangs 12 cm over the front |
 | SM_WishBook_Tube | 558 (900) | Same pivot as the lectern. Glass slot (GLASS_SLOTS) 1.55-1.95 m; top at 4.9 m (the canopy is 4.75 m at the board). Sockets CapsulePath_0..17 (+X along the travel) |
 | SM_WishBook_Capsule | 104 (160) | Centre, +X along the axis |
@@ -2682,17 +2682,19 @@ Brief: `Docs/Art/RewardLoop_Brief.md` sections 1-6. Build: `blender -b --factory
 | SM_GateLever_Handle | 140 (300) | The hinge, shaft +Z. Rest = pitch +35 (away from the puller), pulled = -35 |
 | SM_GateLever_Lamp_On | 36 (40) | Go Green on MI_Palette_Lamp (LAMPS), at socket Lamp while the gate is open |
 | SM_GateShutter | 184 (400) | Floor centre of the opening, +X toward the deck: roller box with the G badge, guide channels. Sockets Slat_00..19, Sign. UCX: 3 boxes |
-| SM_GateShutter_Slat / _SlatPatch | 20 / 44 | One 300 x 12.5 slat (19 of them) and the Panel Slate taped one (slat 07). Width runs along Y |
+| SM_GateShutter_Slat / _SlatPatch | 20 / 44 | One 300 x 12.5 slat (19 of them) and the Panel Slate taped one (slat 07; tape 8 cm wide, 4 mm proud). Width runs along Y |
 | SM_GateShutter_Sign | 558 (200) | Over: the 43-letter second line is baked text. Back centre, +X out; attach to slat 10 |
-| SM_Decor_LavaLamp | 240 (700) | Shelf back centre at its underside, +X out of the wall. Sockets Blob_0..2, Sign |
+| SM_Decor_LavaLamp | 240 (700) | Shelf back centre at its underside, +X out of the wall. Sockets Blob_0..2 (centres 5 mm inside the bottle: blob motion offset = r(z) - 0.5 cm, scale 0.8-1.0), Sign |
 | SM_Decor_LavaBlob | 36 (40) | ShuttleOrange_Glow on MI_Palette_Sign (SIGN_FACES) |
-| SM_Decor_Bobblehead_Body | 483 (500) | Base bottom centre, +X toward the pilot. Sockets Head (the spring top), Sign (the thumb) |
-| SM_Decor_Bobblehead_Head | 290 (300) | The neck point; the G badge is the flattened face. Swap for the real Gibby head later |
+| SM_Decor_Bobblehead_Body | 517 (500) | Base bottom centre, +X toward the pilot. Sockets Head (the spring top), Sign (the thumb). GIBBY on a cream slab 2 mm proud of the puck |
+| SM_Decor_Bobblehead_Head | 494 (300) | Over: Review 1 W2 asked for a 16 x 12 smooth ball. The neck point; the G badge is a coin r 2.4, 2 mm proud of the cut face, no swoosh. Swap for the real Gibby head later |
 | SM_FitOut_Sign | 330 (150) | Over: four lines of baked text. The hang point, hangs -Z, +X front |
 
-The whole set as placed (19 slats, 3 blobs) is 5,343 tris (the brief allowed about 7,200). NS_FitOutPuff:
+The whole set as placed (19 slats, 3 blobs) is 5,647 tris (the brief allowed about 7,200). The preview studio sits at Blender Y 1 km
+(it was 43 km, where float32 broke small detail in the renders; see Gotchas). NS_FitOutPuff:
 `fx_reward_r2_build.py`, which editor-operator runs in the open editor. Panel textures: `Art/UI/WishBook/build_wishbook_ui.py`
-(Pillow) and `Art/UI/WishBook/import_wishbook_ui.py` (headless) into `/Game/UI/WishBook`; review sheet
+(Pillow, 13 textures incl. `T_WB_PriceFlash_Grey`, `T_WB_BankTag`, `T_WB_BankTag_Debt` from Review 1) and
+`Art/UI/WishBook/import_wishbook_ui.py` (headless) into `/Game/UI/WishBook`; review sheet
 `Renders/59_WishBook_UI(_Gray).png`. DT_Catalogue: `Tools/Data/import_catalogue.py` (needs the C++ row struct).
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
