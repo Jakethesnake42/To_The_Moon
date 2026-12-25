@@ -77,12 +77,26 @@ def manifest(cfg, kind, players):
     return items
 
 
+def policy_uses(cfg):
+    """Solo lives (Jake, 25 Dec 2026: three lives before game over): every death but the last is a Lone Crew Policy."""
+    return int(cfg["LoneCrewLives"]) - 1
+
+
 def death_lines(cfg, players, recovered=True):
-    """The death lines of an all-dead end. Solo: the first death was the Lone Crew Policy, the second ends the run."""
+    """The death lines of an all-dead end. Solo: every life but the last was the Lone Crew Policy, the last ends it."""
     one = cfg["CrewDeathFee"] + (0 if recovered else cfg["BodyNotRecoveredFee"])
     if players == 1:
-        return cfg["LoneCrewPolicyFee"] + one
+        return policy_uses(cfg) * cfg["LoneCrewPolicyFee"] + one
     return players * one
+
+
+def abandon_lines(cfg, players, used=0):
+    """The crew part of the abandoned-flight bill: every life still left is spent with no body recovered. Solo after
+    `used` policy uses: the remaining uses at the policy fee, then the last death with no body; co-op: 400 each."""
+    lost = cfg["CrewDeathFee"] + cfg["BodyNotRecoveredFee"]
+    if players == 1:
+        return (policy_uses(cfg) - used) * cfg["LoneCrewPolicyFee"] + lost
+    return players * lost
 
 
 def total_loss_bill(cfg, kind, players, aboard=None, recovered=True, in_flight=True):
@@ -263,11 +277,10 @@ def main():
              left_nap_in >= died_in and left_nap_out >= died_tug and last_leaver >= death,
              f"inside {left_nap_in:.0f} >= {died_in:.0f}; adrift {left_nap_out:.0f} >= {died_tug:.0f}; "
              f"last leaver {last_leaver:.0f} >= {death:.0f}")
-    abandon_gap = min(total_loss_bill(cfg, k, p, recovered=False) - total_loss_bill(cfg, k, p)
-                      for k in CREW_KINDS for p in (1, 2, 3, 4))
+    abandon_gap = min(abandon_lines(cfg, p) - death_lines(cfg, p) for k in CREW_KINDS for p in (1, 2, 3, 4))
     ck.check("V8 a host who quits after lift-off is billed the abandoned flight, never less than a TOTAL LOSS",
              cfg["AbandonedFlightBill"] == 1 and abandon_gap >= 0,
-             f"abandoned flight = TOTAL LOSS with no body recovered: {abandon_gap:.0f}+ more (without the save record a "
+             f"abandoned flight = TOTAL LOSS with every life left spent, no body recovered: {abandon_gap:.0f}+ more (without the save record a "
              f"quit after lift-off billed nothing)")
 
     # -----------------------------------------------------------------------------------------------------------------
@@ -285,8 +298,46 @@ def main():
              f"{policy:.0f} > {saved_value:.0f}; and a suited solo cannot die sooner: tank {SUIT_AIR_S} s > beacon "
              f"and pickup {saved_s:.0f} s")
     solo_tl = -total_loss_bill(cfg, "cargo", 1)
-    ck.check("V9c a second solo death (the all-dead end) costs more than the policy",
-             -solo_tl > policy, f"solo cargo TOTAL LOSS {solo_tl:.0f} vs the policy {policy:.0f}")
+    uses = policy_uses(cfg)
+    ck.check(f"V9c the last solo death (life {uses + 1}, the all-dead end) costs more than every policy use together",
+             -solo_tl > uses * policy, f"solo cargo TOTAL LOSS {solo_tl:.0f} vs {uses} x {policy:.0f}")
+    # Three lives: up to `uses` policy uses in one mission, 500 each (flat)
+    clean_solo = {k: nets_by[(k, 1, "clean")] for k in CREW_KINDS}
+    adrift_each = report + crew_tow
+    for k in CREW_KINDS:
+        n = clean_solo[k]
+        for u in range(1, uses + 1):
+            inside = sum(x - u * policy > 0 for x in n) / len(n)
+            out = sum(x - u * (policy + adrift_each) > 0 for x in n) / len(n)
+            print(f"  {k:<10} clean solo, {u} use(s): mean {statistics.mean(n) - u * policy:>6.0f} inside "
+                  f"({inside * 100:.0f}% still in profit), {statistics.mean(n) - u * (policy + adrift_each):>6.0f} adrift "
+                  f"({out * 100:.0f}%)")
+    ck.check(f"V9d {uses} policy uses and a finish never beat a careful finish (each use costs more than it can save)",
+             all(u * (policy - saved_value) > 0 for u in range(1, uses + 1)),
+             f"each use {policy:.0f} vs at most {saved_value:.0f} saved; {uses} uses lose at least "
+             f"{uses * (policy - saved_value):.0f} against the same run done carefully")
+    # Quitting after u uses (host quit = the abandoned flight) against finishing, and against dying out the rest
+    worst_q = None
+    for k in CREW_KINDS:
+        items = manifest(cfg, k, 1)
+        for u in range(0, uses + 1):
+            quit_bill = abandon_lines(cfg, 1, u)
+            die_out = (uses - u) * policy + death
+            for r in range(len(items) + 1):
+                for sub in itertools.combinations(items, r):
+                    finish = sum(p for _, p, _ in sub) - cfg["LateArrivalFee"] - (cfg["CargoUnloadLateFee"] if sub else 0.0) \
+                        - cfg["TowFee"]
+                    quit_net = -(cfg["TowFee"] + sum(x for _, _, x in sub) + quit_bill)
+                    gap = finish - quit_net
+                    if worst_q is None or gap < worst_q[0]:
+                        worst_q = (gap, k, u, len(sub))
+            if quit_bill < die_out:
+                worst_q = (-1, k, u, -1)
+    print(f"  quitting after 0, 1 or 2 uses bills {', '.join(f'{abandon_lines(cfg, 1, u):.0f}' for u in range(uses + 1))} "
+          f"in crew lines (dying out the rest: {', '.join(f'{(uses - u) * policy + death:.0f}' for u in range(uses + 1))})")
+    ck.check(f"V9e quitting after 0-{uses} policy uses never beats finishing, nor dying out the lives left",
+             worst_q[0] > 0, f"smallest gap to the worst unavoidable finish {worst_q[0]:.0f} ({worst_q[1]}, after "
+             f"{worst_q[2]} uses, {worst_q[3]} items aboard); quitting's crew lines >= dying out's at every count")
 
     # -----------------------------------------------------------------------------------------------------------------
     print("\n6. The leftovers: the out-of-fuel tow and the EVA trip")

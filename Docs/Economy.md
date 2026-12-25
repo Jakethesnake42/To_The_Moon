@@ -3222,7 +3222,23 @@ the whole crew should be the worst day the company has.
 - **Dying adrift on purpose does not pay:** the policy calls the tug at once, saving at most the 60 s beacon and the
   10 s pickup. At the best solo pay (162 a minute, a clean solo cargo run) that is 189, plus at most one late fee
   (250): 439, under 500 (V9b). A suited solo cannot die sooner anyway (4 min of air).
-- The second solo death is the all-dead end (V9c).
+- ~~The second solo death is the all-dead end (V9c).~~ Replaced below.
+
+**Three solo lives (Jake, 25 Dec 2026; numbers [Claude, 25 Dec 2026]).** A solo crew now has **3 lives a mission**
+(`LoneCrewLives` 3 in `Data/Milestone5_Vitals.csv`): deaths 1 and 2 are Lone Crew Policy uses, death 3 is the all-dead
+end. `vitals_sim.py`, 2,000 runs a row, 20 of 20 rules pass:
+- **500 a use, flat; the second use does not cost more.** Each use still costs more than it can save (500 against at
+  most 439), so two uses lose at least 121 against the same run done carefully (V9d). A clean solo run stays in profit
+  after two uses: means 1,216 / 1,678 / 1,411 (cargo / passenger / mixed), 96-99% of runs in profit; with both deaths
+  adrift (each adds the 250 report and tow) 716 / 1,178 / 911, 86-97% in profit. An escalating price (500 then 750) is
+  not needed by any rule and would only make a learner's second slip hurt more.
+- **The last death costs more than both uses together:** a solo TOTAL LOSS now bills at least 7,350 (cargo), 9,150
+  (passenger), 8,150 (mixed) with the two uses in it (V9c).
+- **Quitting:** the abandoned flight now bills **every life still left**: the remaining uses at 500 each, then the last
+  death with no body (400). After 0 / 1 / 2 uses that is 1,400 / 900 / 400 in crew lines, against 1,250 / 750 / 250
+  for dying out the rest. So quitting is never cheaper than dying, and against the worst finish the player cannot avoid
+  it is always worse, by 250 at the least (V9e). (With the earlier flat "400 a crew member" a solo quitter would have
+  saved 350 against dying out, already with one use. This fixes that too.)
 
 ### Dying on purpose against finishing (V5, V6)
 
@@ -3276,7 +3292,7 @@ gameplay-coder:
    at lift-off and at every phase change (`WriteSave`), clears it when Payout applies the statement, and on load
    applies a leftover one as an "Abandoned flight" statement (SEE ME, through the usual debt floor). Amount: the
    bill a TOTAL LOSS would make at that moment (fees so far, the tow if in flight, returned to sender, 400 a crew
-   member).
+   member; solo: every life still left, the remaining Lone Crew uses at 500 each, then 400).
 11. Read the new rows from `Data/Milestone5_Vitals.csv`; no column changes anywhere.
 
 editor-operator: nothing to place. Test: a 2P all-dead end in flight (no By the book, no hazard pay, no emergency
@@ -3539,6 +3555,8 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
     The alternative, a free crash, is also a free rage-quit. Jake to choose; the recommendation is to bill it.
 101. **The out-of-fuel tow stays 400**, now under Accidents and recovery. **The EVA trip is re-timed** for the jets and
     the built airlock (out 31 s, in 15 s): one trip is still about 66 s, so nothing in the damage balance moves.
+102. **Three solo lives:** the Lone Crew Policy stays 500 for both uses (flat). Every check holds. A host who quits
+    is billed every life still left, so quitting never beats dying out.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).
