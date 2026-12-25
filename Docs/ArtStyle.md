@@ -698,6 +698,11 @@ Brief: `Docs/Art/RewardLoop_Brief.md`. **[Claude, 25 Dec 2026]**
   from the instruments; the bobblehead sits at the glare shield's left end, clear of every instrument and bar.
 - **The bobblehead is faceless until Gibby is final:** an orange ball head with the round G badge as its face, a
   separate mesh for the later swap.
+- **R3 upgrades [Claude, 25 Dec 2026]:** every ship upgrade adds a chrome part with an orange G tag ("we bought that"),
+  never covering a signal or prompt target: chrome Quick-Ratchet heads beside the Hi-Vis D-rings, a chrome LONG-REACH
+  collar with an orange band (not red) inside the port's ring lamp, orange piping and chrome trim on padded seat backs
+  (the seats are already teal, so the read is the outline). "Clamp held" is two green winks from steady green, a
+  confirmation, not an alarm blink.
 
 ## Shape language
 
