@@ -3487,6 +3487,181 @@ The Data rows below go in on the R3 branch, after R2 is merged; this commit chan
 - For the first R3 playtest: count, per run, the crates that latch on their own against those strapped by hand, so the
   set-down GUESSES above can be replaced.
 
+## Switch-on: fields on real runs and the run picker (S1, S3; 25 Dec 2026)
+
+`Docs/SwitchOn_Plan.md` turns asteroid fields on in real runs (S1) and adds the Hangar dispatch console where the
+host picks FREIGHT, PASSENGERS or COMBO (S3). Until now every sim assumed a field on every run, while the built game
+never had one on a real run. This section answers the plan's section 7. Every call is **[Claude, 25 Dec 2026]**.
+
+Sims: `Tools/EconomySim/switchon_sim.py` (new, rules S1-S5; 1,500 runs a row, `--quick` 250 runs, progress on
+stderr) and `Tools/EconomySim/reward_sim.py --career switchon` (now the default; `--career cautious` plays the old
+run order with the new field rules, `--career old` is the career before S1; `--quick`; progress on stderr).
+`mixed_sim.py` has a `FIELD_ON` switch (default on, as before). `upgrade_sim.py` has `--quick` and progress lines.
+
+### The field per run (S1)
+
+| Company record | Field | Hazard pay |
+| --- | --- | --- |
+| `RunsCompleted` 0 (the maiden run) | None. Cargo Cruise stays 45 s | 0 |
+| `FieldRunsCompleted` 0 or 1 | Light: crew 3 small + 1 medium; solo 2 small + 1 medium (the solo split is a GUESS: the plan only says 3) | **40** (new row) |
+| `FieldRunsCompleted` 2+ | Full (as built: 8 crossers, 6 solo, one large) | 100 (as built) |
+
+- A TOTAL LOSS is not a field run: it pays no hazard pay and doesn't count.
+- In the careers, run 1 has no field, runs 2-3 have the light field (2.0 runs on average, at every crew size and skill),
+  and run 4 is the first full field (median).
+
+### 1. What each card shows
+
+**The pay line is the contract's full pay, before fuel: "Pays up to X".** The hazard pay goes on the field line:
+"ASTEROID AREA +100" or "LIGHT +40". A maiden run shows no field line.
+
+| Card | 1 player | 2-4 players | A clean crew banks (net, full field) | A sloppy crew banks |
+| --- | --- | --- | --- | --- |
+| FREIGHT | 3,100 | 3,100 | 2,214-2,446 (69-76% of pay + hazard) | 876-1,073 (27-34%) |
+| PASSENGERS | 3,100 | 3,100 | 2,677-2,765 (84-86%) | 435-543 (14-17%) |
+| COMBO | 3,135 | 5,100 | 2,401 solo, 4,301-4,333 crew (74-83%) | 456 solo, 1,698-1,722 crew (14-33%) |
+
+Why the gross, and not a typical net or a range:
+- It is the one number known before the run. It is also the pay line the statement prints, so the card and the
+  statement agree.
+- Fuel is the same on every card (a full fill is 600), so it changes no choice.
+- A typical net depends on the crew. A sloppy crew banks a third of it or less, and a range on the card would make
+  every card look like a gamble.
+- "Up to" is honest: a crew that delivers everything Fine gets exactly that.
+- The plan's "Pays up to 2,500" placeholder is the old cargo number; the built contract pays 3,100.
+- COMBO at 2-4 players shows the Combo Saver rate already applied (0.85), and solo the solo rate (1.1).
+
+### 2. No dominant run type
+
+Net a minute (full field, `switchon_sim.py`, 1,500 runs a row; run lengths from `mixed_sim.run_minutes`: freight 13.7
+min, passengers 18.7, combo 20.2):
+
+| Crew | FREIGHT | PASSENGERS | COMBO | Best a minute | Best a run |
+| --- | --- | --- | --- | --- | --- |
+| 1P clean | **162** | 143 | 119 | FREIGHT | PASSENGERS (2,677 vs 2,214) |
+| 1P sloppy | **64** | 23 | 23 | FREIGHT | FREIGHT |
+| 1P chaotic | -101 | -132 | **-94** | COMBO (all lose) | FREIGHT |
+| 2P clean | 179 | 148 | **213** | COMBO | COMBO |
+| 2P sloppy | 78 | 28 | **84** | COMBO | COMBO |
+| 2P chaotic | **-79** | -131 | -95 | FREIGHT | FREIGHT |
+| 3-4P clean | 179 | 148-149 | **215-216** | COMBO | COMBO |
+| 3-4P sloppy | 79 | 29-31 | **85-90** | COMBO | COMBO |
+| 3-4P chaotic | **-75 to -77** | -130 to -134 | -87 to -94 | FREIGHT | FREIGHT |
+
+- **Rules S1 and S2 pass:** solo leans FREIGHT, 2-4 lean COMBO, and a chaotic crew loses least on FREIGHT. The light
+  field gives the same winners.
+- **The Combo Saver stays 0.85.** COMBO wins for skilled crews of 2+, but loses for chaotic crews and for solo.
+- **Passengers win only per run, for a clean solo.** Passenger runs take 5 minutes longer than freight (shore leave)
+  for the same contract pay.
+  - So a crew that counts runs picks passengers, and a crew that counts minutes picks freight.
+  - The cards show the same 3,100 for both, so a crew has to learn this; it doesn't read it.
+- **The knob, if playtests show crews never picking PASSENGERS:** a passenger-run pay multiplier of 1.15.
+  - The card would read 3,565.
+  - A clean solo would then win on passengers per minute too (170 against freight's 163); a sloppy solo stays on
+    freight (65 against 47); 2-4 still pick combo (215 against 176).
+  - `passenger_sim.py` passes every rule at 1.15.
+  - Not taken now: the first S3 playtest should show whether crews skip passengers. Passenger runs also earn the
+    COMBO key and the Padded Seats.
+
+### 3. The light field and its hazard pay
+
+Mean a run, from 1,500 runs a row:
+
+| Run, crew | Field | Hits | Heavy hits | Damage bill | Net | Field cost | Hazard pay |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| cargo 1P clean | none / light / full | 0 / 0.27 / 0.56 | 0 / 0 / 0.13 | 45 / 57 / 97 | 2,165 / 2,193 / 2,214 | 0 / 12 / 52 | 0 / 40 / 100 |
+| cargo 2P sloppy | none / light / full | 0 / 0.65 / 1.35 | 0 / 0 / 0.27 | 129 / 172 / 298 | 1,132 / 1,129 / 1,059 | 0 / 42 / 169 | 0 / 40 / 100 |
+| passenger 1P clean | none / light / full | 0 / 0.27 / 0.56 | 0 / 0 / 0.13 | 44 / 76 / 123 | 2,656 / 2,664 / 2,677 | 0 / 32 / 79 | 0 / 40 / 100 |
+| passenger 1P sloppy | none / light / full | 0 / 0.50 / 1.06 | 0 / 0 / 0.29 | 129 / 237 / 490 | 700 / 630 / 435 | 0 / 108 / 360 | 0 / 40 / 100 |
+| mixed 1P sloppy | none / light / full | 0 / 0.50 / 1.06 | 0 / 0 / 0.29 | 140 / 207 / 387 | 605 / 577 / 456 | 0 / 67 / 247 | 0 / 40 / 100 |
+
+- **Light-field hazard pay: 40 (new row `Field.HazardPayLight`).**
+  - Rule S3: the pay sits between what the field costs a clean crew that flies it (24 on average) and what it costs a
+    clean crew on AUTO (50 on average).
+  - The full field's 100 already sits between 62 and 203, so it stays.
+  - A clean crew comes out a little ahead on a light field. A sloppy one is about even on freight, but loses on
+    passengers, because the field's moods hit the cabin.
+  - It must be above 0, because `FieldRunsCompleted` counts the field runs that paid hazard pay.
+- **No Heavy hits on the light field** (rule S4). A clean solo meets about one Light hit every 4 runs. A sloppy solo
+  meets one every 2 runs.
+- **The maiden run with no field still meets W1 and W2.** Every crew size buys its first upgrade after run 1 (median),
+  clean and sloppy.
+  - The maiden run pays 69 less than a full-field run for a clean pair (no hazard pay), but costs a sloppy pair
+    nothing.
+
+### 4. Unlock pacing
+
+The dispatch console's order (fastest path): run 1 FREIGHT (no field), run 2 PASSENGERS (light), run 3 COMBO (light),
+then the old loop (combo, freight, passengers, combo). `reward_sim.py`, 4,000 careers of 20 runs; the run each item is
+bought on (median / 90th percentile):
+
+| Crew | Quick-Ratchet | Long Hose | Padded Seats | Pillbox | Careers ever in debt |
+| --- | --- | --- | --- | --- | --- |
+| 1P clean | 1/1 | 2/2 | 3/3 | 7/8 | 1% |
+| 1P sloppy | 1/3 | 4/9 | 7/15 | not in 20 runs | 75% |
+| 2P clean | 1/1 | 2/2 | 3/3 | **5/6** | 2% |
+| 2P sloppy | 1/3 | 3/4 | 4/7 | 12/16 | 50% |
+| 3P clean, 4P clean | 1/1 | 2/2 | 3/3 | 5/6 | 1-2% |
+| 3P sloppy, 4P sloppy | 1/3 | 3/5 | 4/7-8 | 12/16-17 | 50-55% |
+
+- Each unlock arrives as early as its gate allows:
+  - the Padded Seats on run 3 (after the first passenger run);
+  - the pillbox on run 5 for a clean crew of 2-4: its 3 field runs are runs 2-4, because the maiden run has no field.
+- **Before S1** (`--career old`, a field on every run), a clean pair owned the pillbox on run 6 and a sloppy pair on
+  run 13, with 60% of sloppy pair careers in debt (now 50%). Meeting COMBO on run 3 pays more, so the gentler start
+  costs no time.
+- **Solo** gets the pillbox on run 7 either way. A sloppy solo's hose slips from run 3 to run 4.
+- **W9's lower bound moves from run 6 to run 5.** Run 5 is now the first run a clean crew can own the whole wish list
+  on; before S1 it was run 4.
+- **All of W1-W14 pass at 1-4 players.**
+- **A cautious crew** (`--career cautious`, two freight runs first) gets the pillbox on run 6 as a pair and run 7
+  solo. All rules pass.
+
+### 5. Fields on every run, and quiet runs
+
+A solo crew's share of runs that lose money, without the V4 vitals layer / with it:
+
+| Run | Crew | Full field every run | A field 2 runs in 3 | Light field | No field |
+| --- | --- | --- | --- | --- | --- |
+| FREIGHT | sloppy | 16% / 17% | 15% / 16% | 13% / 15% | 13% / 14% |
+| PASSENGERS | sloppy | 31% / 34% | 29% / 31% | 25% / 27% | 24% / 26% |
+| COMBO | sloppy | 32% / 34% | 30% / 32% | 28% / 30% | 27% / 29% |
+| any | clean | 0% | 0% | 0% | 0% |
+| any | chaotic | 85-98% | 83-97% | 81-95% | 80-94% |
+
+- **Item 28 confirmed, and tighter:** a sloppy solo loses money on 31% of full-field passenger runs (34% with deaths
+  and TOTAL LOSSes). The old figure was "up to 40% (33% on the measured field)". Rule S5 holds the line at 45%.
+- **Quiet runs barely change the money.** A field on 2 runs in 3 cuts a sloppy solo's losing runs by 2-3 points. Even
+  no field at all cuts them by only 7, because most losses come from the cabin and the cargo, not the rocks.
+- So quiet runs are a pacing and feel call, not a balance need.
+- If Jake wants them, 2 in 3 costs a clean crew about 33 hazard pay a run. It also slows the pillbox gate, which counts
+  field runs, by about one run.
+
+### The full upgrade_sim at HEAD (R3, 3,000 runs)
+
+U1-U3 pass:
+- **Quick-Ratchet:** pays back in 20 runs for a sloppy pair (24 solo, 13 for a chaotic crew).
+- **Long Hose:** 17 runs for a sloppy pair (14 at best).
+- **Padded Seats:** 25 runs for a sloppy pair (18 for a chaotic crew).
+- **Every upgrade shows** in 72-94% of a sloppy pair's runs.
+
+This matches the R3 re-check above.
+
+### What has to change (Switch-On)
+
+The Data rows go in on the S1 branch; this commit changes no Data file.
+- **`Data/Milestone4F_Damage.csv`:** four new `Field` rows. Same columns, no shape change:
+  - `Field.LightCrosserCount` 4 (crew: 3 small, 1 medium);
+  - `Field.LightCrosserCountSolo` 3 (solo: 2 small, 1 medium; GUESS);
+  - `Field.LightLargeCrossers` 0;
+  - `Field.HazardPayLight` 40.
+- **physics-netcode:** builds the light spec at MissionStart from those rows. 4 crossers have the sizes small, small,
+  small, medium; 3 solo have small, small, medium.
+- **gameplay-coder:**
+  - pays `Field.HazardPayLight` on a light leg;
+  - counts `FieldRunsCompleted` only on runs that paid hazard pay;
+  - shows on the cards the contract's full pay before fuel, and the field line with its hazard pay (section 1).
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -3547,7 +3722,7 @@ F4 asteroid field (the F4.13 checks), also decided by Claude while Jake was away
     field is the best way to fly it (wins 35-57% of runs).
 27. **No windshield cleaning fee;** junk left on at the clamps is free. Revisit with F7's blind windshield.
 28. **Solo sloppy passenger runs may lose money in up to 40% of runs** (33% on the measured field; 1/3 everywhere
-    else).
+    else). Re-checked for S1 (25 Dec 2026): 31% with a full field on every run, 34% with deaths; 24% with no field.
 29. **Fire confirmed:** engine bay 50%, cabin 20%, spread every 20 s.
 
 Recalibration to the measured field (2-player editor test: AUTO 2.0 damaging hits a field, 0.6 Heavy, 0.4 glancing,
@@ -3753,6 +3928,15 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
     - If playtests show crews set crates down half as often as guessed (32-38 runs), cut it to 800.
     - The Padded Seats went from x0.8 (49 runs to pay back) to x0.6 (24 runs).
     - The Long Hose stays as specced, and a TOTAL LOSS still counts towards its 2 runs.
+
+105. **Switch-On numbers:**
+    - The light field pays 40 hazard pay; the full field stays 100.
+    - Each card shows the contract's full pay before fuel ("Pays up to 3,100"), with the hazard pay on the field line.
+    - The Combo Saver stays 0.85.
+    - Fields stay on every run after the gentle ones. Quiet runs (2 in 3) would change a sloppy solo's losing runs by
+      only 2-3 points, so they are a feel call for Jake, not a balance need.
+    - Passengers win per run only for a clean solo. If playtests show crews skipping them, raise passenger pay x1.15.
+    - A clean crew of 2-4 owns the pillbox on run 5 (was 6).
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

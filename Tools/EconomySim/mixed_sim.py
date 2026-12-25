@@ -213,6 +213,7 @@ FRET_DAMAGED_DELTA = None                           # None = the spec (a dented 
 # damage in run_sim.py). Her rules: "fret" = a freight owner like Mr. Vandersnoot (the plan); "bag" = economy item 6's
 # fallback (dents -8, lost -25, no CheckCrate want, nothing at the receipt).
 OVERSIZE = True                                     # --no-oversize: before 14d
+FIELD_ON = True                                     # S1 (switchon_sim, reward_sim): False = a quiet leg, no field, no hazard pay
 OVERSIZE_ITEMS = ("Tuba", "Clock", "Canoe")
 OVERSIZE_PAX = 2
 OVERSIZE_OWNER = "fret"
@@ -526,7 +527,7 @@ def _mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
     towed = False
     hazard = 0.0
     if damage_p is not None:
-        d = dmg.damage_run(cfg, damage_p, players, cargo.Dice(seed_i), "mixed", o.crates, True, len(pb.moods))
+        d = dmg.damage_run(cfg, damage_p, players, cargo.Dice(seed_i), "mixed", o.crates, FIELD_ON, len(pb.moods))
         # the field's and the F5 repairs' moods, priced in fares at the mixed rate (as damage_sim does for passengers)
         d.mood_cost = dmg.mood_money(cfg, pb, d) * pay_mult(cfg, players)
         d.mood_f5 = d.mood_cost - dmg.mood_money(cfg, pb, d, without_f5=True) * pay_mult(cfg, players)
@@ -536,7 +537,7 @@ def _mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
         d.total += d.mood_cost
         b.dmg = d
         total_dmg, towed = d.total, d.towed
-        hazard = cfg.get("Field.HazardPay", 0.0)          # every damage-layer run flies a field leg
+        hazard = cfg.get("Field.HazardPay", 0.0) if FIELD_ON else 0.0   # a damage-layer run flies a field leg
     b.pay += hazard
     b.base_net += hazard
     b.net = b.base_net - total_dmg

@@ -25,6 +25,13 @@ upgrade saves a run (Tools/EconomySim/upgrade_sim.py, paired runs without the da
 the run after it is bought; --r3 spec plays the R3 build spec's effects, --r3 proposed (default) economy-designer's
 (Economy.md "R3: the first three ship upgrades"). W5 checks all four upgrades.
 
+Switch-On S1/S3 (25 Dec 2026, Docs/SwitchOn_Plan.md): --career switchon (the default) plays the dispatch console's
+order (run 1 FREIGHT with no field, run 2 PASSENGERS, run 3 COMBO, then CAREER_LOOP) with the gentle fields: no field
+while RunsCompleted is 0, the light field (switchon_sim.py, hazard pay Field.HazardPayLight) while FieldRunsCompleted
+is under 2, then the full field. FieldRunsCompleted counts runs with a field that were not a TOTAL LOSS. --career
+cautious plays the old order (two freight runs first) with the same field rules; --career old is the career before S1
+(a full field on every run). --quick: a smaller pool and fewer careers, for a first look.
+
 Run from the repo root:  python Tools/EconomySim/reward_sim.py [--players 2] [--pool 3000] [--careers 4000]
 """
 
@@ -34,6 +41,8 @@ import os
 import random
 import statistics
 import sys
+import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -48,6 +57,36 @@ DATA = os.path.join(HERE, "..", "..", "Data")
 # Contract order of a career (GUESS: what a crew picks from the board). Repeats the last pattern after it runs out.
 CAREER_START = ["cargo", "cargo", "passenger", "cargo", "passenger"]
 CAREER_LOOP = ["mixed", "cargo", "passenger", "mixed"]
+# S3's dispatch console (SwitchOn_Plan 6.3): FREIGHT open, PASSENGERS after 1 run, COMBO after 1 passenger run. The
+# fastest path takes each key as it opens; "cautious" is the old order. (start, loop, gentle fields?)
+CAREERS = {"switchon": (["cargo", "passenger", "mixed"], CAREER_LOOP, True),
+           "cautious": (CAREER_START, CAREER_LOOP, True),
+           "old": (CAREER_START, CAREER_LOOP, False)}
+GENTLE_LIGHT_UNTIL = 2   # FieldRunsCompleted below this: the light field (SwitchOn_Plan 4.1)
+
+
+class TotalLossStamp(str):
+    """The stamp of a TOTAL LOSS run ("SEE ME"): compares equal to "SEE ME", marks a run that is not a field run."""
+
+
+def stable_hash(key):
+    """A hash that is the same in every process (Python's str hash is salted per run, so careers drifted)."""
+    return zlib.crc32(repr(key).encode())
+
+
+def career_kind(i, order):
+    start, loop, _ = CAREERS[order]
+    if i < len(start):
+        return start[i]
+    return loop[(i - len(start)) % len(loop)]
+
+
+def field_mode(rec, gentle):
+    if not gentle:
+        return "full"
+    if rec["runs"] == 0:
+        return "none"
+    return "light" if rec["field_runs"] < GENTLE_LIGHT_UNTIL else "full"
 
 # The wish list a crew buys in (GUESS): the cheap time savers first, the big toy when it unlocks, paint last.
 WISH = ["UPG_QuickRatchet", "UPG_LongHose", "UPG_PaddedSeats", "UPG_Pillbox", "PAINT_Moonbeam", "DECOR_LavaLamp",
@@ -105,14 +144,15 @@ def add_vitals(cfg, pool, players, seed):
     """The V4 layer on every pooled run: deaths bill their fees and block EXEMPLARY; a TOTAL LOSS replaces the run with
     its least bill (vitals_sim.total_loss_bill: no pay, the tow, returned to sender, the death lines), SEE ME."""
     out = {}
-    for (prof, kind), rows in pool.items():
-        rng = random.Random(seed * 104729 + hash((prof, kind)) % 100003)
+    for key, rows in pool.items():
+        prof, kind = key[0], key[1]
+        rng = random.Random(seed * 104729 + stable_hash(key) % 100003)
         tl_p = (TOTAL_LOSS_P_SOLO if players == 1 else TOTAL_LOSS_P)[prof]
         tl_net = -vit.total_loss_bill(cfg, kind, players)
         new = []
         for net, stamp in rows:
             if rng.random() < tl_p:
-                new.append((tl_net, "SEE ME"))
+                new.append((tl_net, TotalLossStamp("SEE ME")))
                 continue
             fees = 0.0
             for _ in range(players):
@@ -122,7 +162,7 @@ def add_vitals(cfg, pool, players, seed):
                 net -= fees
                 stamp = "SEE ME" if net < 0 else ("ADEQUATE" if stamp == "EXEMPLARY" else stamp)
             new.append((net, stamp))
-        out[(prof, kind)] = new
+        out[key] = new
     return out
 
 
@@ -155,16 +195,22 @@ def unlocked(item, rec, owned):
     return key is not None and rec[key] >= c
 
 
-def career(cfg, cat, pool, prof, runs, rng, players=2):
+def career(cfg, cat, pool, prof, runs, rng, players=2, order="old", fpool=None):
+    """fpool: (prof, kind, field mode) pools for the gentle fields ("none", "light"); "full" draws from pool."""
+    gentle = CAREERS[order][2]
     bank = cfg["Bank.StartingBalance"]
     floor = cfg["Bank.DebtFloorSolo"] if players == 1 else cfg["Bank.DebtFloor"]
     rate, mini = cfg["Bank.EasyCreditRate"] / 100.0, cfg["Bank.EasyCreditMinimum"]
     closed_below = cfg["Bank.ShopClosedBelow"]
     rec = dict(runs=0, pax_runs=0, field_runs=0, exemplary=0)
     owned, bought_at, debt_runs, interest, forgiven, lowest = set(), {}, 0, 0.0, 0.0, bank
+    modes = []
     for i in range(runs):
-        kind = kind_of(i)
-        net, stamp = rng.choice(pool[(prof, kind)])
+        kind = career_kind(i, order)
+        mode = field_mode(rec, gentle)
+        modes.append(mode)
+        src = pool[(prof, kind)] if mode == "full" else fpool[(prof, kind, mode)]
+        net, stamp = rng.choice(src)
         net += sum(UPGRADE_GAIN.get((iid, prof, kind), 0.0) for iid in owned)
         bank += net
         if bank < 0:
@@ -177,7 +223,7 @@ def career(cfg, cat, pool, prof, runs, rng, players=2):
             bank = floor
         lowest = min(lowest, bank)
         rec["runs"] += 1
-        rec["field_runs"] += 1
+        rec["field_runs"] += mode != "none" and not isinstance(stamp, TotalLossStamp)
         rec["pax_runs"] += kind in ("passenger", "mixed")
         rec["exemplary"] += stamp == "EXEMPLARY"
         # Hangar: buy down the wish list while the bank can pay (never into debt)
@@ -190,7 +236,7 @@ def career(cfg, cat, pool, prof, runs, rng, players=2):
                 owned.add(iid)
                 bought_at[iid] = i + 1
     return dict(bank=bank, bought_at=bought_at, debt_runs=debt_runs, interest=interest, forgiven=forgiven,
-                lowest=lowest)
+                lowest=lowest, modes=modes)
 
 
 def r2_checks(cfg, cat, pool, P, a, check):
@@ -283,7 +329,16 @@ def main():
     ap.add_argument("--no-upgrades", action="store_true", help="before R3: owned upgrades change no run's net")
     ap.add_argument("--r3", choices=("spec", "proposed"), default="proposed",
                     help="which R3 upgrade effects the careers play (upgrade_sim.py VARIANTS)")
+    ap.add_argument("--career", choices=tuple(CAREERS), default="switchon",
+                    help="the run order and field rules (switchon: S1/S3; cautious: old order, S1 fields; old: before S1)")
+    ap.add_argument("--quick", action="store_true", help="pool 500, 1,000 careers, upgrade gains from 300 runs")
     a = ap.parse_args()
+    if a.quick:
+        a.pool, a.careers = 500, 1000
+    t0 = time.time()
+
+    def progress(text):
+        print(f"[reward_sim {time.time() - t0:5.0f} s] {text}", file=sys.stderr, flush=True)
 
     cfg = mixed.load(os.path.join(DATA, "Milestone3_Economy.csv"), os.path.join(DATA, "Milestone4_Passengers.csv"),
                      os.path.join(DATA, "Milestone4F_Damage.csv"), os.path.join(DATA, "Milestone5_Mixed.csv"))
@@ -310,15 +365,34 @@ def main():
           f"{cfg['Bank.EasyCreditRate']:.0f}% (min {cfg['Bank.EasyCreditMinimum']:.0f}) | wish list: "
           + ", ".join(f"{cat[i]['Name']} {cat[i]['Price']:.0f}" for i in WISH))
     print("=" * 110)
+    progress("pools: full field")
     pool = pools(cfg, P, a.pool, a.seed)
+    fpool = None
+    if CAREERS[a.career][2]:
+        import switchon_sim as so
+        light_hp = so.LIGHT_HAZARD_PAY
+        cfg["_HazardPayFull"] = cfg.get("Field.HazardPay", 0.0)
+        cfg.setdefault("Field.HazardPayLight", light_hp)
+        fpool = {}
+        for mode in ("none", "light"):
+            progress(f"pools: {mode} field")
+            for prof in ("clean", "sloppy", "chaotic"):
+                for kind in ("cargo", "passenger", "mixed"):
+                    fpool[(prof, kind, mode)] = [(r.net, r.stamp) for r in
+                                                 so.runs(cfg, kind, prof, P, a.pool, a.seed, mode)]
+        print(f"Gentle fields ({a.career}): no field on the maiden run, the light field (hazard pay "
+              f"{cfg['Field.HazardPayLight']:.0f}) until {GENTLE_LIGHT_UNTIL} field runs, then the full field")
     if not a.no_vitals:
         pool = add_vitals(cfg, pool, P, a.seed)
+        if fpool:
+            fpool = add_vitals(cfg, fpool, P, a.seed)
         print(f"Vitals layer (V4 fees): a death per player per run {DEATH_P}, a TOTAL LOSS per run "
               f"{TOTAL_LOSS_P_SOLO if P == 1 else TOTAL_LOSS_P}")
 
     if not a.no_upgrades:
         import upgrade_sim as up
-        UPGRADE_GAIN.update(up.gains(cfg, a.r3, P, min(a.pool, 1000), a.seed))
+        progress("upgrade gains (upgrade_sim)")
+        UPGRADE_GAIN.update(up.gains(cfg, a.r3, P, 300 if a.quick else min(a.pool, 1000), a.seed))
         print(f"Upgrade layer (R3, {a.r3} effects): a run's net with each owned upgrade, added from the run after purchase")
         for iid in ("UPG_QuickRatchet", "UPG_LongHose", "UPG_PaddedSeats"):
             print(f"  {cat[iid]['Name']:<26} " + " | ".join(
@@ -336,8 +410,9 @@ def main():
           f"{a.career_runs} runs in over half the careers)")
     res = {}
     for prof in ("clean", "sloppy", "chaotic"):
-        rng = random.Random(a.seed * 7919 + hash(prof) % 1000)
-        cs = [career(cfg, cat, pool, prof, a.career_runs, rng, P) for _ in range(a.careers)]
+        progress(f"careers: {prof}")
+        rng = random.Random(a.seed * 7919 + stable_hash(prof) % 1000)
+        cs = [career(cfg, cat, pool, prof, a.career_runs, rng, P, a.career, fpool) for _ in range(a.careers)]
         res[prof] = cs
         cells = []
         for iid in WISH:
@@ -348,6 +423,11 @@ def main():
         debt = statistics.mean(c["debt_runs"] for c in cs)
         indebt = sum(c["debt_runs"] > 0 for c in cs) / len(cs)
         print(f"  {prof:<8} " + " | ".join(cells))
+        if CAREERS[a.career][2]:
+            light = statistics.mean(c["modes"].count("light") for c in cs)
+            first_full = pctl([c["modes"].index("full") + 1 if "full" in c["modes"] else 99 for c in cs], 0.5)
+            print(f"           fields: none on run 1, light on {light:.1f} runs (mean), first full field on run "
+                  f"{first_full} (median)")
         print(f"           careers ever in debt {indebt*100:4.0f}% | runs in debt (mean) {debt:4.1f} | interest paid "
               f"(mean) {statistics.mean(c['interest'] for c in cs):5.0f} | forgiven (mean) "
               f"{statistics.mean(c['forgiven'] for c in cs):5.0f} | bank after {a.career_runs} runs (median) "
@@ -406,8 +486,12 @@ def main():
           f"a 250 GB cosmetic every 3-4 missions (2-3 in a crew of 3-4, where awards pay more) (clean {250 / gbs['clean']:.1f}, sloppy {250 / gbs['sloppy']:.1f})")
     must_total = sum(cat[i]["Price"] for i in WISH)
     must_clean = pctl([max(c["bought_at"].get(i, 99) for i in WISH) for c in res["clean"]], 0.5)
-    check("W9", 6 <= must_clean <= 14, f"a clean crew owns the whole Must wish list ({must_total:.0f}) by about runs "
-          f"6-14 (median run {must_clean})")
+    # S1 (25 Dec 2026): with no field on the maiden run the pillbox's 3 field runs end after run 4 at the earliest, so
+    # run 5 is the first run a clean crew can own the whole list on; before S1 that was run 4 (the range was 6-14)
+    lo = 5 if CAREERS[a.career][2] else 6
+    check("W9", lo <= must_clean <= 14, f"a clean crew owns the whole Must wish list ({must_total:.0f}) by about runs "
+          f"{lo}-14 (median run {must_clean}" + ("; with no field on run 1 the pillbox's 3 field runs end after run 4"
+                                                 if lo == 5 else "") + ")")
     r2_checks(cfg, cat, pool, P, a, check)
     print(f"\n{'All rules pass.' if not fails else 'FAILED: ' + ', '.join(fails)}")
     return 1 if fails else 0
