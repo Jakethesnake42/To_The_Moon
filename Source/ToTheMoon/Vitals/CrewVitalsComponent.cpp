@@ -2,7 +2,18 @@
 
 #include "Vitals/CrewVitalsComponent.h"
 #include "Vitals/ShipAir.h"
+#include "Vitals/CrewVitalsRecords.h"
+#include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
+#include "EVA/EvaTetherReel.h"
+#include "EVA/OutsideStateComponent.h"
+#include "Flight/PilotSeat.h"
+#include "Passengers/PassengerManifestComponent.h"
+#include "Physics/CrewBodyBridge.h"
+#include "Physics/GrabberComponent.h"
+#include "Preflight/LaunchSequenceComponent.h"
+#include "ToTheMoonCharacterMovementComponent.h"
+#include "ToTheMoonPlayerController.h"
 #include "Engine/World.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
@@ -76,6 +87,40 @@ namespace TTMCrewVitalsLocal
 		return TEXT("?");
 	}
 
+	const TCHAR* CrewVitalsCauseName(ECrewDeathCause Cause)
+	{
+		switch (Cause)
+		{
+		case ECrewDeathCause::Air:		return TEXT("Air");
+		case ECrewDeathCause::Cold:		return TEXT("Cold");
+		case ECrewDeathCause::Health:	return TEXT("Health");
+		case ECrewDeathCause::Debug:	return TEXT("Debug");
+		default:						return TEXT("None");
+		}
+	}
+
+	const TCHAR* CrewVitalsPhaseName(ECrewWakePhase Phase)
+	{
+		switch (Phase)
+		{
+		case ECrewWakePhase::Waking:	return TEXT("waking");
+		case ECrewWakePhase::Woozy:		return TEXT("woozy");
+		default:						return TEXT("");
+		}
+	}
+
+	/** V2: the public struct is resent at least this often while blacked out (s). */
+	constexpr double CrewVitalsPublicSampleSeconds = 1.0;
+
+	/** V2: dead or limp people moved to the crew quarters at MissionStart are spread this far apart (cm). */
+	constexpr float CrewVitalsQuartersSpreadCm = 60.0f;
+
+	UToTheMoonCharacterMovementComponent* CrewVitalsMoveOf(const AActor* Actor)
+	{
+		const ACharacter* Character = Cast<ACharacter>(Actor);
+		return Character ? Cast<UToTheMoonCharacterMovementComponent>(Character->GetCharacterMovement()) : nullptr;
+	}
+
 #if !UE_BUILD_SHIPPING
 	/** Headless tests: drains on without a running flight (ttm.VitalsTest). */
 	bool GCrewVitalsTestForceDrains = false;
@@ -100,6 +145,7 @@ void UCrewVitalsComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>&
 	DOREPLIFETIME(UCrewVitalsComponent, State);
 	DOREPLIFETIME_CONDITION(UCrewVitalsComponent, OwnerNet, COND_OwnerOnly);
 	DOREPLIFETIME(UCrewVitalsComponent, OutsideTankStep);
+	DOREPLIFETIME(UCrewVitalsComponent, PublicNet);
 }
 
 void UCrewVitalsComponent::BeginPlay()
@@ -114,6 +160,28 @@ void UCrewVitalsComponent::BeginPlay()
 	bLastSuited = TTMEvaAccessSuited(GetOwner());
 	TryBindMission();
 	SendOwnerSample(true);
+	SendPublicSample(true);
+}
+
+bool UCrewVitalsComponent::IsDown(const AActor* Character)
+{
+	const UCrewVitalsComponent* Vitals = Get(Character);
+	return Vitals && Vitals->IsDown();
+}
+
+void UCrewVitalsComponent::CacheIdentity()
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerState* PS = Pawn ? Pawn->GetPlayerState() : nullptr;
+	if (PS)
+	{
+		CachedName = PS->GetPlayerName();
+		CachedNetId = PS->GetUniqueId().IsValid() ? PS->GetUniqueId().ToString() : FString();
+	}
+	else if (CachedName.IsEmpty())
+	{
+		CachedName = GetNameSafe(GetOwner());
+	}
 }
 
 bool UCrewVitalsComponent::TTMEvaAccessSuited(const AActor* Actor)
@@ -124,9 +192,43 @@ bool UCrewVitalsComponent::TTMEvaAccessSuited(const AActor* Actor)
 
 void UCrewVitalsComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (UMissionDirectorComponent* Director = bMissionBound ? UMissionDirectorComponent::Get(this) : nullptr)
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (Character && Character->HasAuthority() && EndPlayReason == EEndPlayReason::Destroyed)
 	{
-		Director->OnMissionStarted.RemoveDynamic(this, &UCrewVitalsComponent::HandleMissionStarted);
+		// V2.8: leaving while down goes on the list for V3; a carry either way ends cleanly (the tow, the ring and the
+		// crank already end on a leave as built)
+		if (IsDown())
+		{
+			CacheIdentity();
+			if (UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+			{
+				Records->AddLeftWhileDown(CachedNetId.IsEmpty() ? CachedName : CachedNetId, State);
+				if (DeathRecordIndex != INDEX_NONE)
+				{
+					Records->SetRecovered(DeathRecordIndex, false);
+				}
+			}
+			UE_LOG(LogVitals, Log, TEXT("[Vitals] %s left the game while %s."), *CachedName, TTMCrewVitalsLocal::CrewVitalsStateName(State));
+		}
+		if (TTMCrewBody::IsBeingCarried(Character))
+		{
+			TTMCrewBody::EndCrewCarry(Character, TTMCrewBody::ECarryEnd::DropInPlace);
+		}
+		if (ACharacter* Carried = TTMCrewBody::GetCarriedCrew(Character))
+		{
+			TTMCrewBody::EndCrewCarry(Carried, TTMCrewBody::ECarryEnd::DropInPlace);
+		}
+	}
+	if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this))
+	{
+		if (bMissionBound)
+		{
+			Director->OnMissionStarted.RemoveDynamic(this, &UCrewVitalsComponent::HandleMissionStarted);
+		}
+		if (bMissionStartingBound)
+		{
+			Director->OnMissionStarting.Remove(MissionStartingHandle);
+		}
 	}
 	Super::EndPlay(EndPlayReason);
 }
@@ -140,13 +242,25 @@ void UCrewVitalsComponent::TryBindMission()
 	if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this))
 	{
 		Director->OnMissionStarted.AddUniqueDynamic(this, &UCrewVitalsComponent::HandleMissionStarted);
+		MissionStartingHandle = Director->OnMissionStarting.AddUObject(this, &UCrewVitalsComponent::HandleMissionStarting);
 		bMissionBound = true;
+		bMissionStartingBound = true;
 	}
 }
 
 void UCrewVitalsComponent::HandleMissionStarted(EMissionRunType RunType)
 {
+	// Already done in OnMissionStarting; again here is harmless (nobody is down any more, so nobody moves)
 	ServerResetToFull(TEXT("MissionStart"));
+}
+
+void UCrewVitalsComponent::HandleMissionStarting()
+{
+	if (UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+	{
+		Records->NoteMissionStart(TTMCrewVitalsLocal::CrewVitalsServerNow(GetWorld()));
+	}
+	ServerResetToFull(TEXT("MissionStart"), true);
 }
 
 void UCrewVitalsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -260,6 +374,15 @@ void UCrewVitalsComponent::ComputeRates(const FTTMAirReading& Reading, bool bSui
 	}
 }
 
+EVitalState UCrewVitalsComponent::ComputeV1State(const FTTMAirReading& Reading, bool bSuited, bool bDrainsOn) const
+{
+	const float Low = Tuning.LowVitalBelow;
+	// The tank counts while it is your air: in bad air with drains on, under 25 % or empty (no flicker to Fine when it
+	// runs dry and Air is still above 30)
+	const bool bTankLow = bSuited && Reading.IsBad() && bDrainsOn && SuitTank < Tuning.LowTankBelowPercent;
+	return Air < Low || Warmth < Low || Health < Low || bTankLow ? EVitalState::Low : EVitalState::Fine;
+}
+
 void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 {
 	using namespace TTMCrewVitalsLocal;
@@ -278,6 +401,41 @@ void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 	const FTTMAirReading Reading = bTestAirOverride ? TestAirOverride : TTMShipAir::Read(Owner);
 	const bool bDrainsOn = AreDrainsOn(this);
 
+	// V2: the tug's pickup shows as the tug flag going while the person is inside again
+	const UOutsideStateComponent* OutsideState = UOutsideStateComponent::Get(Owner);
+	const bool bTugCalled = OutsideState && OutsideState->IsOutside() && (OutsideState->IsTugCalled() || OutsideState->IsHiddenByTug());
+	if (bTugWasCalled && !bTugCalled && OutsideState && !OutsideState->IsOutside())
+	{
+		ServerOnTugPickup();
+	}
+	bTugWasCalled = bTugCalled;
+
+	if (State == EVitalState::Dead)
+	{
+		// V2: nothing steps; the values freeze. The record follows the body (recovered while it lies in the ship)
+		if (DeathRecordIndex != INDEX_NONE)
+		{
+			if (UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+			{
+				Records->SetRecovered(DeathRecordIndex, Reading.Space == ETTMAirSpace::Hold || Reading.Space == ETTMAirSpace::Fore);
+			}
+		}
+		AirRate = WarmthRate = HealthRate = TankRate = 0.0f;
+		OutsideTankStep = 255;
+		const bool bChangedDead = Reading.Pack() != LastReading.Pack();
+		LastReading = Reading;
+		SendOwnerSample(bChangedDead);
+		SendPublicSample(false);
+		return;
+	}
+
+	// V2.4: the drain gate turning off wakes anyone blacked out (nobody dies at the depot or during the payout)
+	if (State == EVitalState::BlackedOut && !bDrainsOn)
+	{
+		Air = FMath::Max(Air, Tuning.GateWakeFloor);
+		Warmth = FMath::Max(Warmth, Tuning.GateWakeFloor);
+	}
+
 	float NewAirRate = 0.0f;
 	float NewWarmthRate = 0.0f;
 	float NewTankRate = 0.0f;
@@ -285,8 +443,15 @@ void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 	SecondsSinceHit += DeltaSeconds;
 	const float NewHealthRate = SecondsSinceHit >= Tuning.HealthRegenDelaySeconds ? Tuning.HealthRegenPerSecond : 0.0f;
 
-	Air = FMath::Clamp(Air + NewAirRate * DeltaSeconds, 0.0f, 100.0f);
-	Warmth = FMath::Clamp(Warmth + NewWarmthRate * DeltaSeconds, 0.0f, 100.0f);
+	// V2.1: waking and woozy, Air and Warmth stay at WakeFloor or more (no second blackout at once); Health can still drop
+	const float Floor = Phase != ECrewWakePhase::None ? Tuning.WakeFloor : 0.0f;
+	Air = FMath::Clamp(Air + NewAirRate * DeltaSeconds, FMath::Min(Floor, Air), 100.0f);
+	Warmth = FMath::Clamp(Warmth + NewWarmthRate * DeltaSeconds, FMath::Min(Floor, Warmth), 100.0f);
+	if (Floor > 0.0f)
+	{
+		Air = FMath::Max(Air, Floor);
+		Warmth = FMath::Max(Warmth, Floor);
+	}
 	Health = FMath::Clamp(Health + NewHealthRate * DeltaSeconds, 0.0f, 100.0f);
 	if (bSuited)
 	{
@@ -297,8 +462,12 @@ void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 	WarmthRate = CrewVitalsEffectiveRate(Warmth, NewWarmthRate);
 	HealthRate = CrewVitalsEffectiveRate(Health, NewHealthRate);
 	TankRate = bSuited ? CrewVitalsEffectiveRate(SuitTank, NewTankRate) : 0.0f;
+	if (Floor > 0.0f)
+	{
+		AirRate = Air <= Floor && AirRate < 0.0f ? 0.0f : AirRate;
+		WarmthRate = Warmth <= Floor && WarmthRate < 0.0f ? 0.0f : WarmthRate;
+	}
 
-	// V1: at 0 nothing happens yet but a log line
 	const float Values[4] = { Air, Warmth, Health, bSuited ? SuitTank : 100.0f };
 	static const TCHAR* const Names[4] = { TEXT("Air"), TEXT("Warmth"), TEXT("Health"), TEXT("suit tank") };
 	for (int32 Index = 0; Index < 4; ++Index)
@@ -307,8 +476,7 @@ void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 		if (Values[Index] <= 0.0f && (ZeroLogged & Bit) == 0)
 		{
 			ZeroLogged |= Bit;
-			UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: %s at 0 (%s). V1: no blackout yet."), *GetNameSafe(Owner), Names[Index],
-				*TTMShipAir::Describe(Reading));
+			UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: %s at 0 (%s)."), *GetNameSafe(Owner), Names[Index], *TTMShipAir::Describe(Reading));
 		}
 		else if (Values[Index] > 0.0f)
 		{
@@ -316,22 +484,37 @@ void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 		}
 	}
 
-	const float Low = Tuning.LowVitalBelow;
-	// The tank counts while it is your air: in bad air with drains on, under 25 % or empty (no flicker to Fine when it
-	// runs dry and Air is still above 30)
-	const bool bTankLow = bSuited && Reading.IsBad() && bDrainsOn && SuitTank < Tuning.LowTankBelowPercent;
-	const bool bLow = Air < Low || Warmth < Low || Health < Low || bTankLow;
-	const EVitalState NewState = bLow ? EVitalState::Low : EVitalState::Fine;
-	if (NewState != State)
+	// V2.5: Health at 0 kills from any state (no blackout for Health)
+	if (Health <= 0.0f)
 	{
-		UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: %s -> %s (%s)."), *GetNameSafe(Owner), CrewVitalsStateName(State), CrewVitalsStateName(NewState),
-			*DescribeForDebug());
-		State = NewState;
+		ServerDie(LastHitCause == FName(TEXT("Debug")) ? ECrewDeathCause::Debug : ECrewDeathCause::Health, TEXT("Health 0"));
+	}
+	else if (State == EVitalState::BlackedOut)
+	{
+		ServerStepDown(DeltaSeconds, Reading);
+	}
+	else
+	{
+		ServerStepWakePhase(DeltaSeconds);
+		if (Phase == ECrewWakePhase::None && bDrainsOn && (Air <= 0.0f || Warmth <= 0.0f))
+		{
+			ServerBlackOut(Air <= 0.0f ? ECrewDeathCause::Air : ECrewDeathCause::Cold, TEXT("vitals at 0"));
+		}
+		else
+		{
+			const EVitalState NewState = ComputeV1State(Reading, bSuited, bDrainsOn);
+			if (NewState != State)
+			{
+				UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: %s -> %s (%s)."), *GetNameSafe(Owner), CrewVitalsStateName(State),
+					CrewVitalsStateName(NewState), *DescribeForDebug());
+				State = NewState;
+			}
+		}
 	}
 
 	// Should: the pilot's CREW OUTSIDE line reads an outside spacewalker's tank time in 10 s steps
 	uint8 NewStep = 255;
-	if (bSuited && Reading.Space == ETTMAirSpace::Outside)
+	if (bSuited && Reading.Space == ETTMAirSpace::Outside && !IsDown())
 	{
 		const float Seconds = SuitTank / FMath::Max(Tuning.GetSuitTankDrainPerSecond(), 0.001f);
 		NewStep = static_cast<uint8>(FMath::Clamp(FMath::FloorToInt(Seconds / CrewVitalsOutsideStepSeconds), 0, 254));
@@ -345,6 +528,408 @@ void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 	bLastSuited = bSuited;
 	bLastGated = !bDrainsOn;
 	SendOwnerSample(bChanged);
+	SendPublicSample(false);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// V2: blackout, wake, death (server)
+
+bool UCrewVitalsComponent::IsRescueInProgress(FString* OutWhat) const
+{
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character)
+	{
+		return false;
+	}
+	auto Say = [OutWhat](const TCHAR* What)
+	{
+		if (OutWhat)
+		{
+			*OutWhat = What;
+		}
+		return true;
+	};
+	if (TTMCrewBody::IsBeingCarried(Character))
+	{
+		return Say(TEXT("carried"));
+	}
+	if (const UToTheMoonCharacterMovementComponent* Move = TTMCrewVitalsLocal::CrewVitalsMoveOf(Character))
+	{
+		if (Move->IsEvaTowed())
+		{
+			return Say(TEXT("towed"));
+		}
+		if (Move->GetLifeRingHold())
+		{
+			return Say(TEXT("on the life ring"));
+		}
+	}
+	if (TTMEvaPhysicsBridge::IsArrivalReeling(Character))
+	{
+		return Say(TEXT("arrival reel-in"));
+	}
+	// The crank: only while the line moves (someone cranks and no brace jams it)
+	const AEvaTetherReel* Reel = TTMEvaPhysicsBridge::GetClippedReel(Character);
+	if (Reel && Reel->IsCranking() && !TTMEvaPhysicsBridge::IsLineJammed(Character))
+	{
+		return Say(TEXT("cranked in"));
+	}
+	return false;
+}
+
+void UCrewVitalsComponent::ServerKnockoutEffects(const TCHAR* Why)
+{
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character || !Character->HasAuthority())
+	{
+		return;
+	}
+	// V2.2, in order, each through the built system's own server path
+	// 1. Any Use hold they have running (the crank's count drops with it)
+	if (AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(Character->GetController()))
+	{
+		PC->ServerCancelOwnUse(Why);
+	}
+	// 2. Whatever is in the hands just falls (zero throw)
+	if (UGrabberComponent* Grabber = Character->FindComponentByClass<UGrabberComponent>())
+	{
+		Grabber->ForceRelease(EGrabReleaseReason::Dropped);
+	}
+	// 3. People: a led or carried passenger, a carried crewmate, a crewmate towed outside
+	if (UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
+	{
+		Passengers->ServerCrewLetGo(Character, Why);
+	}
+	if (ACharacter* Carried = TTMCrewBody::GetCarriedCrew(Character))
+	{
+		TTMCrewBody::EndCrewCarry(Carried, TTMCrewBody::ECarryEnd::SetDown);
+	}
+	UToTheMoonCharacterMovementComponent* Move = TTMCrewVitalsLocal::CrewVitalsMoveOf(Character);
+	if (Move)
+	{
+		if (ACharacter* Towed = Move->GetEvaTowTarget())
+		{
+			if (UToTheMoonCharacterMovementComponent* TowedMove = TTMCrewVitalsLocal::CrewVitalsMoveOf(Towed))
+			{
+				TowedMove->ServerEndEvaTow(false, FVector::ZeroVector, TEXT("rescuer blacked out"));
+			}
+		}
+		// 4. The ship: a grab handle, a rail (into the float, still clipped); STATION HOLD drops by itself
+		if (Move->IsAnchoredToHandle())
+		{
+			Move->ServerSetAnchorHandle(nullptr);
+		}
+	}
+	if (TTMEvaPhysicsBridge::IsOnRail(Character))
+	{
+		TTMEvaPhysicsBridge::EnterFloat(Character);
+	}
+	// 5. A seat (the pilot's goes to AUTO or nobody, as if they stood up)
+	if (APilotSeat* Seat = APilotSeat::FindSeatOccupiedBy(Character))
+	{
+		Seat->ServerLeave(Why, true);
+	}
+}
+
+bool UCrewVitalsComponent::ServerBlackOut(ECrewDeathCause Cause, const TCHAR* Why)
+{
+	using namespace TTMCrewVitalsLocal;
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character || !Character->HasAuthority() || IsDown())
+	{
+		return false;
+	}
+	CacheIdentity();
+	ServerKnockoutEffects(TEXT("blacked out"));
+	// 6. Limp
+	TTMCrewBody::SetWoozyFactor(Character, 1.0f);
+	TTMCrewBody::SetLimp(Character, true, TEXT("blacked out"));
+	State = EVitalState::BlackedOut;
+	BlackoutCause = Cause == ECrewDeathCause::None ? ECrewDeathCause::Air : Cause;
+	BlackoutLeft = Tuning.BlackoutSeconds;
+	BlackoutPaused = 0.0f;
+	bClockStopped = false;
+	Phase = ECrewWakePhase::None;
+	PhaseLeft = 0.0f;
+	StateStartServerTime = CrewVitalsServerNow(GetWorld());
+	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s BLACKED OUT (%s) %.1f s (%s)."), *CachedName, CrewVitalsCauseName(BlackoutCause), BlackoutLeft,
+		Why ? Why : TEXT(""));
+	SendOwnerSample(true);
+	SendPublicSample(true);
+	return true;
+}
+
+void UCrewVitalsComponent::ServerStepDown(float DeltaSeconds, const FTTMAirReading& Reading)
+{
+	// The wake rule covers every revive path: they only have to get the person's Air and Warmth there
+	if (Air >= Tuning.WakeThreshold && Warmth >= Tuning.WakeThreshold)
+	{
+		ServerStartWake(false, TEXT("Air and Warmth back"));
+		return;
+	}
+	FString What;
+	const bool bRescue = IsRescueInProgress(&What);
+	const bool bStop = bRescue && BlackoutPaused < Tuning.BlackoutPauseCapSeconds;
+	if (bStop != bClockStopped)
+	{
+		UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: blackout clock %s at %.1f s (%s, %.1f s stopped so far)."), *CachedName,
+			bStop ? TEXT("stopped") : TEXT("running"), BlackoutLeft, bStop ? *What : (bRescue ? TEXT("pause cap reached") : TEXT("no rescue")),
+			BlackoutPaused);
+		bClockStopped = bStop;
+		SendPublicSample(true);
+	}
+	if (bStop)
+	{
+		BlackoutPaused += DeltaSeconds;
+		return;
+	}
+	BlackoutLeft -= DeltaSeconds;
+	if (BlackoutLeft <= 0.0f)
+	{
+		BlackoutLeft = 0.0f;
+		ServerDie(BlackoutCause, TEXT("the blackout clock ran out"));
+	}
+}
+
+void UCrewVitalsComponent::ServerStartWake(bool bInstant, const TCHAR* Why)
+{
+	using namespace TTMCrewVitalsLocal;
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character || !Character->HasAuthority())
+	{
+		return;
+	}
+	const bool bWasCarried = TTMCrewBody::IsBeingCarried(Character);
+	if (bInstant)
+	{
+		if (bWasCarried)
+		{
+			TTMCrewBody::EndCrewCarry(Character, TTMCrewBody::ECarryEnd::SetDown);
+		}
+		TTMCrewBody::SetBodyState(Character, TTMCrewBody::EBodyState::Normal, Why);
+		TTMCrewBody::SetWoozyFactor(Character, 1.0f);
+		Phase = ECrewWakePhase::None;
+		PhaseLeft = 0.0f;
+	}
+	else
+	{
+		// Waking 2 s (no input, the body gets up; a carried person is set down at once), then woozy
+		TTMCrewBody::SetBodyState(Character, TTMCrewBody::EBodyState::Waking, Why);
+		if (bWasCarried)
+		{
+			TTMCrewBody::EndCrewCarry(Character, TTMCrewBody::ECarryEnd::SetDown);
+		}
+		Phase = ECrewWakePhase::Waking;
+		PhaseLeft = Tuning.WakeStandSeconds;
+	}
+	bClockStopped = false;
+	BlackoutLeft = 0.0f;
+	State = ComputeV1State(LastReading, bLastSuited, !bLastGated);
+	StateStartServerTime = CrewVitalsServerNow(GetWorld());
+	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s woke up (%s)%s."), *CachedName, Why ? Why : TEXT(""), bInstant ? TEXT(", at once") : TEXT(""));
+	SendOwnerSample(true);
+	SendPublicSample(true);
+}
+
+void UCrewVitalsComponent::ServerStepWakePhase(float DeltaSeconds)
+{
+	using namespace TTMCrewVitalsLocal;
+	if (Phase == ECrewWakePhase::None)
+	{
+		return;
+	}
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	PhaseLeft -= DeltaSeconds;
+	if (PhaseLeft > 0.0f)
+	{
+		return;
+	}
+	if (Phase == ECrewWakePhase::Waking)
+	{
+		TTMCrewBody::SetBodyState(Character, TTMCrewBody::EBodyState::Normal, TEXT("woke: woozy"));
+		TTMCrewBody::SetWoozyFactor(Character, Tuning.WoozySpeedMultiplier);
+		Phase = ECrewWakePhase::Woozy;
+		PhaseLeft = Tuning.WoozySeconds;
+	}
+	else
+	{
+		TTMCrewBody::SetWoozyFactor(Character, 1.0f);
+		Phase = ECrewWakePhase::None;
+		PhaseLeft = 0.0f;
+	}
+	StateStartServerTime = CrewVitalsServerNow(GetWorld());
+	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: %s."), *CachedName, Phase == ECrewWakePhase::Woozy ? TEXT("woozy") : TEXT("back to normal"));
+	SendPublicSample(true);
+}
+
+bool UCrewVitalsComponent::ServerDie(ECrewDeathCause Cause, const TCHAR* Why)
+{
+	using namespace TTMCrewVitalsLocal;
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character || !Character->HasAuthority() || State == EVitalState::Dead)
+	{
+		return false;
+	}
+	CacheIdentity();
+	// Everything in V2.2 that has not happened yet (a Health death from Fine runs it now)
+	if (State != EVitalState::BlackedOut)
+	{
+		ServerKnockoutEffects(TEXT("died"));
+	}
+	if (TTMCrewBody::GetBodyState(Character) != TTMCrewBody::EBodyState::Limp)
+	{
+		TTMCrewBody::SetLimp(Character, true, TEXT("died"));
+	}
+	TTMCrewBody::SetWoozyFactor(Character, 1.0f);
+	State = EVitalState::Dead;
+	DeathCause = Cause == ECrewDeathCause::None ? ECrewDeathCause::Health : Cause;
+	Phase = ECrewWakePhase::None;
+	PhaseLeft = 0.0f;
+	bClockStopped = false;
+	BlackoutLeft = 0.0f;
+	AirRate = WarmthRate = HealthRate = TankRate = 0.0f;
+	const double Now = CrewVitalsServerNow(GetWorld());
+	StateStartServerTime = Now;
+
+	FCrewDeathRecord Record;
+	Record.NetId = CachedNetId;
+	Record.Name = CachedName;
+	Record.Cause = DeathCause;
+	Record.Where = LastReading.Space;
+	Record.bRecovered = LastReading.Space == ETTMAirSpace::Hold || LastReading.Space == ETTMAirSpace::Fore;
+	UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this);
+	Record.MissionSeconds = Records ? Records->GetMissionSeconds(Now) : 0.0;
+	DeathRecordIndex = Records ? Records->AddDeath(Record) : INDEX_NONE;
+	const int32 Whole = FMath::FloorToInt(Record.MissionSeconds);
+	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s DIED (%s) %d:%02d into the flight (%s)."), *CachedName, CrewVitalsCauseName(DeathCause),
+		Whole / 60, Whole % 60, Why ? Why : TEXT(""));
+	SendOwnerSample(true);
+	SendPublicSample(true);
+	return true;
+}
+
+bool UCrewVitalsComponent::ServerRevive(const TCHAR* Why)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || !IsDown())
+	{
+		return false;
+	}
+	Air = 100.0f;
+	Warmth = 100.0f;
+	Health = FMath::Max(Health, Tuning.WakeThreshold);
+	ZeroLogged = 0;
+	DeathCause = ECrewDeathCause::None;
+	if (DeathRecordIndex != INDEX_NONE)
+	{
+		// A debug revive leaves the record (it happened); the body is alive again
+		DeathRecordIndex = INDEX_NONE;
+	}
+	State = EVitalState::Fine;
+	ServerStartWake(true, Why);
+	return true;
+}
+
+void UCrewVitalsComponent::ServerOnTugPickup()
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || State != EVitalState::BlackedOut)
+	{
+		return;
+	}
+	Air = FMath::Max(Air, Tuning.TugWakeFloor);
+	Warmth = FMath::Max(Warmth, Tuning.TugWakeFloor);
+	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: the tug's whiff of air (Air and Warmth to %.0f)."), *CachedName, Tuning.TugWakeFloor);
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	if (APlayerController* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr)
+	{
+		PC->ClientMessage(TEXT("[Ship] Gopher Recovery Tug #7 gave you a whiff of the good stuff."));
+	}
+}
+
+bool UCrewVitalsComponent::ServerGiveCanister(const APawn* By)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || State != EVitalState::BlackedOut)
+	{
+		return false;
+	}
+	Air = FMath::Max(Air, Tuning.CanisterFloor);
+	Warmth = FMath::Max(Warmth, Tuning.CanisterFloor);
+	if (bLastSuited)
+	{
+		SuitTank = FMath::Min(100.0f, SuitTank + Tuning.CanisterSuitTankAdd);
+	}
+	const APlayerState* ByState = By ? By->GetPlayerState() : nullptr;
+	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s got a spare air canister from %s (Air and Warmth to %.0f%s)."), *CachedName,
+		ByState ? *ByState->GetPlayerName() : *GetNameSafe(By), Tuning.CanisterFloor, bLastSuited ? TEXT(", suit tank +50") : TEXT(""));
+	SendOwnerSample(true);
+	return true;
+}
+
+void UCrewVitalsComponent::SendPublicSample(bool bForce)
+{
+	using namespace TTMCrewVitalsLocal;
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	FCrewVitalsPublicNet Sample;
+	Sample.BlackoutLeft10 = static_cast<uint16>(FMath::Clamp(FMath::RoundToInt(BlackoutLeft * 10.0f), 0, 65000));
+	Sample.bClockStopped = bClockStopped;
+	Sample.Phase = Phase;
+	Sample.DeathCause = State == EVitalState::Dead ? DeathCause : ECrewDeathCause::None;
+	Sample.StateStartServerTime = StateStartServerTime;
+	const bool bKindChanged = Sample.bClockStopped != PublicNet.bClockStopped || Sample.Phase != PublicNet.Phase
+		|| Sample.DeathCause != PublicNet.DeathCause || Sample.StateStartServerTime != PublicNet.StateStartServerTime;
+	const bool bTimed = State == EVitalState::BlackedOut && Now - LastPublicSentAt >= CrewVitalsPublicSampleSeconds;
+	if (!bForce && !bKindChanged && !bTimed)
+	{
+		return;
+	}
+	LastPublicSentAt = Now;
+	Sample.ServerTime = CrewVitalsServerNow(World);
+	PublicNet = Sample;
+}
+
+bool UCrewVitalsComponent::GetBlackoutSecondsLeft(float& OutSeconds, bool& bOutStopped) const
+{
+	if (State != EVitalState::BlackedOut)
+	{
+		return false;
+	}
+	bOutStopped = PublicNet.bClockStopped;
+	const double Elapsed = bOutStopped ? 0.0 : FMath::Max(0.0, TTMCrewVitalsLocal::CrewVitalsServerNow(GetWorld()) - PublicNet.ServerTime);
+	OutSeconds = FMath::Max(0.0f, PublicNet.BlackoutLeft10 * 0.1f - static_cast<float>(Elapsed));
+	return true;
+}
+
+FString UCrewVitalsComponent::BuildDownLabel() const
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerState* PS = Pawn ? Pawn->GetPlayerState() : nullptr;
+	const FString Name = PS ? PS->GetPlayerName() : (CachedName.IsEmpty() ? FString(TEXT("Crew")) : CachedName);
+	if (State == EVitalState::Dead)
+	{
+		return FString::Printf(TEXT("%s (deceased)"), *Name);
+	}
+	float Seconds = 0.0f;
+	bool bStopped = false;
+	if (GetBlackoutSecondsLeft(Seconds, bStopped))
+	{
+		return FString::Printf(TEXT("%s is blacked out (%s)"), *Name, *TTMCrewVitalsLocal::CrewVitalsClock(Seconds));
+	}
+	return FString();
+}
+
+FString UCrewVitalsComponent::BuildPilotTag() const
+{
+	if (State == EVitalState::Dead)
+	{
+		return TEXT(", DECEASED");
+	}
+	float Seconds = 0.0f;
+	bool bStopped = false;
+	if (GetBlackoutSecondsLeft(Seconds, bStopped))
+	{
+		return FString::Printf(TEXT(", BLACKED OUT %s"), *TTMCrewVitalsLocal::CrewVitalsClock(Seconds));
+	}
+	return FString();
 }
 
 void UCrewVitalsComponent::SendOwnerSample(bool bForce)
@@ -447,7 +1032,8 @@ bool UCrewVitalsComponent::BuildVitalsRow(const APawn* Pawn, bool bSeatedPilot, 
 	using namespace TTMCrewVitalsLocal;
 	const UCrewVitalsComponent* Vitals = Get(Pawn);
 	FCrewVitalsView View;
-	if (!Vitals || !Vitals->GetView(View))
+	// V2: blacked out or dead, the dark screen or the banner instead
+	if (!Vitals || Vitals->IsDown() || !Vitals->GetView(View))
 	{
 		return false;
 	}
@@ -514,6 +1100,12 @@ bool UCrewVitalsComponent::BuildVitalsRow(const APawn* Pawn, bool bSeatedPilot, 
 		bSolidRed = bSolidRed || View.Health <= 0.0f;
 		bDim = false;
 	}
+	// V2.3: WOOZY in front while waking and woozy
+	if (Vitals->GetWakePhase() != ECrewWakePhase::None)
+	{
+		Sections.Insert(TEXT("WOOZY"), 0);
+		bDim = false;
+	}
 	if (Sections.Num() == 0)
 	{
 		return false;
@@ -537,10 +1129,28 @@ FString UCrewVitalsComponent::DescribeForDebug() const
 	{
 		return TEXT("Vitals: (another player's: owner only)");
 	}
-	return FString::Printf(TEXT("Vitals: Air %.0f (%+.1f/s, %s) | Warmth %.0f (%+.1f/s) | Health %.0f | tank %s | %s%s"),
+	FString Extra;
+	float Seconds = 0.0f;
+	bool bStopped = false;
+	if (GetBlackoutSecondsLeft(Seconds, bStopped))
+	{
+		FString What;
+		const bool bRescue = GetOwner() && GetOwner()->HasAuthority() && IsRescueInProgress(&What);
+		Extra = FString::Printf(TEXT(" %.1f s%s%s"), Seconds, bStopped ? TEXT(" STOPPED") : TEXT(""),
+			bRescue ? *FString::Printf(TEXT(" (%s, %.1f s stopped)"), *What, BlackoutPaused) : TEXT(""));
+	}
+	else if (State == EVitalState::Dead)
+	{
+		Extra = FString::Printf(TEXT(" (%s)"), CrewVitalsCauseName(PublicNet.DeathCause));
+	}
+	if (PublicNet.Phase != ECrewWakePhase::None)
+	{
+		Extra += FString::Printf(TEXT(" %s"), CrewVitalsPhaseName(PublicNet.Phase));
+	}
+	return FString::Printf(TEXT("Vitals: Air %.0f (%+.1f/s, %s) | Warmth %.0f (%+.1f/s) | Health %.0f | tank %s | %s%s%s"),
 		View.Air, View.AirRate, *TTMShipAir::Describe(View.Reading), View.Warmth, View.WarmthRate, View.Health,
 		View.bSuited ? *FString::Printf(TEXT("%.1f%% (%+.2f%%/s)"), View.SuitTank, View.TankRate) : TEXT("no suit"),
-		CrewVitalsStateName(State), View.bGated ? TEXT(" | drains off") : TEXT(""));
+		CrewVitalsStateName(State), *Extra, View.bGated ? TEXT(" | drains off") : TEXT(""));
 }
 
 void UCrewVitalsComponent::ServerApplyHit(float Amount, FName Cause)
@@ -549,9 +1159,19 @@ void UCrewVitalsComponent::ServerApplyHit(float Amount, FName Cause)
 	{
 		return;
 	}
+	if (State == EVitalState::Dead)
+	{
+		return;
+	}
 	Health = FMath::Clamp(Health - Amount, 0.0f, 100.0f);
 	SecondsSinceHit = 0.0;
+	LastHitCause = Cause;
 	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: hit %.0f (%s), Health %.0f."), *GetNameSafe(GetOwner()), Amount, *Cause.ToString(), Health);
+	if (Health <= 0.0f)
+	{
+		// V2.5: dead at once, no blackout for Health
+		ServerDie(Cause == FName(TEXT("Debug")) ? ECrewDeathCause::Debug : ECrewDeathCause::Health, TEXT("Health 0"));
+	}
 	SendOwnerSample(true);
 }
 
@@ -584,12 +1204,63 @@ void UCrewVitalsComponent::ServerFillSuitTank(const TCHAR* Why)
 	SendOwnerSample(true);
 }
 
-void UCrewVitalsComponent::ServerResetToFull(const TCHAR* Why)
+void UCrewVitalsComponent::ServerResetToFull(const TCHAR* Why, bool bMoveIfDown)
 {
-	if (!GetOwner() || !GetOwner()->HasAuthority())
+	using namespace TTMCrewVitalsLocal;
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character || !Character->HasAuthority())
 	{
 		return;
 	}
+	// V2.8: back from a blackout or death first: carry ended, limp and woozy off, then the crew quarters
+	const bool bWasDown = IsDown() || TTMCrewBody::IsInputLocked(Character);
+	if (TTMCrewBody::IsBeingCarried(Character))
+	{
+		TTMCrewBody::EndCrewCarry(Character, TTMCrewBody::ECarryEnd::DropInPlace);
+	}
+	if (ACharacter* Carried = TTMCrewBody::GetCarriedCrew(Character))
+	{
+		TTMCrewBody::EndCrewCarry(Carried, TTMCrewBody::ECarryEnd::DropInPlace);
+	}
+	if (UToTheMoonCharacterMovementComponent* Move = CrewVitalsMoveOf(Character))
+	{
+		if (Move->IsEvaTowed())
+		{
+			Move->ServerEndEvaTow(false, FVector::ZeroVector, Why);
+		}
+		if (Move->GetLifeRingHold() && bWasDown)
+		{
+			Move->ServerSetLifeRingHold(nullptr);
+		}
+	}
+	if (TTMCrewBody::GetBodyState(Character) != TTMCrewBody::EBodyState::Normal)
+	{
+		TTMCrewBody::SetBodyState(Character, TTMCrewBody::EBodyState::Normal, Why);
+	}
+	if (TTMCrewBody::GetWoozyFactor(Character) < 1.0f)
+	{
+		TTMCrewBody::SetWoozyFactor(Character, 1.0f);
+	}
+	if (bWasDown && bMoveIfDown)
+	{
+		if (const AActor* Quarters = ULaunchSequenceComponent::FindCrewQuarters(this))
+		{
+			// Spread a little by the player's index, so two bodies don't land in one spot
+			const APlayerState* PS = Character->GetPlayerState();
+			const int32 Slot = PS ? FMath::Abs(PS->GetPlayerId()) % 4 : 0;
+			const FVector Spot = Quarters->GetActorLocation() + Quarters->GetActorRightVector() * (Slot * CrewVitalsQuartersSpreadCm);
+			Character->TeleportTo(Spot, Quarters->GetActorRotation(), false, true);
+		}
+	}
+	Phase = ECrewWakePhase::None;
+	PhaseLeft = 0.0f;
+	BlackoutLeft = 0.0f;
+	BlackoutPaused = 0.0f;
+	bClockStopped = false;
+	DeathCause = ECrewDeathCause::None;
+	DeathRecordIndex = INDEX_NONE;
+	LastHitCause = NAME_None;
+	StateStartServerTime = CrewVitalsServerNow(GetWorld());
 	Air = 100.0f;
 	Warmth = 100.0f;
 	Health = 100.0f;
@@ -597,8 +1268,10 @@ void UCrewVitalsComponent::ServerResetToFull(const TCHAR* Why)
 	SecondsSinceHit = 1000.0;
 	ZeroLogged = 0;
 	State = EVitalState::Fine;
-	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: all full (%s)."), *GetNameSafe(GetOwner()), Why ? Why : TEXT(""));
+	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: all full (%s)%s."), *GetNameSafe(GetOwner()), Why ? Why : TEXT(""),
+		bWasDown ? TEXT(", back from a blackout or death") : TEXT(""));
 	SendOwnerSample(true);
+	SendPublicSample(true);
 }
 
 bool& UCrewVitalsComponent::TestForceDrains()
@@ -673,6 +1346,99 @@ void UCrewVitalsComponent::RunDebugCommand(APlayerController* PC, const FString&
 			IsGodMode(World) ? TEXT("on") : TEXT("off")));
 		OutLines.Add(FString::Printf(TEXT("hold: %s | fore: %s"), *TTMShipAir::Describe(TTMShipAir::ReadSpace(World, ETTMAirSpace::Hold)),
 			*TTMShipAir::Describe(TTMShipAir::ReadSpace(World, ETTMAirSpace::Fore))));
+		if (const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(World))
+		{
+			OutLines.Add(Records->Describe());
+		}
+		return;
+	}
+	// V2: Blackout [player], Kill [player], Revive [player], Hurt <amount> [player], BodyUnpossess [player]
+	if (Command.Equals(TEXT("Blackout"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Kill"), ESearchCase::IgnoreCase)
+		|| Command.Equals(TEXT("Revive"), ESearchCase::IgnoreCase))
+	{
+		APawn* Target = Words.Num() > 0 ? FindPlayer(Words[0]) : PC->GetPawn<APawn>();
+		UCrewVitalsComponent* Vitals = Get(Target);
+		if (!Vitals)
+		{
+			OutLines.Add(FString::Printf(TEXT("no player \"%s\" with vitals."), Words.Num() > 0 ? *Words[0] : TEXT("")));
+			return;
+		}
+		bool bDone = false;
+		if (Command.Equals(TEXT("Blackout"), ESearchCase::IgnoreCase))
+		{
+			Vitals->Air = 0.0f;
+			bDone = Vitals->ServerBlackOut(ECrewDeathCause::Air, TEXT("debug Blackout"));
+		}
+		else if (Command.Equals(TEXT("Kill"), ESearchCase::IgnoreCase))
+		{
+			bDone = Vitals->State != EVitalState::Dead;
+			Vitals->ServerApplyHit(FMath::Max(Vitals->Health, 1.0f), FName(TEXT("Debug")));
+		}
+		else
+		{
+			bDone = Vitals->ServerRevive(TEXT("debug Revive"));
+		}
+		OutLines.Add(bDone ? Describe(Target) : FString::Printf(TEXT("nothing to do: %s"), *Describe(Target)));
+		return;
+	}
+	if (Command.Equals(TEXT("Hurt"), ESearchCase::IgnoreCase))
+	{
+		if (Words.Num() < 1 || !Words[0].IsNumeric())
+		{
+			OutLines.Add(TEXT("usage: Hurt <amount> [player]"));
+			return;
+		}
+		APawn* Target = Words.Num() > 1 ? FindPlayer(Words[1]) : PC->GetPawn<APawn>();
+		UCrewVitalsComponent* Vitals = Get(Target);
+		if (!Vitals)
+		{
+			OutLines.Add(TEXT("no such player."));
+			return;
+		}
+		Vitals->ServerApplyHit(FCString::Atof(*Words[0]), FName(TEXT("Hurt")));
+		OutLines.Add(Describe(Target));
+		return;
+	}
+	if (Command.Equals(TEXT("BodyUnpossess"), ESearchCase::IgnoreCase))
+	{
+		// Flips: the named player's controller lets go of its pawn (the body stays), or takes it back
+		static TMap<TWeakObjectPtr<APlayerController>, TWeakObjectPtr<APawn>> UnpossessedBodies;
+		APlayerController* TargetPC = PC;
+		if (Words.Num() > 0)
+		{
+			TargetPC = nullptr;
+			for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+			{
+				APlayerController* Each = It->Get();
+				if (Each && Each->PlayerState && Each->PlayerState->GetPlayerName().Contains(Words[0], ESearchCase::IgnoreCase))
+				{
+					TargetPC = Each;
+					break;
+				}
+			}
+		}
+		if (!TargetPC)
+		{
+			OutLines.Add(TEXT("no such player."));
+			return;
+		}
+		if (APawn* Pawn = TargetPC->GetPawn())
+		{
+			UnpossessedBodies.Add(TargetPC, Pawn);
+			TargetPC->UnPossess();
+			OutLines.Add(FString::Printf(TEXT("%s's controller let go of %s (BodyUnpossess again to take it back)."),
+				*TargetPC->PlayerState->GetPlayerName(), *Pawn->GetName()));
+		}
+		else if (const TWeakObjectPtr<APawn>* Body = UnpossessedBodies.Find(TargetPC); Body && Body->IsValid())
+		{
+			TargetPC->Possess(Body->Get());
+			UnpossessedBodies.Remove(TargetPC);
+			OutLines.Add(TEXT("body taken back."));
+		}
+		else
+		{
+			OutLines.Add(TEXT("no pawn and no body to take back."));
+		}
 		return;
 	}
 	if (Command.Equals(TEXT("VitalsSet"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("SuitAir"), ESearchCase::IgnoreCase))

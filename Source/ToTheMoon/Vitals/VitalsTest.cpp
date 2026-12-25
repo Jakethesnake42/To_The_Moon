@@ -10,10 +10,18 @@
 //  - the locker: the prompt ("Refill your Gibby Jets (72%)" for jets only, "Refill your suit (air 40%, jets ...)") and one
 //    completed hold filling both tanks;
 //  - the resets: bound to OnMissionStarted, and ServerResetToFull puts everything back.
+// Stage 17 V2 (blackout, revive, death):
+//  - Air 0 with drains on blacks out (limp, row hidden), the 15 s clock, a canister wakes (Waking 2 s, Woozy 3 s at
+//    x0.5, the WOOZY row, the floor of 1), the clock at 0 kills (cause Air, a death record), dead freezes the values;
+//  - Revive, Kill (Health 0 from Fine), the drain gate waking a blackout, the MissionStart return to normal
+//    (OnMissionStarting bound, the records cleared), the canister's tool kind and lost value.
 // Logs VITALSTEST lines. Tools/Tests/vitals/vitals_headless.sh.
 
 #include "Vitals/CrewVitalsComponent.h"
 #include "Vitals/ShipAir.h"
+#include "Vitals/CrewVitalsRecords.h"
+#include "Physics/CrewBodyBridge.h"
+#include "Repair/RepairTypes.h"
 #include "Containers/Ticker.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
@@ -155,6 +163,116 @@ namespace TTMVitalsTestLocal
 			return Finish();
 		}
 
+		/** Stage 17 V2 on the (unsuited, inside) host pawn, drains forced on, stepped by hand. */
+		void RunV2Checks(UCrewVitalsComponent* Vitals, ACharacter* Character, APlayerController* PC, UWorld* W)
+		{
+			const FCrewVitalsTuning& T = Vitals->Tuning;
+			const FTTMAirReading Good = MakeReading(ETTMAirSpace::Fore, ETTMAirCondition::Good);
+			const FTTMAirReading Vented = MakeReading(ETTMAirSpace::Hold, ETTMAirCondition::Vented);
+			UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(W);
+			Check(Records != nullptr, TEXT("V2: UCrewVitalsRecords subsystem"));
+			if (Records)
+			{
+				Records->NoteMissionStart(W->GetTimeSeconds() - 1.0);
+			}
+			const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(W);
+			Check(Director && Director->OnMissionStarting.IsBound(), TEXT("V2: OnMissionStarting bound (the return to normal runs first)"));
+			UCrewVitalsComponent::TestForceDrains() = true;
+
+			// Blackout: Air 0 in a vented hold
+			Vitals->TestSetAirOverride(&Vented);
+			Vitals->ServerResetToFull(TEXT("ttm.VitalsTest V2"));
+			Vitals->ServerSetVital(TEXT("Air"), 0.05f);
+			Vitals->TestStep(0.1f);
+			Check(Vitals->GetVitalState() == EVitalState::BlackedOut && FMath::IsNearlyEqual(Vitals->TestGetBlackoutLeft(), T.BlackoutSeconds, 0.15f),
+				FString::Printf(TEXT("V2: Air 0, vented hold: BLACKED OUT, clock %.1f s"), Vitals->TestGetBlackoutLeft()));
+			Check(TTMCrewBody::IsLimp(Character), FString::Printf(TEXT("V2: limp (body %s)"), TTMCrewBody::BodyStateName(TTMCrewBody::GetBodyState(Character))));
+			FString What;
+			Check(!Vitals->IsRescueInProgress(&What), FString::Printf(TEXT("V2: no rescue in progress (%s)"), *What));
+			StepSeconds(Vitals, 5.0f);
+			Check(FMath::IsNearlyEqual(Vitals->TestGetBlackoutLeft(), T.BlackoutSeconds - 5.0f, 0.25f) && Vitals->GetVitalState() == EVitalState::BlackedOut,
+				FString::Printf(TEXT("V2: 5 s later the clock reads %.1f s"), Vitals->TestGetBlackoutLeft()));
+			Check(Vitals->BuildDownLabel().Contains(TEXT("is blacked out (0:")) && Vitals->BuildPilotTag().StartsWith(TEXT(", BLACKED OUT 0:")),
+				FString::Printf(TEXT("V2: label \"%s\", pilot tag \"%s\""), *Vitals->BuildDownLabel(), *Vitals->BuildPilotTag()));
+
+			// The canister: Air and Warmth to 50, a wake (Waking 2 s, Woozy 3 s at x0.5)
+			Check(Vitals->ServerGiveCanister(nullptr) && ViewOf(Vitals).Air >= T.CanisterFloor, TEXT("V2: canister: Air to 50"));
+			Vitals->TestStep(0.1f);
+			Check(Vitals->GetVitalState() != EVitalState::BlackedOut && Vitals->GetWakePhase() == ECrewWakePhase::Waking
+				&& TTMCrewBody::GetBodyState(Character) == TTMCrewBody::EBodyState::Waking,
+				FString::Printf(TEXT("V2: woke: phase %d, body %s"), static_cast<int32>(Vitals->GetWakePhase()), TTMCrewBody::BodyStateName(TTMCrewBody::GetBodyState(Character))));
+			// The floor: waking in a vented hold, Air can't reach 0 again
+			Vitals->ServerSetVital(TEXT("Air"), 0.0f);
+			StepSeconds(Vitals, 1.0f);
+			Check(ViewOf(Vitals).Air >= T.WakeFloor - 0.01f && !Vitals->IsDown(), FString::Printf(TEXT("V2: waking: Air held at %.2f, not down"), ViewOf(Vitals).Air));
+			StepSeconds(Vitals, T.WakeStandSeconds);
+			FString Row;
+			bool bRed = false;
+			bool bDim = false;
+			const bool bRow = UCrewVitalsComponent::BuildVitalsRow(Character, false, Row, bRed, bDim);
+			Check(Vitals->GetWakePhase() == ECrewWakePhase::Woozy && FMath::IsNearlyEqual(TTMCrewBody::GetWoozyFactor(Character), T.WoozySpeedMultiplier, 0.02f)
+				&& !TTMCrewBody::IsInputLocked(Character), FString::Printf(TEXT("V2: woozy, factor %.2f"), TTMCrewBody::GetWoozyFactor(Character)));
+			Check(bRow && Row.StartsWith(TEXT("WOOZY")), FString::Printf(TEXT("V2: row \"%s\""), *Row));
+			StepSeconds(Vitals, T.WoozySeconds + 0.2f);
+			Check(Vitals->GetWakePhase() == ECrewWakePhase::None && TTMCrewBody::GetWoozyFactor(Character) >= 0.99f,
+				TEXT("V2: woozy over, factor 1"));
+
+			// Out again: Air 0 after the floor is gone, then the clock runs out: dead (Air), a record, values frozen
+			StepSeconds(Vitals, 2.0f);
+			Check(Vitals->GetVitalState() == EVitalState::BlackedOut, FString::Printf(TEXT("V2: no floor after woozy: blacked out again (%s)"), *Vitals->DescribeForDebug()));
+			const int32 DeathsBefore = Records ? Records->GetDeaths().Num() : 0;
+			StepSeconds(Vitals, T.BlackoutSeconds + 0.3f);
+			Check(Vitals->GetVitalState() == EVitalState::Dead && Vitals->GetPublicNet().DeathCause == ECrewDeathCause::Air,
+				FString::Printf(TEXT("V2: the clock ran out: %s"), *Vitals->DescribeForDebug()));
+			Check(Records && Records->GetDeaths().Num() == DeathsBefore + 1 && Records->GetDeaths().Last().Cause == ECrewDeathCause::Air,
+				FString::Printf(TEXT("V2: death record (%s)"), Records ? *Records->Describe() : TEXT("none")));
+			Check(Vitals->BuildDownLabel().EndsWith(TEXT("(deceased)")) && Vitals->BuildPilotTag() == TEXT(", DECEASED") && TTMCrewBody::IsLimp(Character),
+				FString::Printf(TEXT("V2: \"%s\", limp"), *Vitals->BuildDownLabel()));
+			Vitals->TestSetAirOverride(&Good);
+			const float DeadWarmth = ViewOf(Vitals).Warmth;
+			StepSeconds(Vitals, 2.0f);
+			Check(FMath::IsNearlyEqual(ViewOf(Vitals).Warmth, DeadWarmth, 0.01f) && Vitals->GetVitalState() == EVitalState::Dead,
+				TEXT("V2: dead: good air does nothing (values frozen)"));
+			Check(Vitals->ServerRevive(TEXT("ttm.VitalsTest")) && Vitals->GetVitalState() == EVitalState::Fine && ViewOf(Vitals).Air >= 100.0f
+				&& !TTMCrewBody::IsInputLocked(Character) && Vitals->GetWakePhase() == ECrewWakePhase::None,
+				TEXT("V2: Revive: Fine, full, up at once"));
+
+			// Kill: Health 0 from Fine kills at once (cause Debug)
+			TArray<FString> Lines;
+			UCrewVitalsComponent::RunDebugCommand(PC, TEXT("Kill"), TEXT(""), Lines);
+			Check(Vitals->GetVitalState() == EVitalState::Dead && Vitals->GetPublicNet().DeathCause == ECrewDeathCause::Debug,
+				FString::Printf(TEXT("V2: Kill: %s"), Lines.Num() > 0 ? *Lines[0] : TEXT("")));
+			// MissionStart: back to normal and the records cleared
+			if (Records)
+			{
+				Records->NoteMissionStart(W->GetTimeSeconds());
+			}
+			Vitals->ServerResetToFull(TEXT("ttm.VitalsTest MissionStart"), true);
+			Check(Vitals->GetVitalState() == EVitalState::Fine && !TTMCrewBody::IsInputLocked(Character) && Records && Records->GetDeaths().Num() == 0,
+				TEXT("V2: MissionStart: up, full, records cleared"));
+
+			// The drain gate turning off wakes a blackout (Air and Warmth to 25)
+			Lines.Reset();
+			UCrewVitalsComponent::RunDebugCommand(PC, TEXT("Blackout"), TEXT(""), Lines);
+			Check(Vitals->GetVitalState() == EVitalState::BlackedOut, FString::Printf(TEXT("V2: Blackout command: %s"), Lines.Num() > 0 ? *Lines[0] : TEXT("")));
+			UCrewVitalsComponent::TestForceDrains() = false;
+			Vitals->TestSetAirOverride(&Vented);
+			Vitals->TestStep(0.1f);
+			Check(UCrewVitalsComponent::AreDrainsOn(W) || (Vitals->GetVitalState() != EVitalState::BlackedOut && ViewOf(Vitals).Air >= T.GateWakeFloor - 0.01f),
+				FString::Printf(TEXT("V2: drains off: woke (%s)"), *Vitals->DescribeForDebug()));
+			UCrewVitalsComponent::TestForceDrains() = true;
+
+			// The canister as a tool
+			FShipRepairTuning RepairTuning;
+			ERepairToolKind Parsed = ERepairToolKind::Wrench;
+			Check(RepairTuning.GetLostValue(ERepairToolKind::AirCanister) == 50 && ShipRepair::ParseToolId(TEXT("AirCanister"), Parsed)
+				&& Parsed == ERepairToolKind::AirCanister, TEXT("V2: AirCanister tool kind, lost value 50"));
+
+			Vitals->ServerResetToFull(TEXT("ttm.VitalsTest V2 end"), false);
+			Vitals->TestSetAirOverride(&Good);
+			Vitals->TestStep(0.1f);
+		}
+
 		void Run(UWorld* W, APlayerController* PC, ACharacter* Character)
 		{
 			UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Character);
@@ -226,13 +344,14 @@ namespace TTMVitalsTestLocal
 			Vitals->TestStep(0.1f);
 			Check(Vitals->GetVitalState() == EVitalState::Low, TEXT("Air 25: state Low"));
 			StepSeconds(Vitals, 4.0f);
-			Check(ViewOf(Vitals).Air == 0.0f && Vitals->GetVitalState() == EVitalState::Low,
-				FString::Printf(TEXT("Air sits at 0 (%.2f), still Low (V1: no blackout)"), ViewOf(Vitals).Air));
+			// V2: at 0 with drains on, a blackout (the row hides for the dark screen)
+			Check(ViewOf(Vitals).Air == 0.0f && Vitals->GetVitalState() == EVitalState::BlackedOut,
+				FString::Printf(TEXT("Air 0 (%.2f): BLACKED OUT"), ViewOf(Vitals).Air));
 			FString Row;
 			bool bRed = false;
 			bool bDim = false;
 			const bool bRow = UCrewVitalsComponent::BuildVitalsRow(Character, false, Row, bRed, bDim);
-			Check(bRow && Row.StartsWith(TEXT("AIR 0  |  outside, no suit")) && bRed, FString::Printf(TEXT("row at 0: \"%s\" red %d"), *Row, bRed ? 1 : 0));
+			Check(!bRow, FString::Printf(TEXT("blacked out: no row (\"%s\")"), *Row));
 			const FTTMAirReading Good = MakeReading(ETTMAirSpace::Fore, ETTMAirCondition::Good);
 			Vitals->TestSetAirOverride(&Good);
 			Vitals->ServerResetToFull(TEXT("ttm.VitalsTest"));
@@ -373,6 +492,9 @@ namespace TTMVitalsTestLocal
 			float Dropped = 0.0f;
 			Check(!UCrewVitalsComponent::GetSuitTankPercent(Character, Dropped) && !ViewOf(Vitals).bSuited, TEXT("suit off: no tank"));
 
+			// ---- Stage 17 V2: blackout, revive, death ----
+			RunV2Checks(Vitals, Character, PC, W);
+
 			// The real outside state, unsuited (CrewEject): a lever ejection gets the hood's slower rates, walking or
 			// unclipping out (Self) the bare 10 s / 30 s ones
 			if (UInFlightEventComponent* Events = UInFlightEventComponent::Get(W))
@@ -403,6 +525,10 @@ namespace TTMVitalsTestLocal
 				&& !TTMShipAir::HasEconomyHood(false, EOutsideCause::Lever), TEXT("hood causes: Event, Consequence, Lever, Interlock; not Self"));
 
 			// Back to the world
+			if (Vitals->IsDown())
+			{
+				Vitals->ServerRevive(TEXT("ttm.VitalsTest end"));
+			}
 			Vitals->TestSetAirOverride(nullptr);
 			UCrewVitalsComponent::TestForceDrains() = false;
 			Vitals->ServerResetToFull(TEXT("ttm.VitalsTest end"));

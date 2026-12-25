@@ -2258,7 +2258,10 @@ bool AEvaAirlock::BuildPilotPanelLine(const UObject* WorldContextObject, FString
 				float AirSeconds = 0.0f;
 				const UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(*It);
 				const int32 AirWhole = Vitals && Vitals->GetOutsideTankSeconds(AirSeconds) ? FMath::FloorToInt(AirSeconds) : -1;
-				const FString AirText = AirWhole < 0 ? FString() : FString::Printf(TEXT(", air %d:%02d"), AirWhole / 60, AirWhole % 60);
+				// Stage 17 V2 (Should): down instead ("Zib, BLACKED OUT 0:09", "Zib, DECEASED")
+				const FString DownTag = Vitals ? Vitals->BuildPilotTag() : FString();
+				const FString AirText = !DownTag.IsEmpty() ? DownTag
+					: AirWhole < 0 ? FString() : FString::Printf(TEXT(", air %d:%02d"), AirWhole / 60, AirWhole % 60);
 				Names.Add(TTMSuitColours::ChipToken(It->GetPlayerState()) + TTMEvaAirlockLocal::EvaAirlockWho(*It) + AirText + JetsText
 					+ (Beacon.IsEmpty() ? FString() : TEXT(" ") + Beacon));
 			}

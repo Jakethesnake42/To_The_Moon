@@ -149,6 +149,10 @@ public:
 	 *  leader walked off ("Oh! Where did you go?"). */
 	void ReleaseLead(APassengerCharacter* Passenger, bool bLostGrip);
 
+	/** Server (stage 17 V2, a crew member blacking out or dying): Crew lets go of the passenger they lead ("Oh! Where did
+	 *  you go?") and sets down the one they carry (the usual set-down in front). Returns how many were let go. */
+	int32 ServerCrewLetGo(APawn* Crew, const TCHAR* Why);
+
 	/** Stage 13: still ashore at departure: the Gopher Recovery Tug takes them home (whoever had them lets go; Furious;
 	 *  removed from play; the entry is marked bFetchedByTug for the payout). UShoreLeaveComponent records the fee. */
 	void FetchByTug(APassengerCharacter* Passenger);

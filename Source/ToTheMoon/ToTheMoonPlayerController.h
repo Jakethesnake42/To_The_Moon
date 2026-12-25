@@ -13,6 +13,7 @@ class UInputAction;
 class UInputMappingContext;
 class UUserWidget;
 class APassengerCharacter;
+class ACharacter;
 
 /**
  *  Simple first person Player Controller
@@ -100,6 +101,10 @@ public:
 	 *  stops being usable mid-hold, e.g. the refuel closing while someone holds the pump handle.
 	 */
 	static void ServerEndAllUsesOn(AActor* Target, const FString& Why);
+
+	/** Server (stage 17 V2: blacking out): ends this player's own Use hold, if any (the target's OnUseStopped(false); the
+	 *  client is told). */
+	void ServerCancelOwnUse(const TCHAR* Why);
 
 	/** Local: the latest player notice ([Ship], [Mission], [Checklist], [Cargo], [Depot] ClientMessage) if it is under NoticeSeconds old. */
 	bool GetRecentNotice(FString& OutNotice) const;
@@ -543,6 +548,14 @@ public:
 	 */
 	bool HandlePassengerGrabInput(bool bThrowButton);
 
+	/**
+	 *  Local, stage 17 V2.6: Throw (RMB) pressed or released for a crew body. Pressed: carrying a crewmate, starts the
+	 *  tap-or-hold; empty hands looking at a blacked-out or dead crewmate inside within grab reach, asks the server to
+	 *  lift them. Released: carrying, a tap sets them down, a hold tosses them along the view. True = this press or
+	 *  release was about a crew body (the passenger and grabber code sit out).
+	 */
+	bool HandleCrewBodyThrowInput(bool bPressed);
+
 	// ---- Run results screen (stage 6b; ships in Shipping) ----
 
 	/** Local: the results screen's CONTINUE. Only the host's counts (the server checks). */
@@ -768,6 +781,29 @@ public:
 	UFUNCTION(Exec)
 	void AirShow();
 
+	// ---- Stage 17 V2 (Docs/Vitals_Plan.md V2.10; server, nothing in Shipping) ----
+
+	/** Blackout [player]: Air 0 and blacked out now (drains or not). */
+	UFUNCTION(Exec)
+	void Blackout(const FString& PlayerName);
+
+	/** Kill [player]: Health to 0 (cause Debug). */
+	UFUNCTION(Exec)
+	void Kill(const FString& PlayerName);
+
+	/** Revive [player]: Air and Warmth 100, Health at least 25, up at once with no woozy. */
+	UFUNCTION(Exec)
+	void Revive(const FString& PlayerName);
+
+	/** Hurt <amount> [player]: a Health hit. */
+	UFUNCTION(Exec)
+	void Hurt(const FString& Args);
+
+	/** BodyUnpossess [player]: that player's controller lets go of its pawn (the body stays; V3's dead-player test), or
+	 *  takes it back. */
+	UFUNCTION(Exec)
+	void BodyUnpossess(const FString& PlayerName);
+
 protected:
 
 	/** Server: one packet of the seated pilot's controls (unreliable; a lost one is replaced by the next ~33 ms later). */
@@ -883,6 +919,13 @@ protected:
 	/** Server: Grab / Throw on a passenger (EPassengerHandAction as uint8). Validated by the passenger manifest. */
 	UFUNCTION(Server, Reliable)
 	void ServerPassengerAction(APassengerCharacter* Passenger, uint8 Action);
+
+	/** Server, stage 17 V2.6: a crew body carry: Action 0 = lift Body, 1 = set down, 2 = toss along TossDir. */
+	UFUNCTION(Server, Reliable)
+	void ServerCrewBodyAction(ACharacter* Body, uint8 Action, FVector_NetQuantizeNormal TossDir);
+
+	/** Local: when the Throw press that may become a crew-body toss started (-1 = none). */
+	double LocalCrewBodyThrowStart = -1.0;
 
 	UFUNCTION(Server, Reliable)
 	void ServerFuelSurge();

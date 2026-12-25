@@ -174,6 +174,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Mission")
 	FMissionStartedSignature OnMissionStarted;
 
+	/** Server only, native: fires just before OnMissionStarted, so a system can put people back first (stage 17 V2: the
+	 *  crew vitals take the limp mode off before the airlock's set-down moves anyone). Dynamic delegates have no order. */
+	FSimpleMulticastDelegate OnMissionStarting;
+
 protected:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;

@@ -1890,6 +1890,30 @@ void UPassengerManifestComponent::ReleaseLead(APassengerCharacter* Passenger, bo
 	SitNearbyOrResume(Passenger);
 }
 
+int32 UPassengerManifestComponent::ServerCrewLetGo(APawn* Crew, const TCHAR* Why)
+{
+	if (!HasServerAuthority() || !Crew)
+	{
+		return 0;
+	}
+	int32 Count = 0;
+	if (APassengerCharacter* Led = FindLedBy(Crew))
+	{
+		ReleaseLead(Led, true);
+		++Count;
+	}
+	if (APassengerCharacter* Carried = FindCarriedBy(Crew))
+	{
+		PutDown(Carried, Crew);
+		++Count;
+	}
+	if (Count > 0)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("%s let go of %d passenger(s) (%s)."), *GetNameSafe(Crew), Count, Why ? Why : TEXT(""));
+	}
+	return Count;
+}
+
 void UPassengerManifestComponent::PutDown(APassengerCharacter* Passenger, APawn* Carrier)
 {
 	if (!Passenger)

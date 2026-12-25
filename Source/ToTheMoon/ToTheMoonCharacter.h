@@ -140,6 +140,13 @@ protected:
 
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
+public:
+
+	/** Stage 17 V2.5, local: dead, the owner's view is the deceased cam (Vitals/VitalsHud.h) over the body. */
+	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
+
+protected:
+
 	/** EVA input (F6a), local: the held flags, passed on to physics-netcode through EVA/EvaPhysicsBridge.h. */
 	void DoBraceStart();
 	void DoBraceEnd();

@@ -20,6 +20,7 @@ int32 FShipRepairTuning::GetLostValue(ERepairToolKind Kind) const
 	case ERepairToolKind::Scraper:		return LostValueScraper;
 	case ERepairToolKind::PryBar:		return LostValuePryBar;
 	case ERepairToolKind::HullPlate:	return LostValueHullPlate;
+	case ERepairToolKind::AirCanister:	return LostValueAirCanister;
 	default:							return 0;
 	}
 }
@@ -53,6 +54,7 @@ namespace ShipRepair
 		case ERepairToolKind::HullPlate:	return LOCTEXT("ToolHullPlate", "Hull plate");
 		case ERepairToolKind::TicketPunch:	return LOCTEXT("ToolTicketPunch", "Ticket punch");
 		case ERepairToolKind::TicketBook:	return LOCTEXT("ToolTicketBook", "Walk-up ticket book");
+		case ERepairToolKind::AirCanister:	return LOCTEXT("ToolAirCanister", "Spare air canister");
 		default:							return LOCTEXT("ToolUnknown", "Tool");
 		}
 	}
@@ -73,6 +75,7 @@ namespace ShipRepair
 		case ERepairToolKind::HullPlate:	return TEXT("HullPlate");
 		case ERepairToolKind::TicketPunch:	return TEXT("TicketPunch");
 		case ERepairToolKind::TicketBook:	return TEXT("TicketBook");
+		case ERepairToolKind::AirCanister:	return TEXT("AirCanister");
 		default:							return TEXT("Tool");
 		}
 	}
@@ -82,7 +85,8 @@ namespace ShipRepair
 		const FString Trimmed = Text.TrimStartAndEnd();
 		for (const ERepairToolKind Kind : { ERepairToolKind::PatchPlate, ERepairToolKind::Welder, ERepairToolKind::DuctTape,
 			ERepairToolKind::Wrench, ERepairToolKind::Extinguisher, ERepairToolKind::Mallet, ERepairToolKind::RivetGun,
-			ERepairToolKind::Scraper, ERepairToolKind::PryBar, ERepairToolKind::HullPlate, ERepairToolKind::TicketPunch, ERepairToolKind::TicketBook })
+			ERepairToolKind::Scraper, ERepairToolKind::PryBar, ERepairToolKind::HullPlate, ERepairToolKind::TicketPunch, ERepairToolKind::TicketBook,
+			ERepairToolKind::AirCanister })
 		{
 			if (Trimmed.Equals(GetToolId(Kind), ESearchCase::IgnoreCase))
 			{

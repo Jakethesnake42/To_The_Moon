@@ -692,6 +692,45 @@ queries (physics provides `IsBeingCarried`, gameplay reads the rest from built g
 | Canister mass, lost value | 4 kg, 50 (V4) |
 | Deceased cam | 250 cm up, 150 cm back, 0.5 s follow lag |
 
+### V2 gameplay as built (gameplay-coder, 24 Dec 2026)
+
+- **Where it lives.** The state machine, side effects, revive paths and death are in `Vitals/CrewVitalsComponent`
+  (server). `FCrewVitalsPublicNet` replicates to everyone: the clock in 0.1 s steps, the clock-stopped flag, the wake
+  phase, the death cause and the server times, with no vital values. It is resent on every change and once a second while
+  blacked out. The screen, the deceased cam, the look lock and the limp labels are in `Vitals/VitalsHud` (local,
+  cosmetic). The canister and rack are in `Vitals/AirCanister`. New tuning fields: `WakeFloor` 1 (the Air and Warmth floor
+  while waking and woozy) and `DeceasedCam*`.
+- **Deviation: the records.** The death records and the left-while-down list live in a world subsystem,
+  `UCrewVitalsRecords`, not on the game state. It has the same server lifetime and leaves the game state alone. A dead
+  body's recovered flag follows it every step (true while it lies in the hold or fore). A body whose player left is
+  recorded as not recovered. [Claude, 24 Dec 2026]
+- **Deviation: the tug.** The vitals step sees the pickup itself: last step the person was outside with the tug called
+  or hidden, now they are inside. `OutsideStateComponent` is unchanged; it can call `ServerOnTugPickup` later if wanted.
+  [Claude, 24 Dec 2026]
+- **MissionStart order.** `UMissionDirectorComponent::OnMissionStarting` is a new native delegate, broadcast just before
+  `OnMissionStarted` (dynamic delegates run in no fixed order). The vitals bind it. It ends any carry or tow, takes off
+  limp and woozy, moves a down person to the crew quarters (spread 60 cm by player id), fills everyone up and clears the
+  records. All of this happens before the airlock's set-down.
+- **The canister is its own Use target**, like the extinguisher. While held and aimed at a crewmate (a cone round the view
+  plus a sight trace, because crew capsules don't block Visibility) or at a passenger, the use trace returns it, so it
+  wins over any other Use there. Refusals:
+  - empty: "The canister is empty. The rack refills at the next flight."
+  - aimed at nothing usable: "Aim it at a crewmate."
+  - the spec's lines for a conscious crewmate, a dead one and a passenger.
+- **Carry input.** Throw (RMB) runs `HandleCrewBodyThrowInput` before the passenger code, which goes to
+  `ServerCrewBodyAction`.
+  - Lifting checks: grab reach + 100 cm slack, empty hands, the body down, then `CanBeginCrewCarry`.
+  - A press-release up to the grabber's `OutsideThrowTapSeconds` (0.25 s if unset) is a tap: set down. Longer is a toss
+    along the view.
+- **Down guards.** A blacked-out, waking or dead player can't Use (client and server), Grab, Throw, take a passenger's
+  hand or look around.
+- **Pilot tag.** The tag goes on the CREW OUTSIDE names only (`Zib, BLACKED OUT 0:09`, `Zib, DECEASED`). An inside crew
+  member who is down has no pilot line yet.
+- **Debug Blackout** sets Air to 0 and blacks out at once, with drains on or off. With drains off the gate wakes them on the
+  next step.
+- **Deceased cam.** On the dead owner's machine, the body mesh is shown to its owner and the first-person arms are hidden.
+  First person comes back when they are back up.
+
 ## V3: spectating, the dead list, the all-dead end
 
 **Must:** the spectator view per "Spectating", Next/Prev, the shoulder toggle, the Hull-O-Vision fallback, the banner;

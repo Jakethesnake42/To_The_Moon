@@ -45,6 +45,7 @@
 #include "Damage/ShipDamageComponent.h"
 #include "Damage/FlyDamageFeedbackSubsystem.h"
 #include "Physics/GrabberComponent.h"
+#include "EVA/EvaPhysicsBridge.h"
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
 #include "CollisionQueryParams.h"
@@ -58,6 +59,10 @@
 #include "EVA/EvaDebug.h"
 #include "Vitals/CrewVitalsComponent.h"
 #include "Vitals/ShipAir.h"
+#include "Vitals/AirCanister.h"
+#include "Vitals/VitalsHud.h"
+#include "Physics/CrewBodyBridge.h"
+#include "GameFramework/Character.h"
 #include "EVA/EvaJobComponent.h"
 #include "EVA/EvaOuterJobPoint.h"
 #include "EVA/OutsideStateComponent.h"
@@ -291,10 +296,23 @@ void AToTheMoonPlayerController::ServerEndAllUsesOn(AActor* Target, const FStrin
 	}
 }
 
+void AToTheMoonPlayerController::ServerCancelOwnUse(const TCHAR* Why)
+{
+	if (HasAuthority() && ServerUseTarget.IsValid())
+	{
+		ServerFinishUse(false, true, FString::Printf(TEXT("cancelled: %s"), Why ? Why : TEXT("")));
+	}
+}
+
 AActor* AToTheMoonPlayerController::TraceForUsable() const
 {
 	UWorld* World = GetWorld();
 	if (!World || !GetPawn())
+	{
+		return nullptr;
+	}
+	// Stage 17 V2: blacked out, waking or dead: nothing is usable
+	if (TTMVitalsView::IsLookLocked(this))
 	{
 		return nullptr;
 	}
@@ -311,6 +329,12 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 		{
 			return HeldCan;
 		}
+	}
+	// Stage 17 V2.7: a spare air canister aimed at a crewmate (or a passenger, to refuse) is the Use target: it wins over
+	// any other Use there
+	if (AAirCanisterTool* Canister = AAirCanisterTool::GetUseTargetFor(this))
+	{
+		return Canister;
 	}
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseTrace), false, GetPawn());
@@ -438,6 +462,11 @@ FText AToTheMoonPlayerController::GetUseKeyLabel() const
 
 void AToTheMoonPlayerController::OnUsePressed()
 {
+	// Stage 17 V2: no Use while blacked out, waking or dead
+	if (TTMVitalsView::IsLookLocked(this))
+	{
+		return;
+	}
 	AActor* Target = UseFocusActor.IsValid() ? UseFocusActor.Get() : TraceForUsable();
 	if (!Target)
 	{
@@ -492,6 +521,15 @@ void AToTheMoonPlayerController::ServerBeginUse_Implementation(AActor* Target, u
 	if (!Usable)
 	{
 		UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s refused: not usable."), HoldId, *GetNameSafe(Target), *User);
+		ClientUseEnded(HoldId, false);
+		return;
+	}
+
+	// Stage 17 V2: a blacked-out, waking or dead crew member uses nothing
+	if (const ACharacter* OwnCharacter = GetPawn<ACharacter>(); OwnCharacter
+		&& (UCrewVitalsComponent::IsDown(OwnCharacter) || TTMCrewBody::IsInputLocked(OwnCharacter)))
+	{
+		UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s refused: down."), HoldId, *GetNameSafe(Target), *User);
 		ClientUseEnded(HoldId, false);
 		return;
 	}
@@ -2409,6 +2447,107 @@ void AToTheMoonPlayerController::ServerTicketCommand_Implementation(const FStrin
 #endif
 }
 
+bool AToTheMoonPlayerController::HandleCrewBodyThrowInput(bool bPressed)
+{
+	ACharacter* Own = GetPawn<ACharacter>();
+	UWorld* World = GetWorld();
+	if (!Own || !World)
+	{
+		return false;
+	}
+	// Carrying a crewmate: the press starts the tap-or-hold, the release decides
+	if (ACharacter* Carried = TTMCrewBody::GetCarriedCrew(Own))
+	{
+		if (bPressed)
+		{
+			LocalCrewBodyThrowStart = World->GetTimeSeconds();
+			return true;
+		}
+		if (LocalCrewBodyThrowStart < 0.0)
+		{
+			// The release of the press that lifted them
+			LocalCrewBodyThrowStart = -1.0;
+			return true;
+		}
+		const UGrabberComponent* Grabber = Own->FindComponentByClass<UGrabberComponent>();
+		const float TapSeconds = Grabber && Grabber->OutsideThrowTapSeconds > 0.0f ? Grabber->OutsideThrowTapSeconds : 0.25f;
+		const bool bToss = World->GetTimeSeconds() - LocalCrewBodyThrowStart > TapSeconds;
+		LocalCrewBodyThrowStart = -1.0;
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		GetPlayerViewPoint(ViewLocation, ViewRotation);
+		ServerCrewBodyAction(Carried, bToss ? 2 : 1, ViewRotation.Vector());
+		return true;
+	}
+	if (!bPressed)
+	{
+		// The release of a press that lifted someone (or of nothing about a body)
+		const bool bWasOurs = LocalCrewBodyThrowStart != -1.0;
+		LocalCrewBodyThrowStart = -1.0;
+		return bWasOurs;
+	}
+	// Empty hands, looking at a limp crewmate inside within grab reach: lift them
+	const UGrabberComponent* Grabber = Own->FindComponentByClass<UGrabberComponent>();
+	if ((Grabber && Grabber->IsHolding()) || TTMEvaPhysicsBridge::IsOutside(Own))
+	{
+		return false;
+	}
+	const UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this);
+	if (Passengers && (Passengers->FindLedBy(Own) || Passengers->FindCarriedBy(Own)))
+	{
+		return false;
+	}
+	ACharacter* Body = TTMVitalsView::FindAimedCrewFor(this, Grabber ? Grabber->ReachCm : 200.0f, true);
+	if (!Body || TTMEvaPhysicsBridge::IsOutside(Body) || TTMCrewBody::IsBeingCarried(Body))
+	{
+		return false;
+	}
+	// The release of this press does nothing (a lift is not a tap)
+	LocalCrewBodyThrowStart = -2.0;
+	ServerCrewBodyAction(Body, 0, FVector::ZeroVector);
+	return true;
+}
+
+void AToTheMoonPlayerController::ServerCrewBodyAction_Implementation(ACharacter* Body, uint8 Action, FVector_NetQuantizeNormal TossDir)
+{
+	ACharacter* Own = GetPawn<ACharacter>();
+	if (!Own || !Body || Body == Own || UCrewVitalsComponent::IsDown(Own) || TTMCrewBody::IsInputLocked(Own))
+	{
+		return;
+	}
+	if (Action == 0)
+	{
+		// Reach and empty hands are ours; the body's and the carrier's own rules are physics-netcode's
+		const UGrabberComponent* Grabber = Own->FindComponentByClass<UGrabberComponent>();
+		const float Reach = (Grabber ? Grabber->ReachCm : 200.0f) + 100.0f;
+		FString WhyNot;
+		if (Grabber && Grabber->IsHolding())
+		{
+			WhyNot = TEXT("hands full");
+		}
+		else if (FVector::DistSquared(Own->GetActorLocation(), TTMVitalsView::GetCrewBodyPoint(Body)) > FMath::Square(Reach))
+		{
+			WhyNot = TEXT("out of reach");
+		}
+		else if (!UCrewVitalsComponent::IsDown(Body))
+		{
+			WhyNot = TEXT("not down");
+		}
+		if (WhyNot.IsEmpty() && TTMCrewBody::CanBeginCrewCarry(Own, Body, &WhyNot) && TTMCrewBody::BeginCrewCarry(Own, Body))
+		{
+			UE_LOG(LogVitals, Log, TEXT("[Vitals] %s lifts %s over the shoulder."), *GetNameSafe(PlayerState), *GetNameSafe(Body->GetPlayerState()));
+			return;
+		}
+		UE_LOG(LogVitals, Log, TEXT("[Vitals] %s can't lift %s: %s."), *GetNameSafe(PlayerState), *GetNameSafe(Body), *WhyNot);
+		return;
+	}
+	if (TTMCrewBody::GetCarriedCrew(Own) != Body)
+	{
+		return;
+	}
+	TTMCrewBody::EndCrewCarry(Body, Action == 2 ? TTMCrewBody::ECarryEnd::Toss : TTMCrewBody::ECarryEnd::SetDown, FVector(TossDir));
+}
+
 bool AToTheMoonPlayerController::HandlePassengerGrabInput(bool bThrowButton)
 {
 	APawn* ControlledPawn = GetPawn();
@@ -2460,6 +2599,12 @@ bool AToTheMoonPlayerController::HandlePassengerGrabInput(bool bThrowButton)
 void AToTheMoonPlayerController::ServerPassengerAction_Implementation(APassengerCharacter* Passenger, uint8 Action)
 {
 	if (Action > static_cast<uint8>(EPassengerHandAction::PutDown))
+	{
+		return;
+	}
+	// Stage 17 V2: nobody takes a hand while blacked out, waking or dead
+	if (const ACharacter* OwnCharacter = GetPawn<ACharacter>(); OwnCharacter
+		&& (UCrewVitalsComponent::IsDown(OwnCharacter) || TTMCrewBody::IsInputLocked(OwnCharacter)))
 	{
 		return;
 	}
@@ -3185,6 +3330,41 @@ void AToTheMoonPlayerController::AirShow()
 	bool& bShow = TTMShipAir::AirShowEnabled();
 	bShow = !bShow;
 	PrintMissionDebug(FString::Printf(TEXT("AirShow %s (this machine)"), bShow ? TEXT("on") : TEXT("off")));
+#endif
+}
+
+void AToTheMoonPlayerController::Blackout(const FString& PlayerName)
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("Blackout"), PlayerName);
+#endif
+}
+
+void AToTheMoonPlayerController::Kill(const FString& PlayerName)
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("Kill"), PlayerName);
+#endif
+}
+
+void AToTheMoonPlayerController::Revive(const FString& PlayerName)
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("Revive"), PlayerName);
+#endif
+}
+
+void AToTheMoonPlayerController::Hurt(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("Hurt"), Args);
+#endif
+}
+
+void AToTheMoonPlayerController::BodyUnpossess(const FString& PlayerName)
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("BodyUnpossess"), PlayerName);
 #endif
 }
 
