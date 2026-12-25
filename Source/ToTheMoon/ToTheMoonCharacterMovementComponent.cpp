@@ -427,6 +427,16 @@ void UToTheMoonCharacterMovementComponent::ApplyVelocityBraking(float DeltaTime,
 	Super::ApplyVelocityBraking(DeltaTime, Friction, BrakingDeceleration);
 }
 
+void UToTheMoonCharacterMovementComponent::ProcessLanded(const FHitResult& Hit, float RemainingTime, int32 Iterations)
+{
+	// V2: a limp body lands like a sack (the stop window again, so a toss ends about where it lands, no long slide)
+	if (bLimpLandingStops && (CrewMoveBits & TTMCrewMoveBit::Limp) != 0 && !IsShoveSliding())
+	{
+		CrewLimpMoveSeconds = 0.f;
+	}
+	Super::ProcessLanded(Hit, RemainingTime, Iterations);
+}
+
 void UToTheMoonCharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
 {
 	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);

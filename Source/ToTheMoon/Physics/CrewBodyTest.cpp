@@ -62,6 +62,9 @@ namespace CrewBodyTestLocal
 	 *  2.5 s after a carry ends (the drop, the toss). */
 	constexpr float CrewBodyTestBlackoutCorrectionCm = 30.0f;
 	constexpr float CrewBodyTestCarryEndCorrectionCm = 60.0f;
+	/** The toss comes to rest this far from the carrier (cm): the plan's "about 1.5 m". */
+	constexpr float CrewBodyTestTossRestMinCm = 110.0f;
+	constexpr float CrewBodyTestTossRestMaxCm = 190.0f;
 	const FName CrewBodyTestHeadBone(TEXT("head"));
 
 	class FCrewBodyTestRun
@@ -70,12 +73,19 @@ namespace CrewBodyTestLocal
 		FCrewBodyTestRun(UWorld* InWorld, bool bInServer, bool bInQuit) : World(InWorld), bServer(bInServer), bQuit(bInQuit)
 		{
 			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FCrewBodyTestRun::Tick));
+			if (!bServer)
+			{
+				// The owner's view is sampled after the world's actors have ticked (the physics blend done), as it is drawn:
+				// between frames a net update can have moved the capsule while the bones still hold last frame's blend
+				PostTickHandle = FWorldDelegates::OnWorldPostActorTick.AddRaw(this, &FCrewBodyTestRun::ClientPostActorTick);
+			}
 			UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST started (%s)"), bServer ? TEXT("server") : TEXT("client"));
 		}
 
 		~FCrewBodyTestRun()
 		{
 			FTSTicker::GetCoreTicker().RemoveTicker(Handle);
+			FWorldDelegates::OnWorldPostActorTick.Remove(PostTickHandle);
 		}
 
 		static TUniquePtr<FCrewBodyTestRun>& Active()
@@ -89,6 +99,18 @@ namespace CrewBodyTestLocal
 		bool bServer = true;
 		bool bQuit = false;
 		FTSTicker::FDelegateHandle Handle;
+		FDelegateHandle PostTickHandle;
+
+		void ClientPostActorTick(UWorld* InWorld, ELevelTick, float)
+		{
+			if (!bFinished && InWorld && InWorld == World.Get() && StartAt >= 0.0)
+			{
+				if (ACharacter* Me = Local())
+				{
+					ClientWatchOwnView(*Me, InWorld->GetTimeSeconds());
+				}
+			}
+		}
 		ECrewBodyTestStep Step = ECrewBodyTestStep::WaitClient;
 		double StepAt = 0.0;
 		double StartAt = -1.0;
@@ -145,6 +167,8 @@ namespace CrewBodyTestLocal
 		bool bClientCameraLast = false;
 		FVector ClientCameraLast = FVector::ZeroVector;
 		int32 ClientCarryCount = 0;
+		double ClientCarryStartAt = 0.0;
+		float ClientHeadStepAt = 0.0f;
 		int32 ClientFails = 0;
 
 		bool Once(uint32 Bit)
@@ -240,7 +264,10 @@ namespace CrewBodyTestLocal
 			}
 			const float Bottom = static_cast<float>(Me.GetActorLocation().Z) - Capsule->GetScaledCapsuleHalfHeight();
 			const bool bLimp = TTMCrewBody::IsLimp(&Me);
-			const bool bCarried = TTMCrewBody::IsBeingCarried(&Me);
+			// Carried on this screen: on the shoulder (attached). The end RPC takes the owner off the shoulder before the
+			// replicated carrier link clears, and that frame's jump to the set-down spot is the end, not a pop.
+			const AActor* AttachedTo = Me.GetAttachParentActor();
+			const bool bCarried = TTMCrewBody::IsBeingCarried(&Me) && AttachedTo && AttachedTo->IsA<ACharacter>();
 			if (!bLimp && !bCarried && Move->IsMovingOnGround())
 			{
 				ClientFloorZ = Bottom;
@@ -279,13 +306,20 @@ namespace CrewBodyTestLocal
 					ClientHeadStep = 0.0f;
 					ClientCameraStep = 0.0f;
 					ClientMaxHeadGap = 0.0f;
+					ClientHeadStepAt = 0.0f;
+					ClientCarryStartAt = Now;
 				}
 				if (bHead)
 				{
 					ClientMaxHeadGap = FMath::Max(ClientMaxHeadGap, static_cast<float>(FVector::Dist(Head, Me.GetActorLocation())));
 					if (bClientHeadLast)
 					{
-						ClientHeadStep = FMath::Max(ClientHeadStep, static_cast<float>(FVector::Dist(Head, ClientHeadLast)));
+						const float HeadMoved = static_cast<float>(FVector::Dist(Head, ClientHeadLast));
+						if (HeadMoved > ClientHeadStep)
+						{
+							ClientHeadStep = HeadMoved;
+							ClientHeadStepAt = static_cast<float>(Now - ClientCarryStartAt);
+						}
 					}
 				}
 				if (bClientCameraLast)
@@ -297,13 +331,14 @@ namespace CrewBodyTestLocal
 			{
 				++ClientCarryCount;
 				ClientCheck(ClientHeadStep < CrewBodyTestHeadStepCm && ClientCameraStep < CrewBodyTestHeadStepCm,
-					FString::Printf(TEXT("carry %d on the owner: head step max %.0f cm, camera step max %.0f cm (want < %.0f), head gap max %.0f cm"),
-						ClientCarryCount, ClientHeadStep, ClientCameraStep, CrewBodyTestHeadStepCm, ClientMaxHeadGap));
+					FString::Printf(TEXT("carry %d on the owner: head step max %.0f cm (%.2f s in), camera step max %.0f cm (want < %.0f), head gap max %.0f cm"),
+						ClientCarryCount, ClientHeadStep, ClientHeadStepAt, ClientCameraStep, CrewBodyTestHeadStepCm, ClientMaxHeadGap));
 				ClientCarryEndAt = Now;
 				Move->ResetClientCorrectionMax();
 			}
-			// After the carry: the drop or the toss without a big snap
-			if (ClientCarryEndAt >= 0.0 && !bCarried && Now - ClientCarryEndAt > 2.5)
+			// After the carry: the drop or the toss without a big snap, until the server's corrections are back on (its settle
+			// window ends at 1.5 s plus the round trip) and before the test's next step (a new lift, or waking with a teleport)
+			if (ClientCarryEndAt >= 0.0 && (Now - ClientCarryEndAt > 1.9 || bCarried || !bLimp))
 			{
 				ClientCheck(Move->GetClientCorrectionMaxCm() < CrewBodyTestCarryEndCorrectionCm,
 					FString::Printf(TEXT("carry %d end on the owner: biggest correction %.0f cm (want < %.0f)"), ClientCarryCount,
@@ -380,7 +415,6 @@ namespace CrewBodyTestLocal
 				if (ACharacter* Me = Local())
 				{
 					Me->AddMovementInput(FRotator(0.0f, Me->GetControlRotation().Yaw, 0.0f).Vector(), 1.0f);
-					ClientWatchOwnView(*Me, Now);
 					if (Now - LastWatchLog >= 1.0)
 					{
 						LastWatchLog = Now;
@@ -660,9 +694,13 @@ namespace CrewBodyTestLocal
 				MaxCarrySpeed = FMath::Max(MaxCarrySpeed, FlatSpeed(B));
 				if (In > 2.0)
 				{
+					// It flies off, and comes to rest about 1.5 m from the carrier (the plan), not sliding on
 					const float Flew = static_cast<float>(FVector::Dist2D(Mark, B->GetActorLocation()));
-					Check(MaxCarrySpeed > 150.0f && Flew > 50.0f, FString::Printf(TEXT("toss: %.0f cm/s, %.0f cm"), MaxCarrySpeed, Flew));
-					Results.Add(FString::Printf(TEXT("toss %.0fcm/s %.0fcm"), MaxCarrySpeed, Flew));
+					const float FromCarrier = static_cast<float>(FVector::Dist2D(H->GetActorLocation(), B->GetActorLocation()));
+					Check(MaxCarrySpeed > 150.0f && Flew > 30.0f && FromCarrier > CrewBodyTestTossRestMinCm && FromCarrier < CrewBodyTestTossRestMaxCm,
+						FString::Printf(TEXT("toss: %.0f cm/s, flew %.0f cm, at rest %.0f cm from the carrier (want %.0f..%.0f)"), MaxCarrySpeed, Flew,
+							FromCarrier, CrewBodyTestTossRestMinCm, CrewBodyTestTossRestMaxCm));
+					Results.Add(FString::Printf(TEXT("toss %.0fcm/s flew %.0fcm, rest %.0fcm from the carrier"), MaxCarrySpeed, Flew, FromCarrier));
 					TTMCrewBody::SetBodyState(B, TTMCrewBody::EBodyState::Waking, TEXT("CrewBodyTest"));
 					Next(ECrewBodyTestStep::Waking, Now);
 				}

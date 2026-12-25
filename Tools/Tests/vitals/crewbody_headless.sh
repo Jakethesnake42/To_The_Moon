@@ -29,11 +29,15 @@ for lag in $LAGS; do
   kill $cpid 2>/dev/null; wait $cpid 2>/dev/null
   line=$(grep -a "CREWTEST \(PASS\|FAIL\)" "$slog" 2>/dev/null | tail -1 | sed 's/.*CREWTEST //')
   corr=$(grep -a "CREWWATCH \(t \|corrections\)" "$clog" 2>/dev/null | tail -1 | sed 's/.*CREWWATCH //')
-  printf "lag %-4s %s [client %s]\n" "$lag" "${line:-NO RESULT (see $slog)}" "${corr:-no watch line}"
-  echo "$line" | grep -q "^PASS" || rc=1
   # The owner's own view (blackout, each carry and its end): CREWWATCH ok|FAIL lines from the client
+  cfail=""
+  grep -aq "CREWWATCH FAIL" "$clog" 2>/dev/null && cfail="client FAIL"
+  grep -aq "CREWWATCH ok blackout" "$clog" 2>/dev/null || cfail="${cfail:-client FAIL} (no blackout check line)"
+  verdict="PASS"
+  echo "$line" | grep -q "^PASS" || verdict="FAIL (server)"
+  [ -n "$cfail" ] && verdict="FAIL (${cfail})"
+  [ "$verdict" = "PASS" ] || rc=1
+  printf "lag %-4s %s: %s [client %s]\n" "$lag" "$verdict" "${line:-NO RESULT (see $slog)}" "${corr:-no watch line}"
   grep -a "CREWWATCH \(ok\|FAIL\)" "$clog" 2>/dev/null | sed 's/.*CREWWATCH /         client /'
-  grep -aq "CREWWATCH FAIL" "$clog" 2>/dev/null && rc=1
-  grep -aq "CREWWATCH ok blackout" "$clog" 2>/dev/null || { echo "         client: no blackout check line"; rc=1; }
 done
 exit $rc

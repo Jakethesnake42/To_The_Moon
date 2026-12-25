@@ -459,6 +459,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body", meta=(ClampMin="0"))
 	float LimpStopDecelerationCmS2 = 6000.f;
 
+	/** A limp body that lands (a toss, a drop, a fall) stops like at the blackout (the stop window starts again) instead
+	 *  of sliding on: the toss ends about where it lands. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body")
+	bool bLimpLandingStops = true;
+
 	/** Limp inside: a ship jolt (launch shake, docking brake, clunk, hits) shoves the body at the passengers' standing knock
 	 *  slide x this (UPassengerPhysics::GetSuggestedReactionVelocity), capped at LimpJoltMaxSpeedCmS. 0 = no jolts. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body", meta=(ClampMin="0", ClampMax="3"))
@@ -483,9 +488,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry", meta=(ClampMin="30"))
 	float CrewSetDownDistanceCm = 90.f;
 
-	/** Toss (Throw held): forward speed and up speed (cm/s). Half a passenger seat throw, in a crate throw's style. */
+	/** Toss (Throw held): forward speed and up speed (cm/s) from the set-down spot (about 90 cm ahead). With the landing
+	 *  stop the body comes to rest about 1.5 m from the carrier. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry", meta=(ClampMin="0"))
-	float CrewTossSpeedCmS = 300.f;
+	float CrewTossSpeedCmS = 200.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry", meta=(ClampMin="0"))
 	float CrewTossUpSpeedCmS = 150.f;
@@ -825,6 +831,9 @@ public:
 
 	/** Owning client: a correction that carries the F6e jets' state (FToTheMoonMoveResponseDataContainer) puts it back too. */
 	virtual void ClientHandleMoveResponse(const FCharacterMoveResponseDataContainer& MoveResponse) override;
+
+	/** V2: a limp body's landing restarts the blackout stop (bLimpLandingStops), in the move on every side. */
+	virtual void ProcessLanded(const FHitResult& Hit, float RemainingTime, int32 Iterations) override;
 
 	/** Owning client (tests): corrections received since spawn. */
 	int32 GetClientCorrectionCount() const { return ClientCorrectionCount; }
