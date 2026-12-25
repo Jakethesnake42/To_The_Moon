@@ -204,3 +204,20 @@ proper 60s hose bib, and the stowed pack in the locker is a nice touch.
 
 **Re-shoot after the fixes:** `pack_W`, `pack_D`, `cough8`, `cutout`, the wearer with S held, and both valve shots.
 
+## Review 2 (r4 shots, 6b6f681)
+
+**Verdict: PASS.** F6e-3 art is signed off. No blocking fixes.
+
+| # | Check | Result |
+| --- | --- | --- |
+| J1 | Steady puffs (`pack_W_back`) | Pass. Light puffs read white against space, with direction, and stay off the pack |
+| J2 | Sputter cough (`r2_cough8c1`) | Pass. Small, but it reads alongside the sputter sound. The Ink puffs are only seen up close; that is fine |
+| J3 | Cut-out (`cutout_side`) | Pass. The slate wisp shows under the pack without hiding the suit |
+| J4 | Wearer brake puffs (`wearer_S`) | Pass, done instead as camera-space puffs. Two puffs sit at the left and right thirds, clear of the centre and the HUD. This replaces the socket re-aim; the Fwd sockets stay as built |
+| J5 | Stencil (`r2_stencil`) | Pass. The condensed cap 1.8 bold "TETHERED USE ONLY" reads at arm's length, and the red triangle leads. The plate stays at 16 cm |
+| J5 | Valve plaque (`valve_after25`) | Pass. JET TOP-UP shows, the hazard frame and the HiVis wheel read, and it sits flush in the curved wall |
+| - | Pack fit (`fit_*`, `pack_S/Shift_side`) | Pass. Flush to the back at float and at stand, with no gap or clipping in side view |
+
+Nits, not blocking, for a later pass:
+- From the back the "GIBBY JETS" badge is small. Leave it as it is.
+- The debug-text overlay is in several shots. It must be off in any marketing capture.
