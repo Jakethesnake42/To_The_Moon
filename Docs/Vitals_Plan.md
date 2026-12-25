@@ -1265,6 +1265,33 @@ company bank matches the bill; regression: a clean run still gets EXEMPLARY.
   memory) and applied on load once (to the floor); a body hauled in after a blowout: rescued, no bonus; a pad TOTAL LOSS
   (no top-up, the forfeits, returned to sender once).
 
+### V4 playtest checklist (reviewer-qa, 25 Dec 2026)
+
+Turn the abandoned flight on for editor tests with `ttm.Company.AbandonedFlightInEditor 1` and set it back to 0.
+
+Solo:
+- [ ] Die once and finish: one 500 line, not EXEMPLARY, bank matches the statement.
+- [ ] Die once adrift after a blowout: 500 plus the crew tow, no rescue bonus.
+- [ ] TOTAL LOSS in flight and on the pad: no pay, bonus, hazard pay or top-up; crates, bags and passengers billed once.
+- [ ] Quit after lift-off (cargo run), reload: compare the abandoned bill with the TOTAL LOSS bill from the same spot.
+
+2 players (host dead, then client dead):
+- [ ] One body aboard (250) and one adrift or gone (400); statement and bank match on both screens.
+- [ ] Carry a body in during Payout: lines and fees do not change on rebuild.
+- [ ] Revive from a blackout: no fee, EXEMPLARY still possible.
+- [ ] Haul in a dead crewmate after a blowout: no bonus. Haul in a blacked-out one: 50.
+- [ ] Client quits mid-flight, host carries on: nothing billed for an awake leaver.
+
+With lag (200 ms):
+- [ ] Death during Arrival and during the berth refusal countdown: each line appears once on the client.
+
+Try to break it:
+- [ ] One dead, the other blacks out and quits: one death bill for the quitter, not two.
+- [ ] Refusal plus everyone dead, in both orders: returned to sender once.
+- [ ] Quit while hull-towed, while latched at the depot, during the taxi, and during the CREW LOST card.
+- [ ] Lone Crew Policy, then quit: the bill should not be less than dying again.
+- [ ] Load the same company twice after a quit: charged once.
+
 ## V5: look and sound
 
 **Must (art-director brief first):** frost (Warmth), narrowing grey (Air) and red flash (Health) screen edges under 30;

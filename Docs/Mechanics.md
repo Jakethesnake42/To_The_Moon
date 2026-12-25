@@ -214,6 +214,7 @@ Status: Built, needs playtest. Plan: `Docs/RefuelPayout_Plan.md`. Numbers: `Docs
 - Bonuses (not ledger lines): By the book +150 (every check on the list Done, five on a cargo run, six with SEAT BELTS, launched before the launch slot ran out); Quick turnaround (every crate delivered intact and on time, signed with enough time left, amount from `FDeliveryFees`).
 - Net = pay + bonuses - all fees. It can be negative ("NET LOSS", red).
 - Rating by net / best possible net, where best possible net = full delivery pay minus a full-fill fuel bill (3100 - 600 = 2500). EXEMPLARY at 0.85 or more with no crate lost, forfeited, undelivered or smashed, no passenger left behind and no bag lost. ADEQUATE at 0.25 or more. SEE ME below that or when net is negative. If the best possible net is 0 or less the rating is ADEQUATE unless net is negative. Gibby's line is chosen once per mission (same on every machine).
+- Crew deaths add fee lines and can end in TOTAL LOSS, which pays nothing (see "Crew vitals", "Deaths and money").
 - The results screen (`URunResultsWidget`, built in code, no asset): shown on every machine while the phase is Payout or Complete and a summary exists (late joiners too). Opens on a one-glance summary (18 Dec 2026, Jake's ask): header line (contract, run, time), the net in big type with the stamp beside it (slam sound), a meter of this run against the best possible net, Gibby's line, tally tiles (cargo and passenger pips, hull, fuel spilled, checks skipped; only the ones the run had), the PAY + BONUS - FEES line and the three biggest fee categories. A FULL STATEMENT button (local to each player) flips to the full statement: crew, crate table, passenger manifest, bonuses, ship's record (pre-flight, fuel, hull), fees grouped by category, net. Layout: `Docs/RefuelPayout_Plan.md` section 12. Changed in code only, not yet compiled or seen in PIE. UI-only input with the mouse on; Esc does not close it. Only the host sees an enabled CONTINUE.
 - Next run: the host's CONTINUE (`ServerRequestNextRun`) must come from the host's own controller. It finishes Payout, finalises the summary and starts a new mission of the same run type next tick. `NextRun` (console, not in Shipping) works from any player. A second press while it is queued is refused.
 - HUD fallback line: `Payout: pay 3,100 | bonus 150 | fees 750 | NET 2,500 | EXEMPLARY | final`.
@@ -236,7 +237,7 @@ What the player sees: the money from each run now carries over. The results scre
 
 Rules:
 - **One company per host.** The server loads the most recently saved company slot (3 slots, `TTM_Company_1` to `_3`) when the game state starts. With none on disk it makes "Gopher Spacelines Franchise #0042" in the first free slot with a bank of 1,000 (`StartingBalance`). Clients never read or write a save: they play on the host's company and see it through replication. A client who hosts later uses their own saves.
-- **Paid once per run.** When the run summary is first built (Payout starts) the server records the opening bank and applies the statement: closing = opening + net - Easy Credit + written off. The save is written at once. A later rebuild of the same summary (a late fee, `MissionJump`, a second build) is applied against the same opening, so the bank moves to the new closing and never pays twice; a rebuild that changes nothing writes nothing. MissionStart (next run, restart, jump) closes the statement and clears the ledger. A run quit before Payout banks nothing.
+- **Paid once per run.** When the run summary is first built (Payout starts) the server records the opening bank and applies the statement: closing = opening + net - Easy Credit + written off. The save is written at once. A later rebuild of the same summary (a late fee, `MissionJump`, a second build) is applied against the same opening, so the bank moves to the new closing and never pays twice; a rebuild that changes nothing writes nothing. MissionStart (next run, restart, jump) closes the statement and clears the ledger. A run quit before lift-off banks nothing; quit after lift-off, it is billed on the next load as an abandoned flight (see "Crew vitals", "Deaths and money").
 - **Gibby's Easy Credit.** If opening + net is below 0, interest of 10% of the debt (at least 50) is taken, on every statement while in debt, even a profitable one that leaves the bank negative.
 - **The floor.** A statement never closes below -2,500 (a crew) or -2,000 (a crew of one: the statement lists 1 name). The rest is "Forgiven" (written off, counted on the company's Easy Credit totals).
 - **CREDIT HOLD** (`bCreditHold`) while the bank is below 0. R1 only shows it; team purchases (R2) will read it.
@@ -258,7 +259,7 @@ Code: `Company/CompanyTypes.h` (`FCompanyTuning`, `FCompanyData`, `FCompanyRunLe
   - Every later change tries the save again; if none succeeds, quitting loses the unsaved runs.
   - A `CompanyNew` whose write fails keeps the new company active.
 - **The widget reads the client's own `FCompanyTuning` defaults** (`GetTuning()`) for the Easy Credit wording, so a server-side change to the tuning shows wrong numbers on clients. The numbers on the rows come from the replicated ledger.
-- **The save has `SaveVersion = 1` but nothing migrates it yet.**
+- **`SaveVersion` is 2** (stage 17 V4); nothing reads it. A version 1 save loads with no pending flight.
 
 Playtest checklist: `Docs/RewardLoop_Plan.md`, "R1 playtest checklist".
 
@@ -1303,8 +1304,8 @@ Status: **Built, needs playtest** (reviewed by reading at 180334b, 24 Dec 2026; 
 - **The pack's turn is fixed,** measured idle, walking and floating. Poses with another torso twist would leave the nozzles off line.
 - **A second player joining or leaving the valve** restarts its ticks.
 
-## Crew vitals (stage 17 V1, V2 and V3)
-Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by reading at 5aa8c5c, 24 Dec 2026; V3 reviewed by reading at 2bd56ef, 25 Dec 2026, before any Editor build or headless run. Reported headless results for V2: vitals 67 checks pass, crewbody passes at 0, 100 and 200 ms, jets and valve pass; the 2P editor test was running at review time). Spec and checklists: `Docs/Vitals_Plan.md`. All numbers are PLACEHOLDER in `FCrewVitalsTuning` (not in `Data/`). Air or Warmth at 0 blacks you out; blackout and death are under "Blackout, revive, death" below.
+## Crew vitals (stage 17 V1 to V4)
+Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by reading at 5aa8c5c, 24 Dec 2026; V3 reviewed by reading at 2bd56ef, 25 Dec 2026, before any Editor build or headless run; V4 money reviewed by reading at b1f5811, 25 Dec 2026, reported headless: vitals 132/132, crewbody passes, no editor round yet. Reported headless results for V2: vitals 67 checks pass, crewbody passes at 0, 100 and 200 ms, jets and valve pass; the 2P editor test was running at review time). Spec and checklists: `Docs/Vitals_Plan.md`. All numbers are PLACEHOLDER in `FCrewVitalsTuning` (not in `Data/`). Air or Warmth at 0 blacks you out; blackout and death are under "Blackout, revive, death" below.
 
 - **Who.** Every crew member has Air, Warmth and Health (0-100), and a suit air tank while suited. Passengers have none. Nothing hurts Health yet except debug; it comes back 1 a second after 10 s without a hit.
 - **Good air** refills Air (20 a second) and Warmth (10 a second). The suit tank is not used.
@@ -1324,7 +1325,7 @@ Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by readin
 - **Blackout.** Air or Warmth at 0 while drains are on: 15 s clock. Your Use hold stops, you drop what you hold, let go of a passenger, a carried or towed crewmate, a grab handle and a rail, leave your seat and go limp. Your screen goes 90 % black with `BLACKED OUT 0:12` and you cannot move, look, grab, use or throw. Outside you stay clipped or towed; a cork stays a cork.
 - **Clock stops** while you are carried, towed, on the life ring, cranked or in the arrival reel-in, for 30 s in all per blackout; then it runs anyway.
 - **Waking.** Air and Warmth both 25: 2 s to get up, then 3 s woozy (walk, jets and puffs at half, no jump; Air and Warmth cannot fall under 1). Good air does it, as does the Gopher Recovery Tug, the ship reaching Docked (drains off) or a spare air canister. No self-rescue.
-- **Death.** The clock reaching 0, or Health 0 from any state. The body stays limp; your camera looks down on it with `You are deceased. Gibby is sorry for your loss.` for 2 s, then you spectate (see "Spectating" below). The server records name, cause, time, place and whether the body is in the ship. No money yet.
+- **Death.** The clock reaching 0, or Health 0 from any state. The body stays limp; your camera looks down on it with `You are deceased. Gibby is sorry for your loss.` for 2 s, then you spectate (see "Spectating" below). The server records name, cause, time, place and whether the body is in the ship. The money is under "Deaths and money" below.
 - **Limp body.** Lies down on a cosmetic ragdoll, slides with ship jolts and the people pull; floats limp outside.
 - **Carry.** Empty hands, inside, aim at a limp crewmate within reach and press RMB: over the shoulder, carrier at half speed, no jump. RMB tap sets down; hold and release tosses. Waking sets you down. At the rear door plane the body is set down inside.
 - **Spare air.** SPARE AIR rack with two canisters (hold, starboard wall; not yet placed in the committed maps). Hold a full one, aim at a blacked-out crewmate within 2 m, hold E 2 s: Air and Warmth to at least 50, suit tank +50. Refilled only at `MissionStart`; 50 if lost overboard. Refuses a conscious or dead crewmate and passengers.
@@ -1340,7 +1341,7 @@ Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by readin
 - **Spectator controls.** LMB next, RMB back, Space swaps EYES and SHOULDER, E pings (a marker at the aim point of the person you watch, up to 20 m, 3 s, one every 3 s, no sound yet). A spectator sees no vitals row, wrist strip or prompts, and cannot use anything.
 - **The dead list.** Kept by player id (by name if there is no id). Rejoining while on it makes you a spectator with no pawn. New players join alive. The living see a CREW DOWN line on the pilot panel.
 - **The all-dead end.** When a death leaves nobody alive in a running mission, the ship calms and 3 s later the mission jumps to Payout: a 3 s CREW LOST card, then results with a TOTAL LOSS stamp, rating SEE ME. In flight and not docked, the ship is towed. On the pad or docked there is no tow. Joining during the 3 s does not cancel it.
-- **Money until V4.** No contract pay and all fares refunded. Before the cargo unload in flight, bags and passengers are also billed as returned to sender, plus the tow line. Hazard pay and bonuses already earned still count.
+- **Money.** See "Deaths and money" below.
 - **Gibby's Lone Crew Policy.** With one player connected, the first death of the mission puts you back in your body in the crew quarters after the 2 s: Air 25, Warmth 25, Health 50, woozy 3 s, no suit. The second death is the all-dead end.
 - **Last leaver.** If the last living player leaves while dead players are still connected, before Payout, the all-dead end starts after 3 s as for a death. The results add "<Name>: the last one out didn't turn off the lights." and the leaver does not count as reporting for duty. Anyone joining during the end or its Payout spectates until MissionStart. A dead player can't restart themselves (`PlayerCanRestart`).
 - **Lone Crew Policy adrift** bills the normal crew tow fee, with no rescue bonus. The PA line is "[Gibby] Gibby's Lone Crew Policy has been applied. Please try harder." A debug `Revive` during the 3 s wait cancels the end. A berth refusal plus an all-dead end bills returned-to-sender once and reads "Refused at the berth".
@@ -1350,16 +1351,37 @@ Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by readin
 - **Debug (not in Shipping).** `DeadList`, `CrewLostNow`, `Spectate [next|back|ping|list]`, `Revive <player>` (also brings a spectator back).
 - **Code:** `Vitals/CrewSpectate`, `Vitals/SpectateViewBridge`, `Physics/RemoteEyeView`, `Physics/SpectatorRelevancy`, `Vitals/CrewVitalsRecords`, `ToTheMoonGameMode`, `ToTheMoonPlayerState` (`bCrewDead`), `ToTheMoonCameraManager`, `ToTheMoonHUD`, `Payout/PayoutComponent`, `Payout/RunResultsWidget`, `Vitals/VitalsTest.cpp`.
 
+### Deaths and money (stage 17 V4)
+Numbers: `Data/Milestone5_Vitals.csv`, kept in step with the `FPayoutTuning` defaults (not imported at run time). Rules: `Docs/Economy.md`, "Vitals and death: the money".
+
+- **A death** bills "Crew replacement and paperwork: <Name>" 250, plus "Body not recovered: <Name>" 150 if the body is not aboard (or the player left mid-nap). The last leaver bills both. Revives are free.
+- **Lone Crew Policy** bills one line of 500 instead, plus the crew tow if you died adrift.
+- **Where it shows.** Under "Accidents and recovery" (the old "Airlock and recovery", which now also holds "Towed in: out of fuel"). The lines are taken when the statement is first built, so a body carried in during Payout changes nothing.
+- **EXEMPLARY** is blocked by any death.
+- **TOTAL LOSS** pays no contract pay, fares, hazard pay or bonuses, and skips the emergency fuel top-up. It bills the ledger, the death lines, undelivered crates, bags and passengers (wherever the ship is, once per mission), and in flight and not docked the 4,500 tow in place of repairs.
+- **A body pays no rescue bonus.** A blacked-out crew member hauled in still does.
+- **Abandoned flight.** From the off-block until Payout the host's save holds a bill: the ledger so far, the 4,500 tow if in flight, returned-to-sender bags and passengers, and 400 per connected player. It is refreshed at each phase change. If the host quits or crashes, the next load of that company charges it (debt floor applies, not a completed run) with a `[Company] Abandoned flight` notice. A client quitting writes nothing. Not written in PIE, editor or headless runs unless `ttm.Company.AbandonedFlightInEditor 1`.
+- **Save.** `SaveVersion` 2 adds the pending flight; a version 1 save loads with none.
+- **Co-op split.** Server only; clients see the replicated statement and company.
+- **Code:** `Payout/PayoutComponent` (`BuildCrewFeeLines`), `Payout/PayoutTypes.h`, `Company/CompanyComponent`, `Company/CompanyTypes.h`, `Company/TTMCompanySave.h`, `Docking/DockingControlComponent` (`ServerBillReturnedToSender`), `Refuel/RefuelComponent`, `EVA/OutsideStateComponent` (`ServerRescued`), `Vitals/CrewSpectate`.
+
 ### Crew vitals known limits and open issues (reviewer-qa, reading only)
+V4 (25 Dec 2026, at b1f5811):
+- **The abandoned-flight bill leaves out crates** not yet billed, so quitting a cargo run is cheaper than losing the crew.
+- **It leaves out the tow after a hull-zero tow,** and adds a tow after the ship has latched at the depot.
+- **It ignores deaths already recorded** (the 500 Lone Crew line, dead players who left).
+- **A blacked-out last player who quits is billed twice** (800) and gets two result lines.
+- **TOTAL LOSS statement:** a stowaway line still reads "(bonus)" though none is paid.
+
 V3 (25 Dec 2026): the six review findings (stuck dead, double billing, self-restart, quit-and-rejoin, Lone Crew free ride, Revive in the wait) are fixed in 368bddd and checked in 2P/3P PIE. Still open:
 - No sound for the heckle ping yet. The rejoin match falls back to the player's name when the net id differs (a name clash is possible).
-- Money items for V4: an all-dead run on the pad still bills the emergency fuel top-up, and "By the book" is still paid on TOTAL LOSS.
+- The two V3 money items (pad fuel top-up, "By the book" on TOTAL LOSS) are fixed in V4.
 
 Open from V2 (24 Dec 2026):
 - The other V2 limits listed before (early tug wake, carrier sitting down, carrier leading a passenger, immediate tug pickup) are fixed, and so are the four V1 limits (1e85d7f).
 
 ## Planned: vitals, death, rough-housing and side gigs (milestone 5, stages 17-21)
-Status: **Planned (19 Dec 2026). Stage 17 V1, V2 and V3 are built (see "Crew vitals"); the rest is not.** Replaces the old stages 17-20 (side gigs with catches, prank charges, the Gibby Hotline). Specs: `Docs/Vitals_Plan.md` (17), `Docs/SideGigs_Plan.md` (18-21), summary in `Docs/MissionFlow_Plan.md` section 11.
+Status: **Planned (19 Dec 2026). Stage 17 V1 to V4 are built (see "Crew vitals"); the rest is not.** Replaces the old stages 17-20 (side gigs with catches, prank charges, the Gibby Hotline). Specs: `Docs/Vitals_Plan.md` (17), `Docs/SideGigs_Plan.md` (18-21), summary in `Docs/MissionFlow_Plan.md` section 11.
 
 - **Vitals (17):** Air, Warmth, Health per crew member (server, values owner-only). Outside unsuited, a vented hold and a holed room drain them; the suit tank lasts 4 min. Air or Warmth at 0: a 15 s blackout a crewmate can revive (carry to air, reel, tow, spare air canister); then death. Health 0 kills at once. Dead players spectate the living until the mission ends; all crew dead ends the mission (towed, TOTAL LOSS).
 - **Rough-housing (18):** thrown props knock out crew, passengers and stowaways for 1-3 s (ragdoll, 4 s immunity); a crewmate's tether can be unhooked (1.5 s, the victim can brace).
