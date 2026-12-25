@@ -1363,6 +1363,18 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
       - 3 m outside the door refused, 3 m inside allowed.
 - **F6e-3. The look and sound (Should).** art-director brief, pipeline-artist backpack, VFX and sounds; editor-operator
   hooks them up. Until then the nozzles are invisible and the HUD carries it.
+  - **F6e-3 gameplay side, as built (gameplay-coder, 24 Dec 2026; not built yet).** Brief: `Docs/Art/Brief_F6e_GibbyJets.md`.
+    - `UEvaJetsFXComponent` (`EVA/EvaJetsFXComponent.h`) on every character. Cosmetic, every machine but a dedicated server, nothing replicated. It reads `TTMEvaPhysicsBridge::GetJets` (mask, sputter) and `GetJetCues` (the counters; the first look only learns them, so a late joiner hears no old cues).
+    - **VFX:** one `NS_GibbyJet` per backpack `Jet_*` socket, made on first fire and kept for the suit (8 a suit at most). Active while its bits fire; `User.Thin` = 1 while sputtering, and each pulse re-activates it (the onset burst). `NS_GibbyJetCutOut` once at `Jet_Down_L` / `_R`. The wearer doesn't see the nozzles behind them; the `Jet_Fwd` pair stays visible.
+    - **Sound:** one `SFX_JetFwipLoop` a suit (+3 dB and +5 % pitch per extra direction; none while sputtering). On a direction starting, a random `SFX_JetFwipStart` take, or `SFX_JetSputter` on a sputter pulse (one per 60 ms at most). Also `SFX_JetCutOut`, `SFX_JetHoldOn` / `Off` (none on the cut-out frame, where the hold goes off too), `SFX_JetLowBeep`, and `SFX_JetEmptyClick` for the wearer only.
+      - The wearer hears their own jets 2D at -6 dB, low-passed at 3 kHz, and the beep and dings 2D.
+      - Others hear everything 3D on the sound's attenuation, with the beep and dings at 0.4 volume.
+      - All of it is tunable on the component.
+    - **Valve:** BeginPlay swaps in `SM_JetValve_Base` and `SM_JetValve_Knob` (on the `Knob` socket) when they are imported, and hides the floating label.
+      - Sounds: `SFX_ValveHissLoop` while anyone holds it (every machine). `SFX_ValveDialTick` every `ValveRefillSeconds` / 10 held, timed locally rather than from the tank.
+      - `SFX_FullDing` when a tank fills, multicast from the server (unreliable).
+      - **[Claude, 24 Dec 2026]** The ticks follow hold time, not the tank, so other players hear them without the tank being replicated finely.
+    - The suit locker's refill has no ding yet (the brief's "Full" row also names it); it can reuse the valve's multicast pattern.
 
 ### Test checklist (2-player PIE, listen server + 1 client; the client is the spacewalker unless it says otherwise)
 
