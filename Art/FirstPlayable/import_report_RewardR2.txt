@@ -1,7 +1,7 @@
-SM_Decor_Bobblehead_Body: size 8 x 8 x 10 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Head @(0.0, -0.0, 7.2) rot(P 0, Y 0, R -0) scale 1->1', 'Sign @(1.1, 3.0, 9.9) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Decor_Bobblehead_Body: size 8 x 11 x 9 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Head @(0.0, -0.0, 7.2) rot(P 0, Y 0, R -0) scale 1->1', 'Sign @(0.8, 4.2, 8.6) rot(P 0, Y 0, R -0) scale 1->1']
 SM_Decor_Bobblehead_Head: size 8 x 6 x 8 cm, slots 1 (MI_Palette), collision prims 0
 SM_Decor_LavaBlob: size 2 x 4 x 3 cm, slots 1 (MI_Palette_Sign), collision prims 0
-SM_Decor_LavaLamp: size 14 x 22 x 48 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Blob_0 @(11.5, 3.0, 16.0) rot(P 0, Y 35, R -0) scale 1->1', 'Blob_1 @(12.3, -1.4, 24.0) rot(P -0, Y -15, R -0) scale 1->1', 'Blob_2 @(10.6, -2.8, 30.0) rot(P -0, Y -40, R -0) scale 1->1', 'Sign @(14.2, -6.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Decor_LavaLamp: size 14 x 22 x 48 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Blob_0 @(11.5, 1.6, 17.0) rot(P 0, Y 20, R -0) scale 1->1', 'Blob_1 @(11.6, -0.9, 23.0) rot(P -0, Y -12, R -0) scale 1->1', 'Blob_2 @(10.5, -1.5, 29.0) rot(P -0, Y -25, R -0) scale 1->1', 'Sign @(14.2, -6.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1']
 SM_FitOut_Sign: size 1 x 12 x 20 cm, slots 1 (MI_Palette), collision prims 0
 SM_GateLever_Handle: size 6 x 7 x 58 cm, slots 1 (MI_Palette), collision prims 0
 SM_GateLever_Lamp_On: size 1 x 6 x 6 cm, slots 1 (MI_Palette_Lamp), collision prims 0
@@ -9,7 +9,7 @@ SM_GateLever_Post: size 31 x 44 x 147 cm, slots 1 (MI_Palette), collision prims 
 SM_GateShutter: size 31 x 312 x 281 cm, slots 1 (MI_Palette), collision prims 3, sockets ['Sign @(1.2, -0.0, 131.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_00 @(0.0, -0.0, 6.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_01 @(0.0, -0.0, 18.7) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_02 @(0.0, -0.0, 31.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_03 @(0.0, -0.0, 43.7) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_04 @(0.0, -0.0, 56.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_05 @(0.0, -0.0, 68.7) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_06 @(0.0, -0.0, 81.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_07 @(0.0, -0.0, 93.7) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_08 @(0.0, -0.0, 106.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_09 @(0.0, -0.0, 118.7) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_10 @(0.0, -0.0, 131.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_11 @(0.0, -0.0, 143.7) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_12 @(0.0, -0.0, 156.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_13 @(0.0, -0.0, 168.7) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_14 @(0.0, -0.0, 181.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_15 @(0.0, -0.0, 193.7) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_16 @(0.0, -0.0, 206.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_17 @(0.0, -0.0, 218.7) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_18 @(0.0, -0.0, 231.2) rot(P 0, Y 0, R -0) scale 1->1', 'Slat_19 @(0.0, -0.0, 243.7) rot(P 0, Y 0, R -0) scale 1->1']
 SM_GateShutter_Sign: size 2 x 120 x 40 cm, slots 1 (MI_Palette), collision prims 0
 SM_GateShutter_Slat: size 2 x 300 x 13 cm, slots 1 (MI_Palette), collision prims 0
-SM_GateShutter_SlatPatch: size 2 x 300 x 17 cm, slots 1 (MI_Palette), collision prims 0
+SM_GateShutter_SlatPatch: size 2 x 300 x 18 cm, slots 1 (MI_Palette), collision prims 0
 SM_WishBook_Book: size 36 x 48 x 13 cm, slots 1 (MI_Palette), collision prims 0
 SM_WishBook_Capsule: size 18 x 10 x 11 cm, slots 1 (MI_Palette), collision prims 0
 SM_WishBook_Lectern: size 58 x 75 x 168 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Book @(-20.2, -0.0, 103.7) rot(P -15, Y 0, R -0) scale 1->1', 'Use @(-18.6, -0.0, 109.5) rot(P -15, Y 0, R -0) scale 1->1']
