@@ -1123,7 +1123,8 @@ Shift/Ctrl]. (wrist strip `HOLD`, a two-note "ding-ding").
 
 **4. Refilling (Must).**
 - **The suit locker** (cabin, bulkhead A): suited, hold Use 4 s, "Refill your Gibby Jets": full. When vitals (stage 17,
-  `Docs/Vitals_Plan.md`) are built its "Top up your air" hold refills both in the one hold (10 s).
+  `Docs/Vitals_Plan.md`) are built the same 4 s hold refills both tanks ("Refill your suit"; settled in Vitals V1,
+  [Claude, 24 Dec 2026]: the old 10 s "Top up your air" is dropped).
 - **The JET TOP-UP valve** (new, on the hold's port wall by the rear-door CYCLE panel, within reach of both D-rings): a
   60s brass hose bib with a dial. Hold Use: 0 to 100 % in 6 s (any fraction counts). It works in a vented hold, so a
   spacewalker refuels without cycling in. You must be inside the hold (behind the rear door plane): pull yourself in on
