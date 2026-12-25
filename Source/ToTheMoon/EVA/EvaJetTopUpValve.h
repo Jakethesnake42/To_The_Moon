@@ -114,6 +114,9 @@ private:
 	float HeldSoundSeconds = 0.0f;
 	int32 DialTicksPlayed = 0;
 
+	/** The sound side's last pressed state (the hiss starts and the clock resets on the first holder only). */
+	bool bValveSoundPressed = false;
+
 	/** Server: the players holding it, with the gas not yet sent (percent) and the time to the next flush. */
 	struct FValveFill
 	{

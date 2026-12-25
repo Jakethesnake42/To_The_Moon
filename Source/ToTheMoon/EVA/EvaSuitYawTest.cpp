@@ -1,11 +1,15 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
-// Headless check (not in Shipping): ttm.EvaSuitYawTest [quit] on the listen host's pawn. Suits the pawn, then for 3 s
-// (pose ticking even without a renderer) logs each suit part's world rotation against the actor's, the skeleton socket it
-// hangs on (bone, the socket's own rotation) and that bone's rotation. Wants the backpack's yaw within 3 deg of the
-// actor's (F6e-3 round 2: the pack sat 22 deg off). Logs SUITYAW lines. Tools/Tests/eva/suit_yaw_headless.sh.
+// Headless check (not in Shipping): ttm.EvaSuitYawTest [quit] on the listen host's pawn. Suits the pawn (pose ticking
+// even without a renderer), stands 3 s, then walks forward 4 s. Logs each suit part's world rotation against the actor's,
+// the skeleton socket it hangs on and that bone's facing, and the pack's sockets in the actor's frame (information: the
+// pack sits flush on the animated torso, which is twisted 0 to 33 deg). Asserts the jet plumes instead: every nozzle's FX
+// component (UEvaJetsFXComponent) aims within 3 deg of its design direction in the actor's frame, standing and walking.
+// Logs SUITYAW lines. Tools/Tests/eva/suit_yaw_headless.sh.
 
+#include "EVA/EvaJetsFXComponent.h"
 #include "EVA/EvaSuitComponent.h"
+#include "NiagaraComponent.h"
 #include "EVA/EvaTypes.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -20,8 +24,12 @@
 
 namespace TTMEvaSuitYawTestLocal
 {
-	/** The backpack's yaw must match the actor's this closely (deg). */
+	/** Each nozzle plume must aim this close to its design direction in the actor's frame (deg). */
 	constexpr float SuitYawTestToleranceDeg = 3.0f;
+
+	/** Standing, then walking forward (s from the first sample). */
+	constexpr double SuitYawTestStandSeconds = 3.0;
+	constexpr double SuitYawTestWalkSeconds = 4.0;
 
 	struct FSuitYawTestRun
 	{
@@ -31,8 +39,16 @@ namespace TTMEvaSuitYawTestLocal
 		int32 Stage = 0;
 		double StageAt = 0.0;
 		int32 Samples = 0;
-		float WorstPackYaw = 0.0f;
 		float NextLogAt = 0.0f;
+		bool bNozzlesMade = false;
+		int32 NozzleCount = 0;
+		/** [0] standing, [1] walking: the pack's yaw range against the actor, the worst plume aim error. */
+		float PackYawMin[2] = { 999.0f, 999.0f };
+		float PackYawMax[2] = { -999.0f, -999.0f };
+		float WorstAim[2] = { 0.0f, 0.0f };
+		FString WorstAimWhat[2];
+		FVector WalkFrom = FVector::ZeroVector;
+		bool bWalking = false;
 
 		static TUniquePtr<FSuitYawTestRun>& Active()
 		{
@@ -132,6 +148,51 @@ namespace TTMEvaSuitYawTestLocal
 				{
 					return true;
 				}
+				const double Elapsed = Now - StageAt - 1.0;
+				const int32 Phase = Elapsed < SuitYawTestStandSeconds ? 0 : 1;
+				if (Phase == 1)
+				{
+					if (!bWalking)
+					{
+						bWalking = true;
+						WalkFrom = Character->GetActorLocation();
+						UE_LOG(LogEVA, Display, TEXT("SUITYAW walking forward from %s"), *WalkFrom.ToCompactString());
+					}
+					Character->AddMovementInput(Character->GetActorForwardVector(), 1.0f);
+				}
+				// The plumes: made once (inactive), aimed by the component's own tick
+				UEvaJetsFXComponent* FX = UEvaJetsFXComponent::Get(Character);
+				if (!bNozzlesMade)
+				{
+					bNozzlesMade = true;
+					NozzleCount = FX ? FX->EnsureAllNozzles() : 0;
+					UE_LOG(LogEVA, Display, TEXT("SUITYAW %d of %d nozzle FX components made"), NozzleCount, TTMEvaJetNozzle::SocketCount);
+					if (NozzleCount < TTMEvaJetNozzle::SocketCount)
+					{
+						return Finish(false, FString::Printf(TEXT("only %d of %d nozzle FX components (NS_GibbyJet or the Jet_* sockets missing?)"),
+							NozzleCount, TTMEvaJetNozzle::SocketCount));
+					}
+					return true;
+				}
+				const FTransform ActorNow = Character->GetActorTransform();
+				for (int32 i = 0; i < TTMEvaJetNozzle::SocketCount; ++i)
+				{
+					const UNiagaraComponent* Nozzle = FX ? FX->GetNozzleComponent(i) : nullptr;
+					FRotator Design;
+					if (!Nozzle || !UEvaJetsFXComponent::GetNozzleDesignRotation(i, Design))
+					{
+						continue;
+					}
+					const FVector Want = Design.Vector();
+					const FVector Got = ActorNow.InverseTransformVectorNoScale(Nozzle->GetComponentQuat().GetAxisX());
+					const float Error = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Want, Got.GetSafeNormal()), -1.0, 1.0)));
+					if (Error > WorstAim[Phase])
+					{
+						WorstAim[Phase] = Error;
+						WorstAimWhat[Phase] = FString::Printf(TEXT("%s aims %s, wants %s"), TTMEvaJetNozzle::Sockets[i].Name,
+							*Got.Rotation().ToCompactString(), *Design.ToCompactString());
+					}
+				}
 				const UStaticMeshComponent* Pack = nullptr;
 				TArray<FString> Lines;
 				TInlineComponentArray<UStaticMeshComponent*> Parts(Character);
@@ -146,7 +207,8 @@ namespace TTMEvaSuitYawTestLocal
 					if (Part->GetName() == TEXT("EvaBackpack"))
 					{
 						Pack = Part;
-						WorstPackYaw = FMath::Max(WorstPackYaw, FMath::Abs(YawOff));
+						PackYawMin[Phase] = FMath::Min(PackYawMin[Phase], YawOff);
+						PackYawMax[Phase] = FMath::Max(PackYawMax[Phase], YawOff);
 					}
 				}
 				++Samples;
@@ -177,7 +239,7 @@ namespace TTMEvaSuitYawTestLocal
 				{
 					return Finish(false, TEXT("no EvaBackpack part (SM_Suit_Backpack not imported?)"));
 				}
-				if (Now - StageAt < 4.0)
+				if (Elapsed < SuitYawTestStandSeconds + SuitYawTestWalkSeconds)
 				{
 					return true;
 				}
@@ -210,19 +272,17 @@ namespace TTMEvaSuitYawTestLocal
 					if (Name == TEXT("Jet_Aft_L")) { AftL = DirYaw; }
 					if (Name == TEXT("Jet_Aft_R")) { AftR = DirYaw; }
 				}
-				// Mirrored pairs: their yaws sum to 0 (forward pair) or 360 (aft pair, about 180 each)
-				const float FwdMirror = FMath::Abs(FRotator::NormalizeAxis(FwdL + FwdR));
-				const float AftMirror = FMath::Abs(FRotator::NormalizeAxis(AftL + AftR));
-				UE_LOG(LogEVA, Display, TEXT("SUITYAW nozzle mirror: Fwd L %+.1f R %+.1f (off %.1f) | Aft L %+.1f R %+.1f (off %.1f)"),
-					FwdL, FwdR, FwdMirror, AftL, AftR, AftMirror);
-				if (FwdMirror > 2.0f * SuitYawTestToleranceDeg || AftMirror > 2.0f * SuitYawTestToleranceDeg)
-				{
-					return Finish(false, FString::Printf(TEXT("the nozzle pairs are not mirrored about the facing (Fwd off %.1f, Aft off %.1f deg; backpack yaw %.1f)"),
-						FwdMirror, AftMirror, WorstPackYaw));
-				}
-				return Finish(WorstPackYaw <= SuitYawTestToleranceDeg,
-					FString::Printf(TEXT("backpack yaw off the actor by %.1f deg at worst over %d frames (want <= %.0f)"), WorstPackYaw,
-						Samples, SuitYawTestToleranceDeg));
+				// The sockets (the pack's own twist, information): mirrored pairs would sum to 0 / 360
+				UE_LOG(LogEVA, Display, TEXT("SUITYAW pack sockets (torso twist, info): Fwd L %+.1f R %+.1f | Aft L %+.1f R %+.1f"),
+					FwdL, FwdR, AftL, AftR);
+				const float Walked = static_cast<float>(FVector::Dist2D(WalkFrom, Character->GetActorLocation()));
+				UE_LOG(LogEVA, Display, TEXT("SUITYAW pack yaw vs actor (info): standing %+.1f to %+.1f, walking %+.1f to %+.1f (walked %.0f cm)"),
+					PackYawMin[0], PackYawMax[0], PackYawMin[1], PackYawMax[1], Walked);
+				UE_LOG(LogEVA, Display, TEXT("SUITYAW plume aim worst: standing %.2f deg (%s) | walking %.2f deg (%s)"),
+					WorstAim[0], *WorstAimWhat[0], WorstAim[1], *WorstAimWhat[1]);
+				const bool bPass = WorstAim[0] <= SuitYawTestToleranceDeg && WorstAim[1] <= SuitYawTestToleranceDeg && Walked > 100.0f;
+				return Finish(bPass, FString::Printf(TEXT("%d nozzle plumes aim within %.2f deg standing, %.2f deg walking (%.0f cm) of their design directions over %d frames (want <= %.0f, walked > 100 cm)"),
+					NozzleCount, WorstAim[0], WorstAim[1], Walked, Samples, SuitYawTestToleranceDeg));
 			}
 			default:
 				return false;

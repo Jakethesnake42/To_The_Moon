@@ -109,6 +109,7 @@ void AEvaJetTopUpValve::BeginPlay()
 	// A late joiner: someone was already holding it (the PressedCount OnRep came before the sounds were loaded)
 	if (IsPressed())
 	{
+		bValveSoundPressed = false;
 		OnPressedChanged();
 	}
 }
@@ -162,8 +163,10 @@ void AEvaJetTopUpValve::OnPressedChanged()
 	{
 		return;
 	}
-	if (IsPressed())
+	const bool bPressed = IsPressed();
+	if (bPressed && !bValveSoundPressed)
 	{
+		// The first holder: a fresh dial clock (a second holder joining or leaving keeps it)
 		HeldSoundSeconds = 0.0f;
 		DialTicksPlayed = 0;
 		if (!HissAudio && HissSound)
@@ -172,17 +175,19 @@ void AEvaJetTopUpValve::OnPressedChanged()
 				EAttachLocation::SnapToTarget, /*bStopWhenAttachedToDestroyed*/ true, 1.0f, 1.0f, 0.0f, nullptr, nullptr,
 				/*bAutoDestroy*/ false);
 		}
-		else if (HissAudio && !HissAudio->IsPlaying())
+		else if (HissAudio)
 		{
+			// Always from the top: a re-press inside the last hold's fade-out would otherwise stay silent
 			HissAudio->Play();
 		}
 		// The dial ticks are timed in Tick (clients too)
 		SetActorTickEnabled(true);
 	}
-	else if (HissAudio)
+	else if (!bPressed && bValveSoundPressed && HissAudio)
 	{
 		HissAudio->FadeOut(TTMEvaValveLocal::EvaValveHissFadeSeconds, 0.0f);
 	}
+	bValveSoundPressed = bPressed;
 }
 
 void AEvaJetTopUpValve::UpdateValveSound(float DeltaSeconds)

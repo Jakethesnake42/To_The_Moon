@@ -23,8 +23,10 @@ class UStaticMeshComponent;
  *
  *  - VFX: one NS_GibbyJet component per backpack nozzle socket (TTMEvaJetNozzle::Sockets, made on first use and kept:
  *    at most 8 a suit, 32 with 4 players), active while its bits fire; User.Thin = 1 while sputtering (each pulse is the
- *    system's onset burst). NS_GibbyJetCutOut once at Jet_Down_L / _R on the cut-out. The wearer does not see the nozzles
- *    behind them (owner-no-see), only the forward pair at the edge of the view when braking.
+ *    system's onset burst). Each follows its socket's location but aims in the actor's frame (GetNozzleDesignRotation:
+ *    the thrust is in actor space, and the animated torso under the pack is twisted 0 to 33 deg). NS_GibbyJetCutOut once
+ *    at Jet_Down_L / _R on the cut-out. The wearer sees none of the real nozzles (owner-no-see); braking, they see two
+ *    camera-space puffs wafting past the visor's edges instead (WearerBrakePuff*).
  *  - Sound: one SFX_JetFwipLoop per suit while anything fires (+3 dB and +5 % pitch per extra direction), a fwip on a
  *    direction starting, SFX_JetSputter on each sputter pulse, SFX_JetCutOut, the hold ding-ding, the low beep, and the
  *    empty click (the wearer only). The wearer hears their own jets 2D, quieter and low-passed (through the helmet); the
@@ -55,10 +57,34 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets FX")
 	TSoftObjectPtr<UNiagaraSystem> CutOutSystem;
 
-	/** NS_GibbyJet's User.LifeScale on the wearer's own Jet_Fwd pair (locally controlled only; 1 elsewhere): 1.5 makes
-	 *  the braking puffs last 0.45 s, into the edges of the view. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets FX", meta = (ClampMin = "0.1"))
+	/** The wearer's braking cue (locally controlled only, while the Back bit fires): two NS_GibbyJet puffs in camera
+	 *  space. Offset is the right one's (cm: +X ahead, +Y out, +Z up; the left one mirrors Y), OutYawDeg turns each one
+	 *  out from straight ahead, LifeScale is their User.LifeScale (1.5 = 0.45 s). They sit at the edges of a 90 deg FOV,
+	 *  never over the centre. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets FX|Wearer")
+	FVector WearerBrakePuffOffset = FVector(70.0f, 35.0f, -15.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets FX|Wearer", meta = (ClampMin = "0", ClampMax = "90"))
+	float WearerBrakePuffOutYawDeg = 15.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets FX|Wearer", meta = (ClampMin = "0.1"))
 	float WearerBrakeLifeScale = 1.5f;
+
+	/** A nozzle that stops counts as stopped only after this long (s): an anchored hold hovering at the firing threshold
+	 *  flickers the mask, and that must not restart the plume or repeat the fwip. Not while sputtering (pulses are edges). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets FX", meta = (ClampMin = "0", Units = "Seconds"))
+	float StopHoldOffSeconds = 0.1f;
+
+	/** Socket i of TTMEvaJetNozzle::Sockets: where its gas goes in the actor's frame (L = -Y; Docs/Art/Brief_F6e_GibbyJets.md
+	 *  section 1). Aft yaw -+135, Fwd yaw -+30 pitch -10, Up pitch +90, Down pitch -90. False for a bad index. */
+	static bool GetNozzleDesignRotation(int32 SocketIndex, FRotator& OutActorRelative);
+
+	/** Debug and tests: makes every nozzle's FX component now (inactive) on the current backpack, so their aim can be read
+	 *  without firing. Returns how many exist. */
+	int32 EnsureAllNozzles();
+
+	/** Debug and tests: socket i's FX component, or null before it first fires. */
+	const UNiagaraComponent* GetNozzleComponent(int32 SocketIndex) const;
 
 	/** The wearer's own jets (2D): volume (0.5 = -6 dB) and the helmet's low-pass (Hz). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets FX|Sound", meta = (ClampMin = "0", ClampMax = "2"))
@@ -87,6 +113,9 @@ private:
 	void LoadAssets();
 	void ReleaseAll();
 	void UpdateNozzles(UStaticMeshComponent* Backpack, uint8 Mask, bool bSputter, bool bWearer);
+	UNiagaraComponent* MakeNozzle(UStaticMeshComponent* Backpack, int32 SocketIndex, bool bWearer);
+	void AimNozzles();
+	void UpdateWearerBrakePuffs(bool bFire, bool bSputter, bool bWearer);
 	void UpdateLoop(USceneComponent* Parent, uint8 Mask, bool bSputter, bool bWearer);
 	void UpdateCues(USceneComponent* Parent, UStaticMeshComponent* Backpack, bool bWearer);
 	void PlayCutOutFX(UStaticMeshComponent* Backpack, bool bWearer);
@@ -132,6 +161,13 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> LowBeepSound;
+
+	/** The wearer's two visor puffs (left, right), on the camera. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UNiagaraComponent>> WearerBrakePuffs;
+
+	/** When each of bits 0-5 went off in the raw mask (world s; -1 = on, or not seen off yet). */
+	double BitOffAt[6] = { -1.0, -1.0, -1.0, -1.0, -1.0, -1.0 };
 
 	uint8 LastMask = 0;
 	bool bLastSputter = false;

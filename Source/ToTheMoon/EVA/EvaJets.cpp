@@ -536,8 +536,9 @@ void UToTheMoonCharacterMovementComponent::UpdateEvaJetCues(float DeltaTime)
 			EvaCueBeepLeft = FMath::Max(0.2f, UEvaPhysicsSettings::GetTuning().JetLowBeepSeconds);
 		}
 	}
-	else
+	else if (IsEvaJetsInfinite() || GetEvaJetTankPercent() >= UEvaPhysicsSettings::GetTuning().JetLowPercent)
 	{
+		// Only a refill above Low restarts the clock: a rail grab and let-go (Standby and back) keeps its place
 		EvaCueBeepLeft = 0.0f;
 	}
 

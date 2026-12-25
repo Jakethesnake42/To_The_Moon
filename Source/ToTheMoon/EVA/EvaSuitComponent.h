@@ -134,11 +134,11 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Look")
 	FName BackpackSocketName = TEXT("BackpackSocket");
 
-	/** F6e-3: the backpack's turn on BackpackSocket (deg, about its own up). ABP_Unarmed holds the Manny torso (pelvis to
-	 *  spine_05) about 23 deg left of the actor's facing (21.5 walking, 23 idle and floating), and the jets push in the
-	 *  actor's frame, so the pack is turned back to face the way the crew member does. ttm.EvaSuitYawTest measures it. */
+	/** F6e-3: an extra turn of the backpack on BackpackSocket (deg, about its own up). 0: the pack sits flush on the
+	 *  animated torso, which ABP_Unarmed holds 0 to 33 deg off the actor's facing; the jet plumes aim in the actor's frame
+	 *  instead (UEvaJetsFXComponent), so they need no turn here. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Look")
-	float BackpackSocketYawDeg = -23.0f;
+	float BackpackSocketYawDeg = 0.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Look")
 	FName ChestSocketName = TEXT("ChestSocket");

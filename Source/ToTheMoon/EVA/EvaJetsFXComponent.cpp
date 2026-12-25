@@ -4,6 +4,7 @@
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaTypes.h"
+#include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
@@ -48,11 +49,23 @@ namespace TTMEvaJetsFXLocal
 		return Names;
 	}
 
-	/** The wearer sees only the forward pair (at the edge of the view when braking); the rest are behind them. */
-	bool EvaJetsFXWearerSees(int32 SocketIndex)
+	/** Where each nozzle's gas goes in the actor's frame, by socket name (L = -Y). */
+	struct FEvaJetsFXDesign
 	{
-		return FString(TTMEvaJetNozzle::Sockets[SocketIndex].Name).StartsWith(TEXT("Jet_Fwd"));
-	}
+		const TCHAR* Socket;
+		float Pitch;
+		float Yaw;
+	};
+	constexpr FEvaJetsFXDesign EvaJetsFXDesigns[] = {
+		{ TEXT("Jet_Aft_L"), 0.0f, -135.0f },
+		{ TEXT("Jet_Aft_R"), 0.0f, 135.0f },
+		{ TEXT("Jet_Fwd_L"), -10.0f, -30.0f },
+		{ TEXT("Jet_Fwd_R"), -10.0f, 30.0f },
+		{ TEXT("Jet_Up_L"), 90.0f, 0.0f },
+		{ TEXT("Jet_Up_R"), 90.0f, 0.0f },
+		{ TEXT("Jet_Down_L"), -90.0f, 0.0f },
+		{ TEXT("Jet_Down_R"), -90.0f, 0.0f },
+	};
 
 	/** The system if its package exists (no warning when it is not imported yet), else null. */
 	UNiagaraSystem* EvaJetsFXLoadSystem(const TSoftObjectPtr<UNiagaraSystem>& Asset)
@@ -100,6 +113,93 @@ UEvaJetsFXComponent::UEvaJetsFXComponent()
 UEvaJetsFXComponent* UEvaJetsFXComponent::Get(const AActor* Actor)
 {
 	return Actor ? Actor->FindComponentByClass<UEvaJetsFXComponent>() : nullptr;
+}
+
+bool UEvaJetsFXComponent::GetNozzleDesignRotation(int32 SocketIndex, FRotator& OutActorRelative)
+{
+	if (SocketIndex < 0 || SocketIndex >= TTMEvaJetNozzle::SocketCount)
+	{
+		return false;
+	}
+	const FString Name(TTMEvaJetNozzle::Sockets[SocketIndex].Name);
+	for (const TTMEvaJetsFXLocal::FEvaJetsFXDesign& Design : TTMEvaJetsFXLocal::EvaJetsFXDesigns)
+	{
+		if (Name == Design.Socket)
+		{
+			OutActorRelative = FRotator(Design.Pitch, Design.Yaw, 0.0f);
+			return true;
+		}
+	}
+	return false;
+}
+
+int32 UEvaJetsFXComponent::EnsureAllNozzles()
+{
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	const UEvaSuitComponent* Suit = UEvaSuitComponent::Get(Character);
+	UStaticMeshComponent* Backpack = Suit ? Suit->GetBackpackMesh() : nullptr;
+	if (!Character || !Backpack || !JetSystemLoaded)
+	{
+		return 0;
+	}
+	// Same backpack bookkeeping as the tick
+	UpdateNozzles(Backpack, LastMask, bLastSputter, Character->IsLocallyControlled());
+	int32 Count = 0;
+	for (int32 i = 0; i < TTMEvaJetNozzle::SocketCount; ++i)
+	{
+		if (!Nozzles[i])
+		{
+			Nozzles[i] = MakeNozzle(Backpack, i, Character->IsLocallyControlled());
+		}
+		Count += Nozzles[i] ? 1 : 0;
+	}
+	AimNozzles();
+	return Count;
+}
+
+const UNiagaraComponent* UEvaJetsFXComponent::GetNozzleComponent(int32 SocketIndex) const
+{
+	return Nozzles.IsValidIndex(SocketIndex) ? Nozzles[SocketIndex].Get() : nullptr;
+}
+
+UNiagaraComponent* UEvaJetsFXComponent::MakeNozzle(UStaticMeshComponent* Backpack, int32 SocketIndex, bool bWearer)
+{
+	const TArray<FName>& Sockets = TTMEvaJetsFXLocal::EvaJetsFXSocketNames();
+	// An old backpack without the socket: no plume there
+	if (!Backpack || !JetSystemLoaded || !Sockets.IsValidIndex(SocketIndex) || !Backpack->DoesSocketExist(Sockets[SocketIndex]))
+	{
+		return nullptr;
+	}
+	UNiagaraComponent* Nozzle = UNiagaraFunctionLibrary::SpawnSystemAttached(JetSystemLoaded, Backpack, Sockets[SocketIndex],
+		FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, /*bAutoDestroy*/ false, /*bAutoActivate*/ false);
+	if (!Nozzle)
+	{
+		return nullptr;
+	}
+	// The socket's place, the actor's frame for the aim (AimNozzles, every tick)
+	Nozzle->SetUsingAbsoluteRotation(true);
+	// The wearer sees none of them (behind, or past the edge of the view): the visor puffs stand in for braking
+	Nozzle->SetOwnerNoSee(bWearer);
+	Nozzle->SetVariableFloat(TTMEvaJetsFXLocal::EvaJetsFXLifeScaleParam, 1.0f);
+	return Nozzle;
+}
+
+void UEvaJetsFXComponent::AimNozzles()
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner)
+	{
+		return;
+	}
+	const FQuat ActorQuat = Owner->GetActorQuat();
+	for (int32 i = 0; i < Nozzles.Num(); ++i)
+	{
+		FRotator Design;
+		if (Nozzles[i] && GetNozzleDesignRotation(i, Design))
+		{
+			Nozzles[i]->SetWorldRotation(ActorQuat * Design.Quaternion());
+		}
+	}
 }
 
 void UEvaJetsFXComponent::BeginPlay()
@@ -154,6 +254,14 @@ void UEvaJetsFXComponent::ReleaseAll()
 	}
 	Nozzles.Reset();
 	NozzleBackpack = nullptr;
+	for (UNiagaraComponent* Puff : WearerBrakePuffs)
+	{
+		if (Puff)
+		{
+			Puff->DestroyComponent();
+		}
+	}
+	WearerBrakePuffs.Reset();
 	if (LoopAudio)
 	{
 		LoopAudio->Stop();
@@ -182,10 +290,37 @@ void UEvaJetsFXComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	// Outside and suited: the mask and sputter. Inside, unsuited, or no jets: nothing fires
 	TTMEvaPhysicsBridge::FEvaJetReadout Jets;
 	const bool bHasJets = TTMEvaPhysicsBridge::GetJets(Character, Jets) && Jets.bHasJets;
-	const uint8 Mask = bHasJets ? (Jets.FiringMask & TTMEvaJetNozzle::All) : 0;
+	const uint8 RawMask = bHasJets ? (Jets.FiringMask & TTMEvaJetNozzle::All) : 0;
 	const bool bSputter = bHasJets && Jets.bSputtering;
 
+	// A bit that stops stays shown for StopHoldOffSeconds (a hovering hold's flicker is one burn, not many starts)
+	const UWorld* TickWorld = GetWorld();
+	const double TickNow = TickWorld ? TickWorld->GetTimeSeconds() : 0.0;
+	uint8 Mask = 0;
+	for (int32 Bit = 0; Bit < 6; ++Bit)
+	{
+		const uint8 Flag = static_cast<uint8>(1 << Bit);
+		if ((RawMask & Flag) != 0)
+		{
+			Mask |= Flag;
+			BitOffAt[Bit] = -1.0;
+		}
+		else if ((LastMask & Flag) != 0 && !bSputter && bHasJets)
+		{
+			if (BitOffAt[Bit] < 0.0)
+			{
+				BitOffAt[Bit] = TickNow;
+			}
+			if (TickNow - BitOffAt[Bit] < StopHoldOffSeconds)
+			{
+				Mask |= Flag;
+			}
+		}
+	}
+
 	UpdateNozzles(Backpack, Mask, bSputter, bWearer);
+	AimNozzles();
+	UpdateWearerBrakePuffs(bWearer && (Mask & TTMEvaJetNozzle::PushBack) != 0, bSputter, bWearer);
 	UpdateLoop(Parent, Mask, bSputter, bWearer);
 
 	// A direction starts: a fwip (or a sputter pft on each pulse)
@@ -230,7 +365,6 @@ void UEvaJetsFXComponent::UpdateNozzles(UStaticMeshComponent* Backpack, uint8 Ma
 		return;
 	}
 	Nozzles.SetNum(TTMEvaJetNozzle::SocketCount);
-	const TArray<FName>& Sockets = EvaJetsFXSocketNames();
 	for (int32 i = 0; i < TTMEvaJetNozzle::SocketCount; ++i)
 	{
 		const bool bFire = TTMEvaJetNozzle::IsSocketFiring(i, Mask);
@@ -239,18 +373,12 @@ void UEvaJetsFXComponent::UpdateNozzles(UStaticMeshComponent* Backpack, uint8 Ma
 		bool bNew = false;
 		if (bFire && !Nozzle)
 		{
-			// Made on first use and kept for the suit (an old backpack without the socket: no plume there)
-			if (!Backpack->DoesSocketExist(Sockets[i]))
-			{
-				continue;
-			}
-			Nozzle = UNiagaraFunctionLibrary::SpawnSystemAttached(JetSystemLoaded, Backpack, Sockets[i], FVector::ZeroVector,
-				FRotator::ZeroRotator, EAttachLocation::SnapToTarget, /*bAutoDestroy*/ false, /*bAutoActivate*/ false);
+			// Made on first use and kept for the suit
+			Nozzle = MakeNozzle(Backpack, i, bWearer);
 			if (!Nozzle)
 			{
 				continue;
 			}
-			Nozzle->SetOwnerNoSee(bWearer && !EvaJetsFXWearerSees(i));
 			Nozzles[i] = Nozzle;
 			bNew = true;
 		}
@@ -261,8 +389,6 @@ void UEvaJetsFXComponent::UpdateNozzles(UStaticMeshComponent* Backpack, uint8 Ma
 		if (bFire && (bNew || !bWasFiring || bSputter != bLastSputter))
 		{
 			Nozzle->SetVariableFloat(EvaJetsFXThinParam, bSputter ? 1.0f : 0.0f);
-			// Art Review 1 (J4): the wearer's own braking puffs live longer, so they drift into the edges of the view
-			Nozzle->SetVariableFloat(EvaJetsFXLifeScaleParam, bWearer && EvaJetsFXWearerSees(i) ? WearerBrakeLifeScale : 1.0f);
 			// Each sputter pulse (and each new start) is the system's onset burst
 			Nozzle->Activate(true);
 		}
@@ -270,6 +396,68 @@ void UEvaJetsFXComponent::UpdateNozzles(UStaticMeshComponent* Backpack, uint8 Ma
 		{
 			// The puffs in the air finish; no new ones
 			Nozzle->Deactivate();
+		}
+	}
+}
+
+void UEvaJetsFXComponent::UpdateWearerBrakePuffs(bool bFire, bool bSputter, bool bWearer)
+{
+	using namespace TTMEvaJetsFXLocal;
+	const bool bWasFiring = bWearer && (LastMask & TTMEvaJetNozzle::PushBack) != 0;
+	if (!bWearer)
+	{
+		// Possessed away: the visor puffs go
+		for (UNiagaraComponent* Puff : WearerBrakePuffs)
+		{
+			if (Puff)
+			{
+				Puff->DestroyComponent();
+			}
+		}
+		WearerBrakePuffs.Reset();
+		return;
+	}
+	if (!JetSystemLoaded || (!bFire && !bWasFiring))
+	{
+		return;
+	}
+	if (WearerBrakePuffs.Num() == 0 && bFire)
+	{
+		const AActor* Owner = GetOwner();
+		UCameraComponent* Camera = Owner ? Owner->FindComponentByClass<UCameraComponent>() : nullptr;
+		if (!Camera)
+		{
+			return;
+		}
+		// Left (-Y) then right, each turned out from straight ahead
+		for (const float Side : { -1.0f, 1.0f })
+		{
+			const FVector At(WearerBrakePuffOffset.X, WearerBrakePuffOffset.Y * Side, WearerBrakePuffOffset.Z);
+			UNiagaraComponent* Puff = UNiagaraFunctionLibrary::SpawnSystemAttached(JetSystemLoaded, Camera, NAME_None, At,
+				FRotator(0.0f, WearerBrakePuffOutYawDeg * Side, 0.0f), EAttachLocation::KeepRelativeOffset, /*bAutoDestroy*/ false,
+				/*bAutoActivate*/ false);
+			if (Puff)
+			{
+				Puff->SetOnlyOwnerSee(true);
+				Puff->SetVariableFloat(EvaJetsFXLifeScaleParam, WearerBrakeLifeScale);
+				WearerBrakePuffs.Add(Puff);
+			}
+		}
+	}
+	for (UNiagaraComponent* Puff : WearerBrakePuffs)
+	{
+		if (!Puff)
+		{
+			continue;
+		}
+		if (bFire && (!bWasFiring || bSputter != bLastSputter))
+		{
+			Puff->SetVariableFloat(EvaJetsFXThinParam, bSputter ? 1.0f : 0.0f);
+			Puff->Activate(true);
+		}
+		else if (!bFire && bWasFiring)
+		{
+			Puff->Deactivate();
 		}
 	}
 }
@@ -382,6 +570,9 @@ void UEvaJetsFXComponent::PlayCutOutFX(UStaticMeshComponent* Backpack, bool bWea
 	{
 		return;
 	}
+	// Down in the actor's frame, like the Jet_Down nozzles
+	const AActor* Owner = GetOwner();
+	const FQuat Down = (Owner ? Owner->GetActorQuat() : FQuat::Identity) * FRotator(-90.0f, 0.0f, 0.0f).Quaternion();
 	for (const FName& Socket : { EvaJetsFXCutOutSocketL, EvaJetsFXCutOutSocketR })
 	{
 		if (!Backpack->DoesSocketExist(Socket))
@@ -393,6 +584,8 @@ void UEvaJetsFXComponent::PlayCutOutFX(UStaticMeshComponent* Backpack, bool bWea
 			/*bAutoActivate*/ false))
 		{
 			Wisp->SetOwnerNoSee(bWearer);
+			Wisp->SetUsingAbsoluteRotation(true);
+			Wisp->SetWorldRotation(Down);
 			Wisp->Activate(true);
 		}
 	}

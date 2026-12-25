@@ -1377,9 +1377,21 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
       - **[Claude, 24 Dec 2026]** The ticks follow hold time, not the tank, so other players hear them without the tank being replicated finely.
     - The suit locker's refill plays `SFX_FullDing` at the locker too (`MulticastJetsFullDing`, every machine).
     - A late joiner hears the valve's hiss if someone is already holding it (BeginPlay replays the press).
-    - **Backpack yaw (round 2 fix):** ABP_Unarmed holds the Manny torso about 23 deg off the actor's facing, and the pack inherited it, so the nozzle pairs were uneven.
-      - The pack now sits on BackpackSocket turned by `BackpackSocketYawDeg` (-23, on the suit component). Headless `ttm.EvaSuitYawTest` (`Tools/Tests/eva/suit_yaw_headless.sh`): pack within 0.6 deg of the actor at idle; Fwd nozzles at -32 / +30 deg, Aft at -134.7 / +134.7.
-      - **[Claude, 24 Dec 2026]** A fixed offset, since the twist barely moves (21.5 walking, 23 idle and floating). The chest box and belt keep the torso's twist: they have no direction to get right, and they sit on the body.
+    - **Backpack yaw:** ABP_Unarmed holds the Manny torso about 23 deg off the actor's facing at idle, and less in the walk blend (the pack swings -33 to 0 deg), and the pack inherits it.
+      - A -23 deg socket offset (180334b) squared the pack but broke its fit (one edge 7 cm into the torso) and swung while walking. **[Coordinator, 24 Dec 2026]** It is undone: `BackpackSocketYawDeg` is 0 and the pack sits flush on the torso.
+      - **[Coordinator, 24 Dec 2026]** The plumes aim in the actor's frame, because the thrust does. Each nozzle's Niagara component follows its socket's place, with absolute rotation set every tick to the actor's rotation times its design direction:
+        - Aft_L/R yaw -/+135.
+        - Fwd_L/R yaw -/+30, pitch -10.
+        - Up pitch +90, Down pitch -90 (L = -Y).
+        - The cut-out wisp spawns the same way.
+      - Headless `ttm.EvaSuitYawTest` (`Tools/Tests/eva/suit_yaw_headless.sh`, `-RenderOffscreen` because Niagara won't spawn under -nullrhi): all 8 plumes within 3 deg of design, standing 3 s and walking 4 s (12 m). PASS at 0.00 deg. The pack's own yaw is logged as information.
+    - **The wearer's braking cue [Coordinator, 24 Dec 2026]:** the wearer sees none of their real nozzles. While the Back bit fires, two NS_GibbyJet puffs sit in camera space for the wearer only, at the edges of a 90 deg FOV and never over the centre:
+      - each 70 cm ahead, 35 cm out and 15 cm down, turned 15 deg out, with User.LifeScale 1.5;
+      - the offsets are editable on the component (`WearerBrakePuff*`).
+    - **Review nits:**
+      - The valve hiss replays on a fresh press, even inside the last fade, and the dial clock resets only on the first holder.
+      - The low-beep clock survives a rail grab and let-go; only a refill above Low resets it (EvaJets.cpp, physics-netcode's file, a one-line change).
+      - A nozzle bit counts as stopped only after `StopHoldOffSeconds` (0.1 s), not while sputtering, so a hovering hold's mask flicker is one burn and one fwip.
     - The wearer's muffle sets the audio component's `bEnableLowPassFilter` / `LowPassFilterFrequency` before `Play()`: the setters only reach a sound already playing.
 
 ### Test checklist (2-player PIE, listen server + 1 client; the client is the spacewalker unless it says otherwise)
