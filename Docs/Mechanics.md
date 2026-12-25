@@ -1352,6 +1352,7 @@ Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by readin
 - **Code:** `Vitals/CrewSpectate`, `Vitals/SpectateViewBridge`, `Physics/RemoteEyeView`, `Physics/SpectatorRelevancy`, `Vitals/CrewVitalsRecords`, `ToTheMoonGameMode`, `ToTheMoonPlayerState` (`bCrewDead`), `ToTheMoonCameraManager`, `ToTheMoonHUD`, `Payout/PayoutComponent`, `Payout/RunResultsWidget`, `Vitals/VitalsTest.cpp`.
 
 ### Deaths and money (stage 17 V4)
+- **Review fixes (25 Dec 2026, c21c04b, b9815c9, 67ecb0e).** The abandoned-flight bill equals a TOTAL LOSS at that moment (crates aboard, tow or repairs, every death, 400 per living crew member) and refreshes on join and leave. A blacked-out last leaver is billed 400 once. A jettisoned stowaway is never also fined (depot security skips stowaways outside the ship), and its TOTAL LOSS row reads "bounty not paid". Unpossessed bodies keep the player's name in every player-facing line. A dead crew body stays on the life ring after its player starts spectating and is reeled in (crew are told apart from passengers by `TTMCrewBody::IsCrewPawn`, never `IsPlayerControlled`). The ring still cannot catch a body that died before reaching it.
 Numbers: `Data/Milestone5_Vitals.csv`, kept in step with the `FPayoutTuning` defaults (not imported at run time). Rules: `Docs/Economy.md`, "Vitals and death: the money".
 
 - **A death** bills "Crew replacement and paperwork: <Name>" 250, plus "Body not recovered: <Name>" 150 if the body is not aboard (or the player left mid-nap). The last leaver bills both. Revives are free.
