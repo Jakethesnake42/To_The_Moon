@@ -42,6 +42,9 @@ public:
 
 	bool IsEmpty() const { return Charge <= 0.0f; }
 
+	/** Tests (ignored in Shipping): while set, every canister is aimed at this crewmate (ttm.VitalsTest's use path). */
+	static TWeakObjectPtr<ACharacter>& TestAimOverride();
+
 	/** Any side: who User aims this canister at: a crewmate within reach and in sight (OutCrew), else a passenger in the
 	 *  plain use trace (OutPassenger). False when neither. */
 	bool FindAimTarget(const APlayerController* User, ACharacter*& OutCrew, AActor*& OutPassenger) const;

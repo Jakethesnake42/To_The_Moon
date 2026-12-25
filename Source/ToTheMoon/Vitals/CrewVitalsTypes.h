@@ -293,6 +293,8 @@ struct FCrewDeathRecord
 	double MissionSeconds = 0.0;
 	/** Where they died (ETTMAirSpace). */
 	ETTMAirSpace Where = ETTMAirSpace::OffShip;
+	/** The air that did it: the reading at the blackout (or at death, for a death from Fine or Low). */
+	FTTMAirReading Air;
 	/** The body is back in the ship (the hold or the fore), updated while it lies there; false for a body that left. */
 	bool bRecovered = false;
 };

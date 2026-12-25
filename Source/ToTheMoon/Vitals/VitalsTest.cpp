@@ -20,6 +20,10 @@
 #include "Vitals/CrewVitalsComponent.h"
 #include "Vitals/ShipAir.h"
 #include "Vitals/CrewVitalsRecords.h"
+#include "Vitals/AirCanister.h"
+#include "Physics/GrabberComponent.h"
+#include "Physics/GrabbableComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Physics/CrewBodyBridge.h"
 #include "Repair/RepairTypes.h"
 #include "Containers/Ticker.h"
@@ -163,6 +167,79 @@ namespace TTMVitalsTestLocal
 			return Finish();
 		}
 
+		/** Stage 17 V2.7: a held canister on a blacked-out second crew body, through the use calls the controller makes. */
+		void RunCanisterUsePath(ACharacter* Character, APlayerController* PC, UWorld* W)
+		{
+			const FVector Front = Character->GetActorLocation() + Character->GetActorForwardVector() * 120.0f;
+			FActorSpawnParameters SpawnParams;
+			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+			ACharacter* Body = W->SpawnActor<ACharacter>(Character->GetClass(), Front, Character->GetActorRotation(), SpawnParams);
+			UCrewVitalsComponent* BodyVitals = UCrewVitalsComponent::Get(Body);
+			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			AAirCanisterTool* Canister = W->SpawnActor<AAirCanisterTool>(AAirCanisterTool::StaticClass(),
+				Character->GetActorLocation() + Character->GetActorForwardVector() * 60.0f + FVector(0.0f, 0.0f, 40.0f), FRotator::ZeroRotator, SpawnParams);
+			UGrabberComponent* Grabber = Character->FindComponentByClass<UGrabberComponent>();
+			UGrabbableComponent* Grabbable = Canister ? Canister->FindComponentByClass<UGrabbableComponent>() : nullptr;
+			if (Grabber && Grabber->IsHolding())
+			{
+				Grabber->ForceRelease(EGrabReleaseReason::Dropped);
+			}
+			const bool bHeld = Grabber && Grabbable && Grabber->ServerGiveToHands(Grabbable);
+			Check(BodyVitals && Canister && bHeld && AAirCanisterTool::GetHeldCanister(Character) == Canister,
+				FString::Printf(TEXT("V2 canister: second body %s, canister %s, in the host's hands %d"), *GetNameSafe(Body), *GetNameSafe(Canister), bHeld ? 1 : 0));
+			if (!BodyVitals || !Canister || !bHeld)
+			{
+				if (Body) { Body->Destroy(); }
+				if (Canister) { Canister->Destroy(); }
+				return;
+			}
+			BodyVitals->SetComponentTickEnabled(false);
+			const FTTMAirReading Vented = MakeReading(ETTMAirSpace::Hold, ETTMAirCondition::Vented);
+			BodyVitals->TestSetAirOverride(&Vented);
+			BodyVitals->ServerSetVital(TEXT("Air"), 0.0f);
+			BodyVitals->ServerBlackOut(ECrewDeathCause::Air, TEXT("ttm.VitalsTest canister"));
+
+			// Aimed at nobody: refused at the start
+			AAirCanisterTool::TestAimOverride() = nullptr;
+			const FRotator Away = (Character->GetActorLocation() - Front).Rotation();
+			PC->SetControlRotation(Away);
+			if (PC->PlayerCameraManager)
+			{
+				PC->PlayerCameraManager->UpdateCamera(0.0f);
+			}
+			FText Refusal;
+			const bool bStartAway = Canister->CanStartUse(PC, Refusal);
+			Check(!bStartAway && Refusal.ToString() == TEXT("Aim at a blacked-out crewmate."),
+				FString::Printf(TEXT("V2 canister aimed away: refused \"%s\""), *Refusal.ToString()));
+
+			// The use path (aim forced: a headless camera is not the point here)
+			AAirCanisterTool::TestAimOverride() = Body;
+			Refusal = FText::GetEmpty();
+			const bool bStart = Canister->CanStartUse(PC, Refusal);
+			Check(bStart && Canister->CanContinueUse(PC), FString::Printf(TEXT("V2 canister: use starts on the blacked-out body (%s)"), *Refusal.ToString()));
+			Canister->OnUseStarted(PC);
+			Canister->OnUseStopped(PC, true);
+			Canister->OnUseCompleted(PC);
+			FCrewVitalsView View;
+			BodyVitals->GetView(View);
+			Check(View.Air >= BodyVitals->Tuning.CanisterFloor && View.Warmth >= BodyVitals->Tuning.CanisterFloor && Canister->IsEmpty(),
+				FString::Printf(TEXT("V2 canister: completed: Air %.0f Warmth %.0f, canister empty %d"), View.Air, View.Warmth, Canister->IsEmpty() ? 1 : 0));
+			BodyVitals->TestStep(0.1f);
+			Check(BodyVitals->GetVitalState() != EVitalState::BlackedOut && BodyVitals->GetWakePhase() == ECrewWakePhase::Waking,
+				FString::Printf(TEXT("V2 canister: the body wakes (%s)"), *BodyVitals->DescribeForDebug()));
+			// An empty canister refuses
+			BodyVitals->ServerBlackOut(ECrewDeathCause::Air, TEXT("ttm.VitalsTest canister again"));
+			Refusal = FText::GetEmpty();
+			Check(!Canister->CanStartUse(PC, Refusal) && Refusal.ToString().StartsWith(TEXT("The canister is empty")),
+				FString::Printf(TEXT("V2 canister empty: refused \"%s\""), *Refusal.ToString()));
+
+			AAirCanisterTool::TestAimOverride() = nullptr;
+			Grabber->ForceRelease(EGrabReleaseReason::Dropped);
+			BodyVitals->ServerRevive(TEXT("ttm.VitalsTest canister end"));
+			Canister->Destroy();
+			Body->Destroy();
+		}
+
 		/** Stage 17 V2 on the (unsuited, inside) host pawn, drains forced on, stepped by hand. */
 		void RunV2Checks(UCrewVitalsComponent* Vitals, ACharacter* Character, APlayerController* PC, UWorld* W)
 		{
@@ -271,6 +348,10 @@ namespace TTMVitalsTestLocal
 			Vitals->ServerResetToFull(TEXT("ttm.VitalsTest V2 end"), false);
 			Vitals->TestSetAirOverride(&Good);
 			Vitals->TestStep(0.1f);
+
+			// The canister's whole use path, in the controller's order (StartUse, Stopped(true), Completed), on a second
+			// crew body blacked out in front of the (now normal) host
+			RunCanisterUsePath(Character, PC, W);
 		}
 
 		void Run(UWorld* W, APlayerController* PC, ACharacter* Character)

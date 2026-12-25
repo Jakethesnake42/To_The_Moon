@@ -317,7 +317,14 @@ void TTMVitalsView::DrawVitalsOverlay(const APlayerController* PC, UCanvas* Canv
 	Lines.Add(AimedVitals->BuildDownLabel());
 	const UGrabberComponent* Grabber = Own->FindComponentByClass<UGrabberComponent>();
 	const bool bEmptyHands = (!Grabber || !Grabber->IsHolding()) && !TTMCrewBody::GetCarriedCrew(Own);
-	if (bEmptyHands && !TTMEvaPhysicsBridge::IsOutside(Aimed) && !TTMCrewBody::IsBeingCarried(Aimed))
+	// The lift's own reach (the controller's crew-body finder uses the grab reach): the name shows from 3 m, the prompt
+	// only where RMB would take them
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const float LiftReach = Grabber ? Grabber->ReachCm : 200.0f;
+	const bool bInLiftReach = FVector::DistSquared(ViewLocation, GetCrewBodyPoint(Aimed)) <= FMath::Square(LiftReach);
+	if (bEmptyHands && bInLiftReach && !TTMEvaPhysicsBridge::IsOutside(Aimed) && !TTMCrewBody::IsBeingCarried(Aimed))
 	{
 		Lines.Add(TEXT("RMB: carry"));
 	}

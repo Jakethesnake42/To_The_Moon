@@ -73,6 +73,9 @@ public:
 	/** Everyone: the wake phase now (Waking, Woozy) or None. */
 	ECrewWakePhase GetWakePhase() const { return PublicNet.Phase; }
 
+	/** Everyone: the player's name, kept on the body after the controller goes (BodyUnpossess, a leave). */
+	FString GetCrewName() const;
+
 	/** Everyone: "Zib is blacked out (0:09)", "Zib (deceased)"; empty when not down. */
 	FString BuildDownLabel() const;
 
@@ -226,6 +229,10 @@ private:
 	FTTMAirReading TestAirOverride;
 
 	// V2 server state
+	/** The air at the blackout (the death record's where and why; a death from Fine records the air at death). */
+	FTTMAirReading BlackoutReading;
+	/** The air reading now (the test override, else the real one). */
+	FTTMAirReading ReadAirNow() const;
 	float BlackoutLeft = 0.0f;
 	float BlackoutPaused = 0.0f;
 	bool bClockStopped = false;

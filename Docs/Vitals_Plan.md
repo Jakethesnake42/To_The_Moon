@@ -727,6 +727,13 @@ queries (physics provides `IsBeingCarried`, gameplay reads the rest from built g
 - **Hands full.** Carrying a crewmate refuses taking a passenger's hand or carrying one ("Your hands are full."), the
   pilot seat and the jump seats, and a grab (server side). A carry that ends at the rear door plane tells the carrier
   "Grab their hand outside." The body keeps its player's name (a replicated `CrewName`) after BodyUnpossess.
+- **Editor-round fixes (25 Dec 2026).**
+  - The canister keeps its target through `OnUseStopped(true)`, which the controller calls before `OnUseCompleted`.
+  - A use aimed at nobody is refused at the start: "Aim at a blacked-out crewmate."
+  - `RMB: carry` shows only within lift reach (the grab reach, 200 cm). The name label still shows from 3 m.
+  - A death record keeps the full air reading from the blackout (or from the death, if they died from Fine or Low).
+  - Logs name the body by its kept `CrewName`.
+  - `ttm.VitalsTest` drives the canister's use path on a second blacked-out body.
 - **Pilot tag.** The tag goes on the CREW OUTSIDE names only (`Zib, BLACKED OUT 0:09`, `Zib, DECEASED`). An inside crew
   member who is down has no pilot line yet.
 - **Debug Blackout** sets Air to 0 and blacks out at once, with drains on or off. With drains off the gate wakes them on the

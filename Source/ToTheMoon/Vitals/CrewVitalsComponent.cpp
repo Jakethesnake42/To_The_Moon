@@ -666,6 +666,7 @@ bool UCrewVitalsComponent::ServerBlackOut(ECrewDeathCause Cause, const TCHAR* Wh
 	TTMCrewBody::SetWoozyFactor(Character, 1.0f);
 	TTMCrewBody::SetLimp(Character, true, TEXT("blacked out"));
 	State = EVitalState::BlackedOut;
+	BlackoutReading = ReadAirNow();
 	BlackoutCause = Cause == ECrewDeathCause::None ? ECrewDeathCause::Air : Cause;
 	BlackoutLeft = Tuning.BlackoutSeconds;
 	BlackoutPaused = 0.0f;
@@ -792,6 +793,8 @@ bool UCrewVitalsComponent::ServerDie(ECrewDeathCause Cause, const TCHAR* Why)
 		return false;
 	}
 	CacheIdentity();
+	const FTTMAirReading DeathAir = State == EVitalState::BlackedOut ? BlackoutReading : ReadAirNow();
+	const FTTMAirReading AirNow = ReadAirNow();
 	// Everything in V2.2 that has not happened yet (a Health death from Fine runs it now)
 	if (State != EVitalState::BlackedOut)
 	{
@@ -816,8 +819,9 @@ bool UCrewVitalsComponent::ServerDie(ECrewDeathCause Cause, const TCHAR* Why)
 	Record.NetId = CachedNetId;
 	Record.Name = CachedName;
 	Record.Cause = DeathCause;
-	Record.Where = LastReading.Space;
-	Record.bRecovered = LastReading.Space == ETTMAirSpace::Hold || LastReading.Space == ETTMAirSpace::Fore;
+	Record.Where = DeathAir.Space;
+	Record.Air = DeathAir;
+	Record.bRecovered = AirNow.Space == ETTMAirSpace::Hold || AirNow.Space == ETTMAirSpace::Fore;
 	UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this);
 	Record.MissionSeconds = Records ? Records->GetMissionSeconds(Now) : 0.0;
 	DeathRecordIndex = Records ? Records->AddDeath(Record) : INDEX_NONE;
@@ -918,6 +922,18 @@ bool UCrewVitalsComponent::GetBlackoutSecondsLeft(float& OutSeconds, bool& bOutS
 	const double Elapsed = bOutStopped ? 0.0 : FMath::Max(0.0, TTMCrewVitalsLocal::CrewVitalsServerNow(GetWorld()) - PublicNet.ServerTime);
 	OutSeconds = FMath::Max(0.0f, PublicNet.BlackoutLeft10 * 0.1f - static_cast<float>(Elapsed));
 	return true;
+}
+
+FTTMAirReading UCrewVitalsComponent::ReadAirNow() const
+{
+	return bTestAirOverride ? TestAirOverride : TTMShipAir::Read(GetOwner());
+}
+
+FString UCrewVitalsComponent::GetCrewName() const
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerState* PS = Pawn ? Pawn->GetPlayerState() : nullptr;
+	return PS ? PS->GetPlayerName() : (!CrewName.IsEmpty() ? CrewName : (CachedName.IsEmpty() ? GetNameSafe(GetOwner()) : CachedName));
 }
 
 FString UCrewVitalsComponent::BuildDownLabel() const

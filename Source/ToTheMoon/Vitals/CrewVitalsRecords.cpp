@@ -64,8 +64,7 @@ FString UCrewVitalsRecords::Describe() const
 	for (const FCrewDeathRecord& Record : Deaths)
 	{
 		const int32 Whole = FMath::FloorToInt(Record.MissionSeconds);
-		FTTMAirReading Where;
-		Where.Space = Record.Where;
+		const FTTMAirReading& Where = Record.Air;
 		Parts.Add(FString::Printf(TEXT("%s (%s, %d:%02d, %s, %s)"), *Record.Name, CrewRecordCauseName(Record.Cause), Whole / 60, Whole % 60,
 			*TTMShipAir::Describe(Where), Record.bRecovered ? TEXT("recovered") : TEXT("not recovered")));
 	}

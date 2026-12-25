@@ -29,8 +29,8 @@ namespace TTMAirCanisterLocal
 
 	FString AirCanisterCrewName(const ACharacter* Crew)
 	{
-		const APlayerState* PS = Crew ? Crew->GetPlayerState() : nullptr;
-		return PS ? PS->GetPlayerName() : GetNameSafe(Crew);
+		const UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Crew);
+		return Vitals ? Vitals->GetCrewName() : GetNameSafe(Crew);
 	}
 
 	float AirCanisterReach(const APlayerController* User)
@@ -77,6 +77,12 @@ AAirCanisterTool::AAirCanisterTool()
 	EmptyTag->SetHiddenInGame(true);
 }
 
+TWeakObjectPtr<ACharacter>& AAirCanisterTool::TestAimOverride()
+{
+	static TWeakObjectPtr<ACharacter> Forced;
+	return Forced;
+}
+
 AAirCanisterTool* AAirCanisterTool::GetHeldCanister(const APawn* Pawn)
 {
 	return Cast<AAirCanisterTool>(GetHeldToolOfKind(Pawn, ERepairToolKind::AirCanister));
@@ -102,6 +108,13 @@ bool AAirCanisterTool::FindAimTarget(const APlayerController* User, ACharacter*&
 		return false;
 	}
 	const float Reach = AirCanisterReach(User);
+#if !UE_BUILD_SHIPPING
+	if (ACharacter* Forced = TestAimOverride().Get())
+	{
+		OutCrew = Forced;
+		return true;
+	}
+#endif
 	OutCrew = TTMVitalsView::FindAimedCrewFor(User, Reach, false);
 	if (OutCrew)
 	{
@@ -137,7 +150,7 @@ FText AAirCanisterTool::GetRefusalFor(const APlayerController* User, ACharacter*
 	const UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Crew);
 	if (!Vitals)
 	{
-		return LOCTEXT("RefuseNobody", "Aim it at a crewmate.");
+		return LOCTEXT("RefuseNobody", "Aim at a blacked-out crewmate.");
 	}
 	const FText Name = FText::FromString(TTMAirCanisterLocal::AirCanisterCrewName(Crew));
 	if (Vitals->GetVitalState() == EVitalState::Dead)
@@ -230,15 +243,21 @@ void AAirCanisterTool::OnUseStarted(APlayerController* User)
 
 void AAirCanisterTool::OnUseStopped(APlayerController* User, bool bCompleted)
 {
-	ServerGiveTarget.Reset();
+	// The controller calls OnUseStopped(true) before OnUseCompleted: a completed hold keeps its target for the gift
+	if (!bCompleted)
+	{
+		ServerGiveTarget.Reset();
+	}
 }
 
 void AAirCanisterTool::OnUseCompleted(APlayerController* User)
 {
 	ACharacter* Target = ServerGiveTarget.Get();
+	ServerGiveTarget.Reset();
 	UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Target);
 	if (!HasAuthority() || !Vitals || IsEmpty())
 	{
+		UE_LOG(LogVitals, Log, TEXT("[Vitals] Spare air canister: the hold completed with nobody to give it to."));
 		return;
 	}
 	if (Vitals->ServerGiveCanister(User ? User->GetPawn() : nullptr))

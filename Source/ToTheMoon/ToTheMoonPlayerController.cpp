@@ -2535,10 +2535,14 @@ void AToTheMoonPlayerController::ServerCrewBodyAction_Implementation(ACharacter*
 		}
 		if (WhyNot.IsEmpty() && TTMCrewBody::CanBeginCrewCarry(Own, Body, &WhyNot) && TTMCrewBody::BeginCrewCarry(Own, Body))
 		{
-			UE_LOG(LogVitals, Log, TEXT("[Vitals] %s lifts %s over the shoulder."), *GetNameSafe(PlayerState), *GetNameSafe(Body->GetPlayerState()));
+			const UCrewVitalsComponent* BodyVitals = UCrewVitalsComponent::Get(Body);
+			UE_LOG(LogVitals, Log, TEXT("[Vitals] %s lifts %s over the shoulder."), *GetNameSafe(PlayerState),
+				BodyVitals ? *BodyVitals->GetCrewName() : *GetNameSafe(Body));
 			return;
 		}
-		UE_LOG(LogVitals, Log, TEXT("[Vitals] %s can't lift %s: %s."), *GetNameSafe(PlayerState), *GetNameSafe(Body), *WhyNot);
+		const UCrewVitalsComponent* BodyVitals = UCrewVitalsComponent::Get(Body);
+		UE_LOG(LogVitals, Log, TEXT("[Vitals] %s can't lift %s: %s."), *GetNameSafe(PlayerState),
+			BodyVitals ? *BodyVitals->GetCrewName() : *GetNameSafe(Body), *WhyNot);
 		return;
 	}
 	if (TTMCrewBody::GetCarriedCrew(Own) != Body)
