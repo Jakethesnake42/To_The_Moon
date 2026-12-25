@@ -27,8 +27,9 @@ Courier Prime and Kalam for paper). Writes (RGBA PNG, sRGB, straight alpha) into
                                       code puts the Hi-Vis RETURN key cap in the top 130 px (centre 240, 70)
   T_WB_Stamp_Sold         256 x 256   a round Ink rubber stamp (220 px) turned -12 deg: SOLD, THANK YOU! round the ring
   T_WB_Banner_Soon        820 x 220   a slanted Hull Cream banner with an Ink border: COMING SOON TO YOUR DEPOT
-  T_WB_Stamp_CreditHold   960 x 400   a Hazard Red rectangular stamp (900 x 220) turned -10 deg: a warning triangle,
-                                      CREDIT HOLD, and The team side is closed until the bank is back above 0.
+  T_WB_Stamp_CreditHold   960 x 400   a Hazard Red rectangular stamp (860 x 244) turned -10 deg: a warning triangle,
+                                      CREDIT HOLD, and The team side is closed / until the bank is back above 0. on two
+                                      lines inside the border (the code draws it at (380, 180), 840 x 350)
   T_WB_Slip               640 x 420   the requisition slip: Starlight paper, a perforated top edge, the printed form
                                       (GOPHER SPACELINES . REQUISITION, the field labels, the rules); the code types the
                                       fields (Courier Prime 22 px Ink) and pencils the names (Kalam 26 px Panel Slate) at:
@@ -441,20 +442,25 @@ def warn_tri(d, cx, cy, side, fill, cut):
 
 
 def stamp_credit_hold():
-    w, h = 900 * S, 220 * S
+    # R2 editor round: the subline crossed the inner border; it is now two lines right of the triangle, under the
+    # headline, inside the border, at 36 px (about 12 px on a 640 x 480 screen: the code draws the 960 x 400 texture at
+    # 840 x 350 on the 1600 x 1000 book). The stamp is 860 x 244 so it fits 960 x 400 turned 10 deg with a margin.
+    w, h = 860 * S, 244 * S
     st = Image.new('RGBA', (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(st)
     red = rgba('HazardRed')
     d.rectangle([0, 0, w - 1, h - 1], outline=red, width=12 * S)
     d.rectangle([20 * S, 20 * S, w - 21 * S, h - 21 * S], outline=red, width=4 * S)
-    warn_tri(d, 120 * S, 98 * S, 120 * S, red, (0, 0, 0, 0))
-    d.text((545 * S, 92 * S), 'CREDIT HOLD', font=righteous(94 * S), fill=red, anchor='mm')
-    d.text((w / 2, 178 * S), 'The team side is closed until the bank is back above 0.', font=nunito(30 * S, 800),
-           fill=red, anchor='mm')
+    warn_tri(d, 116 * S, 118 * S, 128 * S, red, (0, 0, 0, 0))
+    tx = 526 * S                                          # the text column's centre (right of the triangle)
+    d.text((tx, 78 * S), 'CREDIT HOLD', font=righteous(94 * S), fill=red, anchor='mm')
+    sub = nunito(36 * S, 800)
+    d.text((tx, 150 * S), 'The team side is closed', font=sub, fill=red, anchor='mm')
+    d.text((tx, 191 * S), 'until the bank is back above 0.', font=sub, fill=red, anchor='mm')
     sp = Image.new('L', (w, h), 0)                       # the spared zone: the triangle and the subline
     sd = ImageDraw.Draw(sp)
-    sd.rectangle([50 * S, 28 * S, 190 * S, 150 * S], fill=255)
-    sd.rectangle([40 * S, 156 * S, w - 40 * S, 200 * S], fill=255)
+    sd.rectangle([45 * S, 40 * S, 192 * S, 182 * S], fill=255)
+    sd.rectangle([200 * S, 124 * S, w - 28 * S, 216 * S], fill=255)
     im = Image.new('RGBA', (960 * S, 400 * S), (0, 0, 0, 0))
     spi = Image.new('L', im.size, 0)
     st = st.rotate(10, resample=Image.BICUBIC, expand=True)
@@ -462,8 +468,8 @@ def stamp_credit_hold():
     im.alpha_composite(st, ((im.width - st.width) // 2, (im.height - st.height) // 2))
     spi.paste(sp, ((im.width - sp.width) // 2, (im.height - sp.height) // 2))
     # the brief caps the voids at 15 % on the triangle and the subline; a void across a thin subline stroke still
-    # loses the letter, so they are held to 4 % (only fine speckle), the rest to the brief's 30 %
-    return apply_grunge_limited(down(im), 2, down(spi.convert('RGBA')).getchannel('R'), lim_spare=0.04,
+    # loses the letter (4 % still ate two in the editor round), so they are held to 0.2 %, the rest to the brief's 30 %
+    return apply_grunge_limited(down(im), 2, down(spi.convert('RGBA')).getchannel('R'), lim_spare=0.002,
                                 name='T_WB_Stamp_CreditHold')
 
 
