@@ -3,7 +3,10 @@
 #include "Vitals/AirCanister.h"
 #include "Vitals/CrewVitalsComponent.h"
 #include "Vitals/VitalsHud.h"
+#include "Vitals/VitalsFx.h"
+#include "Flight/FlightDeckAssets.h"
 #include "Passengers/PassengerCharacter.h"
+#include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
@@ -11,6 +14,13 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/PackageName.h"
+#include "Net/UnrealNetwork.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 
 #define LOCTEXT_NAMESPACE "AirCanister"
@@ -26,6 +36,46 @@ namespace TTMAirCanisterLocal
 	/** Used when the aimed crewmate has no vitals tuning to read. */
 	constexpr float AirCanisterDefaultHoldSeconds = 2.0f;
 	constexpr float AirCanisterDefaultReachCm = 200.0f;
+
+	/** V5 art (Docs/Art/Brief_Stage17V5_Vitals.md 4d, 4e): looked up by name in /Game/Art/FirstPlayable/Meshes. */
+	const FName AirCanisterTagSocket(TEXT("Tag"));
+	const FName AirCanisterNozzleSocket(TEXT("Nozzle"));
+	const TCHAR* const AirCanisterPuffPath = TEXT("/Game/Art/FirstPlayable/FX/NS_SuitPuff.NS_SuitPuff");
+	const FName AirCanisterPuffDirectionParam(TEXT("User.Direction"));
+	const FName AirCanisterPuffBurstParam(TEXT("User.Burst"));
+
+	TSoftObjectPtr<UStaticMesh> AirCanisterArt(const TCHAR* Name)
+	{
+		return TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(Name));
+	}
+
+	/** The siphon's puff at the nozzle when it is used (NS_SuitPuff, a burst); skipped while not imported. */
+	void AirCanisterPuff(UStaticMeshComponent* Body, UWorld* World)
+	{
+		if (!Body || !World || World->GetNetMode() == NM_DedicatedServer)
+		{
+			return;
+		}
+		const TSoftObjectPtr<UNiagaraSystem> Asset{ FSoftObjectPath(AirCanisterPuffPath) };
+		UNiagaraSystem* System = Asset.Get();
+		if (!System && FPackageName::DoesPackageExist(Asset.ToSoftObjectPath().GetLongPackageName()))
+		{
+			System = Asset.LoadSynchronous();
+		}
+		if (!System)
+		{
+			return;
+		}
+		const FTransform At = Body->DoesSocketExist(AirCanisterNozzleSocket) ? Body->GetSocketTransform(AirCanisterNozzleSocket) : Body->GetComponentTransform();
+		const FVector Out = At.GetRotation().GetForwardVector();
+		if (UNiagaraComponent* Puff = UNiagaraFunctionLibrary::SpawnSystemAtLocation(World, System, At.GetLocation(), Out.Rotation(), FVector::OneVector,
+			/*bAutoDestroy*/ true, /*bAutoActivate*/ false))
+		{
+			Puff->SetVariableVec3(AirCanisterPuffDirectionParam, Out);
+			Puff->SetVariableFloat(AirCanisterPuffBurstParam, 1.0f);
+			Puff->Activate(true);
+		}
+	}
 
 	FString AirCanisterCrewName(const ACharacter* Crew)
 	{
@@ -75,6 +125,91 @@ AAirCanisterTool::AAirCanisterTool()
 	EmptyTag->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	EmptyTag->SetCanEverAffectNavigation(false);
 	EmptyTag->SetHiddenInGame(true);
+
+	// V5 art: the soda siphon (its own collision capsule), and the paper EMPTY tag hanging at its Tag socket
+	ArtMesh = AirCanisterArt(TEXT("SM_AirCanister"));
+	EmptyTagArt = AirCanisterArt(TEXT("SM_AirCanister_EmptyTag"));
+	EmptyTagMesh = MakeToolPart(TEXT("EmptyTagMesh"));
+}
+
+void AAirCanisterTool::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AAirCanisterTool, bGivingAir);
+}
+
+void AAirCanisterTool::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (HissAudio)
+	{
+		HissAudio->Stop();
+		HissAudio = nullptr;
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void AAirCanisterTool::OnToolArtApplied()
+{
+	// The art replaces the placeholder's cap and text tag
+	if (Cap)
+	{
+		Cap->SetVisibility(false);
+	}
+	// The text tag stays the fallback until SM_AirCanister_EmptyTag is in: beside the bottle at its real size
+	if (EmptyTag)
+	{
+		EmptyTag->SetRelativeLocation(FVector(0.0f, 7.0f, 0.0f));
+		EmptyTag->SetRelativeRotation(FRotator(0.0f, 90.0f, 0.0f));
+	}
+	OnChargeChanged();
+}
+
+void AAirCanisterTool::SetGivingAir(bool bOn)
+{
+	if (!HasAuthority() || bGivingAir == bOn)
+	{
+		return;
+	}
+	bGivingAir = bOn;
+	ForceNetUpdate();
+	UpdateHissLoop();
+}
+
+void AAirCanisterTool::OnRep_GivingAir()
+{
+	UpdateHissLoop();
+}
+
+void AAirCanisterTool::UpdateHissLoop()
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	if (!bGivingAir)
+	{
+		if (HissAudio && HissAudio->IsPlaying())
+		{
+			HissAudio->Stop();
+		}
+		return;
+	}
+	if (!HissAudio)
+	{
+		USoundBase* Hiss = Cast<USoundBase>(TTMVitalsFx::LoadAudioAsset(TEXT("SFX_CanisterHissLoop")));
+		if (!Hiss)
+		{
+			return;
+		}
+		HissAudio = UGameplayStatics::SpawnSoundAttached(Hiss, GetRootComponent(), NAME_None, FVector::ZeroVector, EAttachLocation::SnapToTarget,
+			/*bStopWhenAttachedToDestroyed*/ true, 1.0f, 1.0f, 0.0f, nullptr, nullptr, /*bAutoDestroy*/ false);
+		return;
+	}
+	if (!HissAudio->IsPlaying())
+	{
+		HissAudio->Play();
+	}
 }
 
 TWeakObjectPtr<ACharacter>& AAirCanisterTool::TestAimOverride()
@@ -252,12 +387,14 @@ void AAirCanisterTool::OnUseStarted(APlayerController* User)
 	AActor* Passenger = nullptr;
 	FindAimTarget(User, Crew, Passenger);
 	ServerGiveTarget = Crew;
+	SetGivingAir(Crew != nullptr);
 	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s starts giving %s spare air."), *GetNameSafe(User ? User->PlayerState.Get() : nullptr),
 		*TTMAirCanisterLocal::AirCanisterCrewName(Crew));
 }
 
 void AAirCanisterTool::OnUseStopped(APlayerController* User, bool bCompleted)
 {
+	SetGivingAir(false);
 	// The controller calls OnUseStopped(true) before OnUseCompleted: a completed hold keeps its target for the gift
 	if (!bCompleted)
 	{
@@ -290,9 +427,35 @@ void AAirCanisterTool::OnUseCompleted(APlayerController* User)
 void AAirCanisterTool::OnChargeChanged()
 {
 	Super::OnChargeChanged();
+	// V5: the art's paper tag at the Tag socket while empty; the placeholder text tag when there is no art tag
+	bool bArtTag = false;
+	if (EmptyTagMesh)
+	{
+		if (IsEmpty() && bUsesArtMesh)
+		{
+			PlaceToolPart(EmptyTagMesh, EmptyTagArt, TTMAirCanisterLocal::AirCanisterTagSocket);
+			bArtTag = EmptyTagMesh->IsVisible();
+		}
+		else
+		{
+			EmptyTagMesh->SetVisibility(false);
+		}
+	}
 	if (EmptyTag)
 	{
-		EmptyTag->SetHiddenInGame(!IsEmpty());
+		EmptyTag->SetHiddenInGame(!IsEmpty() || bArtTag);
+	}
+	// A live full-to-empty (a canister given, seen here): the pop and the puff at the nozzle (3D); a first read stays quiet
+	const bool bWasFull = LastSeenCharge > 0.0f;
+	LastSeenCharge = Charge;
+	UWorld* World = GetWorld();
+	if (bWasFull && IsEmpty() && World && World->GetNetMode() != NM_DedicatedServer && HasActorBegunPlay())
+	{
+		if (USoundBase* Pop = Cast<USoundBase>(TTMVitalsFx::LoadAudioAsset(TEXT("SFX_CanisterPop"))))
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, Pop, GetActorLocation());
+		}
+		TTMAirCanisterLocal::AirCanisterPuff(CrateMesh, World);
 	}
 }
 
@@ -304,14 +467,18 @@ ASpareAirRack::ASpareAirRack()
 	Body->SetRelativeScale3D(FVector(0.06f, 0.5f, 0.6f));
 	Label->SetRelativeLocation(FVector(6.5f, 0.0f, 62.0f));
 	Label->SetText(LOCTEXT("RackLabel", "SPARE AIR"));
+	// V5: SM_SpareAirRack replaces the board (and the label) once imported
+	ArtBodyMesh = TTMAirCanisterLocal::AirCanisterArt(TEXT("SM_SpareAirRack"));
 
 	for (const float Side : { -13.0f, 13.0f })
 	{
 		FRepairToolHook Hook;
 		Hook.ToolClass = AAirCanisterTool::StaticClass();
 		Hook.Transform = FTransform(FRotator::ZeroRotator, FVector(14.0f, Side, 28.0f));
-		Hook.ArtRotation = FRotator::ZeroRotator;
-		Hook.Socket = Side < 0.0f ? FName(TEXT("Home_CanisterL")) : FName(TEXT("Home_CanisterR"));
+		// The art canister's +X runs along the bottle to the nozzle: standing on the placeholder board, nozzle up
+		Hook.ArtRotation = FRotator(90.0f, 0.0f, 0.0f);
+		// V5 art (brief 4e): the rack's two working bays (bay 3 is the BUDGET CUT card, decoration)
+		Hook.Socket = Side < 0.0f ? FName(TEXT("Bay_0")) : FName(TEXT("Bay_1"));
 		Hooks.Add(Hook);
 	}
 }

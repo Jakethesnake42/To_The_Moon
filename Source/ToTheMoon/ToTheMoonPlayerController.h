@@ -781,6 +781,11 @@ public:
 	UFUNCTION(Exec)
 	void AirShow();
 
+	/** Stage 17 V5: VitalsFX <frost|tunnel|pulse|standby|woozy> <0-1> forces one vitals look on this machine ("off"
+	 *  clears all; standby scrubs the switch-off, the card, the rescue clock and the switch-on). Local, not in Shipping. */
+	UFUNCTION(Exec)
+	void VitalsFX(const FString& Args);
+
 	// ---- Stage 17 V2 (Docs/Vitals_Plan.md V2.10; server, nothing in Shipping) ----
 
 	/** Blackout [player]: Air 0 and blacked out now (drains or not). */

@@ -2,6 +2,7 @@
 
 
 #include "ToTheMoonPlayerController.h"
+#include "Vitals/VitalsFx.h"
 #include "Vitals/CrewSpectate.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
@@ -3339,6 +3340,19 @@ void AToTheMoonPlayerController::AirShow()
 	bool& bShow = TTMShipAir::AirShowEnabled();
 	bShow = !bShow;
 	PrintMissionDebug(FString::Printf(TEXT("AirShow %s (this machine)"), bShow ? TEXT("on") : TEXT("off")));
+#endif
+}
+
+void AToTheMoonPlayerController::VitalsFX(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	FString Line;
+	TTMVitalsFx::ApplyDebugCommand(Args, Line);
+	if (const UVitalsFxSubsystem* Fx = UVitalsFxSubsystem::Get(this))
+	{
+		Line += TEXT("\n") + Fx->DescribeState();
+	}
+	PrintMissionDebug(Line);
 #endif
 }
 

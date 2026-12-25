@@ -1,6 +1,6 @@
 # Vitals, Death and Spectating Plan (milestone 5, stage 17)
 
-**Status (25 Dec 2026): spec, split into build stages V1-V5. V1 merged (PR 63) and V2 merged (PR 64), both need playtest. V3 built on `claude/vitals-v3`, reviewed by reading, not yet built or tested; one blocker open (see `Docs/Mechanics.md`).** Owner:
+**Status (25 Dec 2026): spec, split into build stages V1-V5. V1 merged (PR 63) and V2 merged (PR 64), both need playtest. V3 built on `claude/vitals-v3`, reviewed by reading, not yet built or tested; one blocker open (see `Docs/Mechanics.md`). V5 (look and sound) built on `claude/vitals-v5`, reviewed by reading, needs playtest.** Owner:
 game-designer. Build spec for stage 17 of `Docs/MissionFlow_Plan.md`. It comes first in the side gig block because the
 Saboteur and the Foil (stage 20), the bomb and the alien (stages 19-20) and the rough-housing tether unhook (stage 18)
 all need people who can die. Numbers marked PLACEHOLDER are starting points for economy-designer and playtest. Design
@@ -1310,6 +1310,31 @@ passenger bubble helmet; the final canister and rack; tone cheery, corporate, ne
 **Tests:** shots of each edge state and the halo on both machines; the heartbeat heard by the near player only; no cue
 replayed for a late joiner; art-director review against `Docs/ArtStyle.md`.
 
+Status: **Built, needs playtest (25 Dec 2026).** As built: `Docs/Mechanics.md`, "Look and sound (stage 17 V5)".
+
+### V5 playtest checklist (reviewer-qa, 25 Dec 2026)
+
+Solo:
+- [ ] `VitalsSet` each vital under 30: its edge, the row triangle and the heartbeat; all gone when it recovers. Half strength in the pilot seat.
+- [ ] `Blackout`, wait, then `Revive`: switch-off, stand-by clock, switch-on, woozy roll; sound is normal afterwards.
+- [ ] `ttm.ReducedMotion 1`: no pulsing and no roll.
+
+2 players (swap who is host):
+- [ ] Near and past 3 m of a Low or blacked-out crewmate: heartbeat only when near. Stars, halo and poses match on both screens.
+- [ ] Heckle ping: both hear the boop (the host is a known miss).
+- [ ] Give a canister: both hear hiss and pop and see the puff and EMPTY tag.
+- [ ] Carry a body inside and outside; watch from both sides for backward knees or jitter.
+
+With lag (200 ms):
+- [ ] Each sting and card plays once; the carried player's camera glides with no snapping.
+
+Try to break it:
+- [ ] Die, quit to menu and reload while blacked out: the muffle never sticks, no loop keeps playing.
+- [ ] Join while a crewmate is dead: halo shows, no sting, chime or PA.
+- [ ] Release the canister hold early, black out or disconnect mid-hold: the hiss stops.
+- [ ] Carrier disconnects with a dead body on the shoulder: halo and pose recover.
+- [ ] Packaged build: textures, sounds and meshes appear.
+
 ## Owners (summary)
 
 - **gameplay-coder:** V1 all; V2 states, rules, canister, prompts; V3; V4 code; V5 hooks.
@@ -1397,3 +1422,10 @@ replayed for a late joiner; art-director review against `Docs/ArtStyle.md`.
    second one ends the run with TOTAL LOSS. The alternative is the strict rule: one solo death ends the run.
 5. Should a second blackout in the same mission be shorter (15 s, then 10, then 5), so the same person can't keep
    being saved? V2 gives the full 15 s every time.
+
+### V5 polish leftovers (25 Dec 2026, from the editor rounds)
+- When the body goes to sleep, its limbs drop from 80-200 cm/s to 0 in one step, so it can look like a small freeze (physics-netcode).
+- A blackout at a run takes 1.2-1.5 s to settle, against a target of about 1 s. Standing deaths settle in about 1 s.
+- The dizzy stars (7 cm) and the EMPTY tag (7 cm) are specks from 2-3 m away (pipeline-artist). The economy hood's band crosses the face at eye level.
+- The stars' height inside NS_DizzyStars is now z 8 (the brief said 22), with a 14 cm code offset above the head bone.
+- One of six 100 ms crewbody runs gave two corrections of up to 69 cm on re-possess. It did not happen again; watch for it.

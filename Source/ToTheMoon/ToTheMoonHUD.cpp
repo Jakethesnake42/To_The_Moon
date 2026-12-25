@@ -22,6 +22,7 @@
 #include "Flight/PilotSeat.h"
 #include "ToTheMoonPlayerController.h"
 #include "Engine/Canvas.h"
+#include "Engine/Texture2D.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -42,6 +43,7 @@
 #include "Vitals/CrewVitalsComponent.h"
 #include "Vitals/ShipAir.h"
 #include "Vitals/VitalsHud.h"
+#include "Vitals/VitalsFx.h"
 #include "EVA/OutsideStateComponent.h"
 #include "EVA/EvaTypes.h"
 #include "GameFramework/Character.h"
@@ -441,6 +443,77 @@ namespace TTMHudDrawLocal
 		return Pos.Y + Size.Y;
 	}
 
+	/** Stage 17 V5 (Docs/Art/Brief_Stage17V5_Vitals.md section 3): the vitals row as HudDrawPanel draws one line, with a
+	 *  Hazard Red triangle in front of each alarmed section (never colour alone) and, once imported, its glyph in the text
+	 *  colour (T_Icon_Vital_Air / _Cold / _Hurt, 16 px at 1080p). Returns the bottom. */
+	float HudDrawVitalsRow(UCanvas* Canvas, UFont* Font, float Scale, const TArray<FCrewVitalsRowSection>& Sections, const FLinearColor& Color,
+		float CentreX, float TopY)
+	{
+		if (Sections.Num() == 0)
+		{
+			return TopY;
+		}
+		const float LineH = HudLineHeight(Canvas, Font, Scale);
+		const float Pad = LineH * 0.45f;
+		const float Glyph = FMath::Max(LineH * 0.8f, 16.0f * Canvas->ClipY / 1080.0f);
+		const float Gap = LineH * 0.25f;
+		const FString Separator(TEXT("  |  "));
+		const float SeparatorW = HudTextWidth(Canvas, Font, Scale, Separator);
+		auto IconFor = [](ECrewVitalsRowIcon Icon) -> UTexture2D*
+		{
+			switch (Icon)
+			{
+			case ECrewVitalsRowIcon::Air:	return TTMVitalsFx::LoadHudTexture(TEXT("T_Icon_Vital_Air"));
+			case ECrewVitalsRowIcon::Cold:	return TTMVitalsFx::LoadHudTexture(TEXT("T_Icon_Vital_Cold"));
+			case ECrewVitalsRowIcon::Hurt:	return TTMVitalsFx::LoadHudTexture(TEXT("T_Icon_Vital_Hurt"));
+			default:						return nullptr;
+			}
+		};
+		TArray<float> TextWidths;
+		TArray<UTexture2D*> Icons;
+		float Width = 0.0f;
+		for (int32 Index = 0; Index < Sections.Num(); ++Index)
+		{
+			const FCrewVitalsRowSection& Section = Sections[Index];
+			UTexture2D* Icon = IconFor(Section.Icon);
+			Icons.Add(Icon && Icon->GetResource() ? Icon : nullptr);
+			TextWidths.Add(HudTextWidth(Canvas, Font, Scale, Section.Text));
+			Width += TextWidths.Last() + (Section.bAlarm ? Glyph + Gap : 0.0f) + (Icons.Last() ? Glyph + Gap : 0.0f) + (Index > 0 ? SeparatorW : 0.0f);
+		}
+		const FVector2D Size(Width + Pad * 2.0f, LineH + Pad * 1.5f);
+		const FVector2D Pos(CentreX - Size.X * 0.5f, TopY);
+		HudDrawRoundedRect(Canvas, Pos, Size, LineH * 0.4f, HudInk(0.82f));
+		float X = Pos.X + Pad;
+		const float Y = Pos.Y + Pad * 0.75f;
+		const float MidY = Y + LineH * 0.5f;
+		for (int32 Index = 0; Index < Sections.Num(); ++Index)
+		{
+			const FCrewVitalsRowSection& Section = Sections[Index];
+			if (Index > 0)
+			{
+				HudDrawText(Canvas, Font, Scale, Separator, X, Y, Color);
+				X += SeparatorW;
+			}
+			if (Section.bAlarm)
+			{
+				FLinearColor Red = HudHazardRed();
+				Red.A = FMath::Max(Color.A, 0.8f);
+				TTMVitalsFx::DrawWarnTriangle(Canvas, FVector2D(X + Glyph * 0.5f, MidY), Glyph, Red);
+				X += Glyph + Gap;
+			}
+			if (UTexture2D* Icon = Icons[Index])
+			{
+				FCanvasTileItem Tile(FVector2D(X, MidY - Glyph * 0.5f), Icon->GetResource(), FVector2D(Glyph, Glyph), Color);
+				Tile.BlendMode = SE_BLEND_Translucent;
+				Canvas->DrawItem(Tile);
+				X += Glyph + Gap;
+			}
+			HudDrawText(Canvas, Font, Scale, Section.Text, X, Y, Color);
+			X += TextWidths[Index];
+		}
+		return Pos.Y + Size.Y;
+	}
+
 	/** Stage 11 (Docs/Art/Brief_Stage11_Blowout.md 5d and Review 3 item 4): the pill over a floater, sized and faded by
 	 *  distance (HudOutsidePill*). */
 	constexpr float HudOutsidePillNearPx = 22.0f;		// pill height at 1080p up to the near distance
@@ -675,14 +748,19 @@ void AToTheMoonHUD::DrawHUD()
 	const bool bSpectator = TTMCrewSpectate::IsLocalSpectator(GetOwningPlayerController());
 	if (Canvas && GEngine && (bSpectator || TTMVitalsView::IsOwnerDeceased(GetOwningPlayerController())))
 	{
-		TTMVitalsView::DrawDeceasedBanner(Canvas, GetTextScale());
-		if (bSpectator)
+		if (!bSpectator)
 		{
+			TTMVitalsView::DrawDeceasedBanner(Canvas, GetTextScale());
+		}
+		else
+		{
+			// V5 editor round: the top stack first (Next step, Gibby's PA), the condolence card under it, the notice under that
 			const float Gap = 0.012f * Canvas->ClipY;
 			const float NextStepBottom = bShowNextStep ? DrawNextStep() : 0.0f;
 			const float SubtitleTop = NextStepBottom > 0.0f ? NextStepBottom + Gap : 0.02f * Canvas->ClipY;
 			const float SubtitleBottom = DrawPASubtitle(SubtitleTop);
-			DrawNotice(FMath::Max(SubtitleBottom, 0.2f * Canvas->ClipY) + Gap, 0.7f);
+			const float CardBottom = TTMVitalsView::DrawDeceasedBanner(Canvas, GetTextScale(), FMath::Max(SubtitleBottom + Gap, 0.06f * Canvas->ClipY));
+			DrawNotice(FMath::Max(CardBottom, 0.2f * Canvas->ClipY) + Gap, 0.7f);
 			TTMCrewSpectate::DrawHeckleMarkers(this, Canvas, GetTextScale());
 			if (const UCrewSpectateComponent* Spectate = UCrewSpectateComponent::Get(GetOwningPlayerController()))
 			{
@@ -696,6 +774,8 @@ void AToTheMoonHUD::DrawHUD()
 	{
 		// F6a helmet frame while suited: under everything else on the HUD
 		UEvaSuitComponent::DrawHelmetFrame(Canvas, GetOwningPawn());
+		// Stage 17 V5: the vitals screen edges (frost, tunnel, red pulse) over the frame and under the HUD text
+		TTMVitalsFx::DrawEdges(GetOwningPlayerController(), Canvas, IsLocalPlayerSeatedPilot());
 
 		// Player-facing, in every build (ArtStyle "HUD placement for the seated pilot"): the top stack (Next step, Gibby's
 		// PA subtitle, and the notice while seated as pilot), the prompt and notice under the crosshair, and the seated
@@ -751,19 +831,20 @@ void AToTheMoonHUD::DrawHUD()
 		// Stage 17 V1: the vitals row just above the wrist strip ("AIR 2:41  |  hold vented  |  COLD 55"), in its place when
 		// there is no strip; red (blinking when low, solid at 0), dim while the suit has air and nothing drains
 		{
-			FString VitalsLine;
+			TArray<FCrewVitalsRowSection> VitalsSections;
 			bool bVitalsRed = false;
 			bool bVitalsDim = false;
 			if (!UTicketCheckComponent::IsPassCardShowing(this)
-				&& UCrewVitalsComponent::BuildVitalsRow(GetOwningPawn(), bSeatedPilot, VitalsLine, bVitalsRed, bVitalsDim))
+				&& UCrewVitalsComponent::BuildVitalsRowSections(GetOwningPawn(), bSeatedPilot, VitalsSections, bVitalsRed, bVitalsDim))
 			{
 				FLinearColor VitalsColour = bVitalsRed ? TTMHudDrawLocal::HudHazardRed() : TTMHudDrawLocal::HudStarlight();
 				if (bVitalsDim)
 				{
 					VitalsColour.A = 0.55f;
 				}
-				TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { VitalsLine }, { VitalsColour },
-					Canvas->ClipX * 0.5f, Canvas->ClipY * (bWristShown ? 0.755f : 0.80f), -1.0f, false, false);
+				// V5: a Hazard Red triangle in front of each alarmed section, and the glyphs once imported
+				TTMHudDrawLocal::HudDrawVitalsRow(Canvas, GEngine->GetMediumFont(), GetTextScale(), VitalsSections, VitalsColour,
+					Canvas->ClipX * 0.5f, Canvas->ClipY * (bWristShown ? 0.755f : 0.80f));
 			}
 			// Debug (AirShow): the spaces drawn in the world, and the owner's vitals line above the row
 			TTMShipAir::DrawAirShow(GetWorld());

@@ -1,0 +1,15 @@
+T_HUD_Edge_Frost: 1024 x 576, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_HUD_Edge_Tunnel: 1024 x 576, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_HUD_Edge_Pulse: 1024 x 576, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_HUD_StandBy: 512 x 288, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_HUD_GBadge: 128 x 128, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_HUD_CondolenceCard: 64 x 64, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_HUD_MemoCard: 128 x 128, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_HUD_HeckleDiamond: 128 x 128, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_UI_StampGrunge: 512 x 512, sRGB False, <TextureCompressionSettings.TC_GRAYSCALE: 3>, no mips, saved True
+T_Icon_Vital_Air: 32 x 32, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_Icon_Vital_Cold: 32 x 32, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_Icon_Vital_Hurt: 32 x 32, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_Icon_Halo: 32 x 32, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_Icon_Warn: 32 x 32, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_Icon_Check: 32 x 32, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True

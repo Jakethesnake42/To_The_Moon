@@ -3,6 +3,7 @@
 #include "Vitals/VitalsHud.h"
 #include "Vitals/CrewVitalsComponent.h"
 #include "Vitals/AirCanister.h"
+#include "Vitals/VitalsFx.h"
 #include "ToTheMoonPlayerController.h"
 #include "Physics/CrewBodyBridge.h"
 #include "Physics/GrabberComponent.h"
@@ -33,10 +34,6 @@ namespace TTMVitalsHudLocal
 	/** The aim cone: the body point within this of the view ray (cm) on top of the capsule radius (a lying body is long). */
 	constexpr float VitalsHudAimSlackCm = 35.0f;
 
-	/** The dark screen: 90 % black, faded in over 1 s (and out over 1 s on a wake). */
-	constexpr float VitalsHudDarkAlpha = 0.9f;
-	constexpr float VitalsHudFadeSeconds = 1.0f;
-
 	/** The deceased cam's sweep radius (cm). */
 	constexpr float VitalsHudCamProbeCm = 12.0f;
 
@@ -59,18 +56,6 @@ namespace TTMVitalsHudLocal
 		return Cams;
 	}
 
-	double VitalsHudServerNow(const UWorld* World)
-	{
-		const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
-		return GameState ? GameState->GetServerWorldTimeSeconds() : (World ? World->GetTimeSeconds() : 0.0);
-	}
-
-	FString VitalsHudClock(float Seconds)
-	{
-		const int32 Whole = FMath::Max(0, FMath::CeilToInt(Seconds));
-		return FString::Printf(TEXT("%d:%02d"), Whole / 60, Whole % 60);
-	}
-
 	void VitalsHudCentredText(UCanvas* Canvas, UFont* Font, float Scale, const FString& Text, float Y, const FLinearColor& Color)
 	{
 		float W = 0.0f;
@@ -80,17 +65,6 @@ namespace TTMVitalsHudLocal
 		Item.Scale = FVector2D(Scale, Scale);
 		Item.EnableShadow(FLinearColor(0.0f, 0.0f, 0.0f, 0.8f), FVector2D(1.0f, 1.0f) * FMath::Max(1.0f, Scale * 0.6f));
 		Canvas->DrawItem(Item);
-	}
-
-	void VitalsHudDarken(UCanvas* Canvas, float Alpha)
-	{
-		if (Alpha <= 0.001f)
-		{
-			return;
-		}
-		FCanvasTileItem Tile(FVector2D::ZeroVector, FVector2D(Canvas->ClipX, Canvas->ClipY), FLinearColor(0.0f, 0.0f, 0.0f, Alpha));
-		Tile.BlendMode = SE_BLEND_Translucent;
-		Canvas->DrawItem(Tile);
 	}
 
 	FVector VitalsHudUp(const ACharacter* Character)
@@ -282,15 +256,14 @@ bool TTMVitalsView::ApplyDeceasedCam(const APlayerController* PC, FMinimalViewIn
 	return true;
 }
 
-void TTMVitalsView::DrawDeceasedBanner(UCanvas* Canvas, float TextScale)
+float TTMVitalsView::DrawDeceasedBanner(UCanvas* Canvas, float TextScale, float TopY)
 {
-	using namespace TTMVitalsHudLocal;
 	if (!Canvas || !GEngine)
 	{
-		return;
+		return TopY;
 	}
-	VitalsHudCentredText(Canvas, GEngine->GetLargeFont(), TextScale, TEXT("You are deceased. Gibby is sorry for your loss."), Canvas->ClipY * 0.14f,
-		VitalsHudCream);
+	// V5: the condolence card (Docs/Art/Brief_Stage17V5_Vitals.md section 3)
+	return TTMVitalsFx::DrawCondolenceCard(Canvas, TextScale, TopY);
 }
 
 void TTMVitalsView::DrawVitalsOverlay(const APlayerController* PC, UCanvas* Canvas, float TextScale)
@@ -303,27 +276,11 @@ void TTMVitalsView::DrawVitalsOverlay(const APlayerController* PC, UCanvas* Canv
 	{
 		return;
 	}
-	const double Now = VitalsHudServerNow(World);
-	const FCrewVitalsPublicNet& Net = OwnVitals->GetPublicNet();
-	const float Since = static_cast<float>(FMath::Max(0.0, Now - Net.StateStartServerTime));
-	if (OwnVitals->GetVitalState() == EVitalState::BlackedOut)
+	// V5 (Docs/Art/Brief_Stage17V5_Vitals.md section 2): the CRT switch-off, the PLEASE STAND BY card and its clock, the
+	// switch-on and the woozy vignette (TTMVitalsFx); nothing else while blacked out
+	if (TTMVitalsFx::DrawOwnerScreen(PC, Canvas, TextScale))
 	{
-		VitalsHudDarken(Canvas, VitalsHudDarkAlpha * FMath::Clamp(Since / VitalsHudFadeSeconds, 0.0f, 1.0f));
-		float Seconds = 0.0f;
-		bool bStopped = false;
-		OwnVitals->GetBlackoutSecondsLeft(Seconds, bStopped);
-		const FString Line = FString::Printf(TEXT("BLACKED OUT  %s%s"), *VitalsHudClock(Seconds), bStopped ? TEXT("  (someone's got you)") : TEXT(""));
-		VitalsHudCentredText(Canvas, GEngine->GetLargeFont(), TextScale, Line, Canvas->ClipY * 0.44f, VitalsHudRed);
-		if (!bStopped)
-		{
-			VitalsHudCentredText(Canvas, GEngine->GetMediumFont(), TextScale, TEXT("hang on, help is coming"), Canvas->ClipY * 0.50f, VitalsHudDim);
-		}
 		return;
-	}
-	if (OwnVitals->GetWakePhase() == ECrewWakePhase::Waking)
-	{
-		// The dark lifts over the first second of the wake
-		VitalsHudDarken(Canvas, VitalsHudDarkAlpha * (1.0f - FMath::Clamp(Since / VitalsHudFadeSeconds, 0.0f, 1.0f)));
 	}
 	if (OwnVitals->IsDown())
 	{

@@ -6,6 +6,7 @@
 #include "Vitals/ShipAir.h"
 #include "Vitals/SpectateViewBridge.h"
 #include "Vitals/VitalsHud.h"
+#include "Vitals/VitalsFx.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Docking/DockingControlComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
@@ -34,7 +35,9 @@
 #include "GameFramework/PlayerState.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
+#include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "CanvasItem.h"
 
@@ -50,8 +53,6 @@ namespace TTMCrewSpectateLocal
 	constexpr float CrewSpectateCamRadiusCm = 12.0f;
 
 	const FLinearColor CrewSpectateCream(0.96f, 0.92f, 0.80f, 1.0f);
-	const FLinearColor CrewSpectateGibbyBlue(0.25f, 0.62f, 1.0f, 1.0f);
-	const FLinearColor CrewSpectateRed(0.90f, 0.18f, 0.12f, 1.0f);
 
 	const TCHAR* CrewSpectateCamName(EHullCamChannel Channel)
 	{
@@ -414,16 +415,19 @@ bool UCrewSpectateComponent::ServerDoHecklePing()
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(CrewHecklePing), false, Watched);
 	FHitResult Hit;
 	const FVector Point = World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params) ? FVector(Hit.ImpactPoint) : End;
-	FActorSpawnParameters SpawnParams;
-	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	AHecklePingMarker* Marker = World->SpawnActor<AHecklePingMarker>(AHecklePingMarker::StaticClass(), Point, FRotator::ZeroRotator, SpawnParams);
+	// Deferred: the fields are set before BeginPlay, so the listen host's BeginPlay sees a fresh SpawnServerTime (the boop)
+	AHecklePingMarker* Marker = World->SpawnActorDeferred<AHecklePingMarker>(AHecklePingMarker::StaticClass(), FTransform(Point), nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (!Marker)
 	{
 		return false;
 	}
 	const FString Name = PC->PlayerState ? PC->PlayerState->GetPlayerName() : FString(TEXT("Someone"));
 	Marker->Label = FString::Printf(TEXT("%s says: look!"), *Name);
-	Marker->SetLifeSpan(FMath::Max(0.1f, T.HeckleMarkerSeconds));
+	Marker->SpawnServerTime = Now;
+	Marker->LifeSeconds = FMath::Max(0.1f, T.HeckleMarkerSeconds);
+	Marker->FinishSpawning(FTransform(Point));
+	Marker->SetLifeSpan(Marker->LifeSeconds);
 	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] %s heckles at %s (watching %s)."), *Name, *Point.ToCompactString(), *GetNameSafe(Watched));
 	return true;
 }
@@ -554,11 +558,34 @@ void UCrewSpectateComponent::LocalToggleView()
 
 void UCrewSpectateComponent::RestoreHiddenMesh()
 {
+	RestoreWatchedMesh();
+	SetHiddenCarriedMesh(nullptr);
+}
+
+void UCrewSpectateComponent::RestoreWatchedMesh()
+{
 	if (USkeletalMeshComponent* Mesh = HiddenMesh.Get())
 	{
 		Mesh->SetVisibility(true);
 	}
 	HiddenMesh.Reset();
+}
+
+void UCrewSpectateComponent::SetHiddenCarriedMesh(USkeletalMeshComponent* Mesh)
+{
+	if (HiddenCarriedMesh.Get() == Mesh)
+	{
+		return;
+	}
+	if (USkeletalMeshComponent* Old = HiddenCarriedMesh.Get())
+	{
+		Old->SetVisibility(true);
+	}
+	HiddenCarriedMesh = Mesh;
+	if (Mesh)
+	{
+		Mesh->SetVisibility(false);
+	}
 }
 
 bool UCrewSpectateComponent::ApplyCamera(FTViewTarget& InOutViewTarget, float DeltaSeconds)
@@ -617,13 +644,16 @@ bool UCrewSpectateComponent::ApplyCamera(FTViewTarget& InOutViewTarget, float De
 	FRotator Aim = Pawn->GetActorRotation();
 	TTMSpectateView::GetRemoteEyeView(Pawn, DeltaSeconds, Eye, Aim);
 	ACharacter* Character = Cast<ACharacter>(Pawn);
+	// V5 editor round: a body over their shoulder is hidden here in EYES and SHOULDER (it filled the view looking down)
+	ACharacter* Carried = Character ? TTMCrewBody::GetCarriedCrew(Character) : nullptr;
+	SetHiddenCarriedMesh(Carried ? Carried->GetMesh() : nullptr);
 	if (ViewMode == ECrewSpectateView::Eyes)
 	{
 		// Their body mesh hidden on this machine only (their held item stays)
 		USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
 		if (Mesh && HiddenMesh.Get() != Mesh)
 		{
-			RestoreHiddenMesh();
+			RestoreWatchedMesh();
 			Mesh->SetVisibility(false);
 			HiddenMesh = Mesh;
 		}
@@ -632,7 +662,7 @@ bool UCrewSpectateComponent::ApplyCamera(FTViewTarget& InOutViewTarget, float De
 		bHaveArm = false;
 		return true;
 	}
-	RestoreHiddenMesh();
+	RestoreWatchedMesh();
 	const FVector Desired = Eye - Aim.Vector() * T.ShoulderBackCm + Up * T.ShoulderUpCm;
 	InOutViewTarget.POV.Location = Smooth(CrewSpectateArm(World, Pawn, Eye, Desired));
 	InOutViewTarget.POV.Rotation = Aim;
@@ -707,6 +737,24 @@ void AHecklePingMarker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AHecklePingMarker, Label);
+	DOREPLIFETIME(AHecklePingMarker, SpawnServerTime);
+	DOREPLIFETIME(AHecklePingMarker, LifeSeconds);
+}
+
+void AHecklePingMarker::BeginPlay()
+{
+	Super::BeginPlay();
+	// V5: the boop as a quiet 2D UI cue on every machine that sees it new (not a late joiner's first read of an old one);
+	// editor round: 3D at the marker, a ping 20 m out the rear door was silent everywhere
+	UWorld* World = GetWorld();
+	if (World && World->GetNetMode() != NM_DedicatedServer
+		&& TTMCrewSpectateLocal::CrewSpectateServerNow(World) - SpawnServerTime < 0.5)
+	{
+		if (USoundBase* Boop = Cast<USoundBase>(TTMVitalsFx::LoadAudioAsset(TEXT("SFX_HeckleBoop"))))
+		{
+			UGameplayStatics::PlaySound2D(this, Boop, 0.5f);
+		}
+	}
 }
 
 // =====================================================================================================================
@@ -1425,6 +1473,7 @@ void TTMCrewSpectate::DrawHeckleMarkers(AHUD* HUD, UCanvas* Canvas, float TextSc
 	{
 		return;
 	}
+	const double Now = CrewSpectateServerNow(World);
 	for (TActorIterator<AHecklePingMarker> It(World); It; ++It)
 	{
 		if (!IsValid(*It))
@@ -1436,20 +1485,9 @@ void TTMCrewSpectate::DrawHeckleMarkers(AHUD* HUD, UCanvas* Canvas, float TextSc
 		{
 			continue;
 		}
-		UFont* Big = GEngine->GetLargeFont();
-		UFont* Small = GEngine->GetMediumFont();
-		float W = 0.0f;
-		float H = 0.0f;
-		Canvas->StrLen(Big, TEXT("!"), W, H);
-		FCanvasTextItem Bang(FVector2D(Screen.X - W * TextScale, Screen.Y - H * TextScale * 2.0f), FText::FromString(TEXT("!")), Big, CrewSpectateGibbyBlue);
-		Bang.Scale = FVector2D(TextScale * 2.0f, TextScale * 2.0f);
-		Bang.EnableShadow(FLinearColor::Black);
-		Canvas->DrawItem(Bang);
-		Canvas->StrLen(Small, It->Label, W, H);
-		FCanvasTextItem Label(FVector2D(Screen.X - W * TextScale * 0.5f, Screen.Y + 4.0f), FText::FromString(It->Label), Small, CrewSpectateGibbyBlue);
-		Label.Scale = FVector2D(TextScale, TextScale);
-		Label.EnableShadow(FLinearColor::Black);
-		Canvas->DrawItem(Label);
+		// V5: the Signal Blue diamond with an Ink "!", 40 px at any distance, and the label on a dark pill
+		const float Age = It->SpawnServerTime > 0.0 ? static_cast<float>(FMath::Max(0.0, Now - It->SpawnServerTime)) : 1.0f;
+		TTMVitalsFx::DrawHeckleDiamond(Canvas, FVector2D(Screen.X, Screen.Y), It->Label, Age, It->LifeSeconds, TextScale);
 	}
 }
 
@@ -1478,11 +1516,8 @@ void TTMCrewSpectate::DrawCrewLostCard(const UObject* WorldContextObject, UCanva
 		: Where == ECrewLostWhere::Pad ? TEXT("The ship never left the pad.")
 		: Where == ECrewLostWhere::RefusedAtBerth ? TEXT("Refused at the berth. The depot tug will see to the ship.")
 		: TEXT("The ground crew will see to the ship.");
-	FCanvasTileItem Shade(FVector2D(0.0f, Canvas->ClipY * 0.36f), FVector2D(Canvas->ClipX, Canvas->ClipY * 0.22f), FLinearColor(0.0f, 0.0f, 0.0f, 0.7f));
-	Shade.BlendMode = SE_BLEND_Translucent;
-	Canvas->DrawItem(Shade);
-	CrewSpectateCentredText(Canvas, GEngine->GetLargeFont(), TextScale * 3.0f, TEXT("CREW LOST"), Canvas->ClipY * 0.38f, CrewSpectateRed);
-	CrewSpectateCentredText(Canvas, GEngine->GetMediumFont(), TextScale * 1.2f, Line, Canvas->ClipY * 0.50f, CrewSpectateCream);
+	// V5: the INTEROFFICE MEMO card over the dimmed world (its sting is UVitalsFxSubsystem's, on the live edge only)
+	TTMVitalsFx::DrawCrewLostMemo(Canvas, TextScale, Line);
 }
 
 bool TTMCrewSpectate::BuildCrewDownLine(const UObject* WorldContextObject, FString& OutLine)

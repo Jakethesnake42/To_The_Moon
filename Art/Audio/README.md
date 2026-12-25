@@ -183,6 +183,17 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_JetLowBeep.wav` | Low tank: one soft round 880 Hz beep | F6e-3: every 2 s while the jet tank is Low (the code times it). Wearer 2D, others quiet 3D ATT_SFX_Small | one-shot (0.15 s) | `/Game/Audio/SFX/SFX_JetLowBeep` |
 | `SFX/SFX_ValveHissLoop.wav` | The JET TOP-UP valve filling: a bright steady hiss (high-passed 2 kHz) with a gentle swell | F6e-3: AEvaJetTopUpValve, looping while the valve is held. ATT_SFX_Small | **loop** (1 s) | `/Game/Audio/SFX/SFX_ValveHissLoop` |
 | `SFX/SFX_ValveDialTick.wav` | The valve's dial tick | F6e-3: AEvaJetTopUpValve, every 10 % filled. ATT_SFX_Small | one-shot (0.05 s) | `/Game/Audio/SFX/SFX_ValveDialTick` |
+| `SFX/SFX_BreathLoop.wav` | Helmet breath: in (band-pass noise 900 Hz, 1.2 s), out (600 Hz, 1.8 s), a 0.6 s gap | V5: owner 2D (-6 dB, 3 kHz low-pass suited) when on the suit tank in bad air or Air under 30; under 30 pitch and rate x1.4 | **loop** (3.6 s) | `/Game/Audio/SFX/SFX_BreathLoop` |
+| `SFX/SFX_ColdChatter.wav` | Teeth chatter: 2.5 kHz clicks at 14 Hz in 0.4 s bursts, 0.3 s apart | V5: owner 2D while Warmth is under 30; volume rises with t = (30 - Warmth) / 30 | **loop** (1.4 s) | `/Game/Audio/SFX/SFX_ColdChatter` |
+| `SFX/SFX_HeartbeatLubDub.wav` | One heartbeat: a 55 Hz 'lub', a softer 48 Hz 'dub' 140 ms later, low-passed 400 Hz | V5: the code times it. Owner 2D (80-110 bpm low, 70 to 40 bpm blacked out); others 3D on ATT_SFX_Heartbeat (silent at 300 cm), 90 bpm Low, 50 bpm Blacked out | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_HeartbeatLubDub` |
+| `SFX/SFX_BlackoutDown.wav` | A TV switching off: a whine falling 6 kHz to 200 Hz, a soft 'bwomp' and a click | V5: BlackoutBegin, owner 2D | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_BlackoutDown` |
+| `SFX/SFX_WakeUp.wav` | A TV switching on (a whine rising 200 Hz to 4 kHz), then a cartoon gasp | V5: WakeBegin. Owner 2D; others 3D ATT_SFX_Small | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_WakeUp` |
+| `SFX/SFX_CanisterHissLoop.wav` | A soda-siphon hiss: high-passed noise with a fizz of clicks at about 40 per s | V5: looping while the 2 s canister hold runs. ATT_SFX_Small | **loop** (1 s) | `/Game/Audio/SFX/SFX_CanisterHissLoop` |
+| `SFX/SFX_CanisterPop.wav` | A siphon 'pssht' and a cork 'pok' | V5: CanisterUseEnd (used), then SFX_WakeUp for the woken. ATT_SFX_Small | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_CanisterPop` |
+| `SFX/SFX_DeathSting.wav` | A muted trombone: G4, F#4, F4, then a long wobbling E4 | V5: Died. Owner 2D; others within 10 m 3D ATT_SFX_Medium. The PA chime and subtitle follow when it ends | one-shot (2.2 s) | `/Game/Audio/SFX/SFX_DeathSting` |
+| `SFX/SFX_HaloChime.wav` | A tiny harp glissando up an octave (8 plucks, 40 ms apart) | V5: the halo appears. ATT_SFX_Small | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_HaloChime` |
+| `SFX/SFX_HeckleBoop.wav` | A soft 'boop': a sine gliding 660 to 520 Hz with a quiet 2nd harmonic | V5: a heckle ping, 3D at the marker. ATT_SFX_Small | one-shot (0.25 s) | `/Game/Audio/SFX/SFX_HeckleBoop` |
+| `SFX/SFX_CrewLostSting.wav` | An airline jingle on vibraphone (C5, E5, G5, C6) whose last note sags flat, over a soft organ chord | V5: CrewLostBegin (the CREW LOST card), 2D on every machine | one-shot (2.8 s) | `/Game/Audio/SFX/SFX_CrewLostSting` |
 
 ## Setup suggestions
 

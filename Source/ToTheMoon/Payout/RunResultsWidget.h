@@ -104,6 +104,9 @@ private:
 
 	// Small builders
 	UTextBlock* MakeText(const FText& Text, FName Typeface, int32 Size, const FLinearColor& Color);
+
+	/** V5: a HUD glyph (T_Icon_*) tinted Color at SizePx, else Fallback as text. */
+	UWidget* MakeGlyph(const TCHAR* IconName, const TCHAR* Fallback, const FLinearColor& Color, float SizePx);
 	void AddSectionHeading(const FText& Text);
 	void AddRow(const TArray<TPair<UWidget*, float>>& Cells, const FMargin& RowPadding);
 	void AddMoneyRow(const FText& Label, int32 Amount, FName Typeface, int32 Size, const FLinearColor& Color, float Indent, bool bPlus = false);

@@ -2567,6 +2567,158 @@ def s_valve_dial_tick(rng, n):
     return out
 
 
+# ---- Stage 17 V5 vitals and death (Docs/Art/Brief_Stage17V5_Vitals.md section 6) ---------------------------------
+
+def _phase(i, period):
+    """Time within a repeating period (s), so loop layers repeat exactly."""
+    return (i / SR) % period
+
+
+def s_breath_loop(rng, n):
+    # helmet breath, period 3.6 s: in = band-pass noise at 900 Hz swelling over 1.2 s; out = band-pass 600 Hz over 1.8 s
+    # falling; a 0.6 s gap. The envelopes are functions of the phase, so the 3.6 s loop repeats exactly.
+    inn = bp(noise(rng, n), 900.0, 1.2)
+    out_ = bp(noise(rng, n), 600.0, 1.0)
+    y = zeros(n)
+    for i in range(n):
+        t = _phase(i, 3.6)
+        if t < 1.2:
+            e = math.sin(0.5 * math.pi * t / 1.2) ** 2 * (1.0 if t < 1.05 else 0.5 + 0.5 * math.cos(math.pi * (t - 1.05) / 0.15))
+            y[i] = inn[i] * e * 0.8
+        elif t < 3.0:
+            u = (t - 1.2) / 1.8
+            e = min(1.0, u / 0.08) * (1.0 - u) ** 1.5
+            y[i] = out_[i] * e
+    return lp(y, 4000.0)
+
+
+def s_cold_chatter(rng, n):
+    # teeth chatter, period 0.7 s: 0.4 s of 2.5 kHz clicks at 14 Hz, then 0.3 s quiet (two bursts per 1.4 s loop)
+    y = zeros(n)
+    step = 1.0 / 14.0
+    t = 0.0
+    while t < n / SR:
+        ph = t % 0.7
+        if ph < 0.4 - 1e-9:
+            amp = 0.7 + 0.3 * rng.random()
+            add_into(y, click(rng, ns(0.03), 2500.0 * (0.95 + 0.1 * rng.random()), amp, 0.004, 3200.0), t, 1.0)
+        t += step
+    return y
+
+
+def s_heartbeat_lub_dub(rng, n):
+    # one beat: lub = thump(55 Hz) 60 ms, dub 140 ms later = a softer thump(48 Hz), through a 400 Hz low-pass
+    y = zeros(n)
+    add_into(y, thump(ns(0.12), 70.0, 55.0, 0.015, 0.045), 0.0, 1.0)
+    add_into(y, thump(ns(0.12), 60.0, 48.0, 0.015, 0.04), 0.14, 0.65)
+    return lp(y, 400.0)
+
+
+def s_blackout_down(rng, n):
+    # a TV switching off: a high whine falling 6 kHz to 200 Hz in 0.4 s, a soft "bwomp" thump(70 Hz) and a click
+    y = zeros(n)
+    m = ns(0.4)
+    wh = mul(osc(sweep(6000.0, 200.0, m), m), env_gate(m, 0.01, 0.3, 0.09))
+    add_into(y, wh, 0.0, 0.35)
+    add_into(y, thump(ns(0.25), 110.0, 70.0, 0.03, 0.08), 0.02, 0.9)
+    add_into(y, click(rng, ns(0.04), 1800.0, 0.8, 0.005), 0.0, 0.6)
+    add_into(y, lp(burst(rng, ns(0.2), 0.05), 1500.0), 0.03, 0.25)
+    return y
+
+
+def s_wake_up(rng, n):
+    # a TV switching on (a whine rising 200 Hz to 4 kHz in 0.25 s), then a cartoon gasp: a noise burst through a
+    # band-pass rising 500 to 1,800 Hz
+    y = zeros(n)
+    m = ns(0.25)
+    add_into(y, mul(osc(sweep(200.0, 4000.0, m), m), env_gate(m, 0.02, 0.18, 0.05)), 0.0, 0.3)
+    add_into(y, click(rng, ns(0.04), 1600.0, 0.6, 0.005), 0.0, 0.4)
+    g = ns(0.45)
+    gasp = mul(noise(rng, g), env_gate(g, 0.06, 0.12, 0.27))
+    gasp = bp(gasp, lambda t: 500.0 * (1800.0 / 500.0) ** min(1.0, t / 0.3), 1.8)
+    add_into(y, gasp, 0.3, 1.0)
+    return y
+
+
+def s_canister_hiss_loop(rng, n):
+    # a soda-siphon hiss: high-passed (3 kHz) noise with a fizz of random clicks at about 40 per s
+    y = scale(hp(noise(rng, n), 3000.0), 0.5)
+    t = rng.random() * 0.025
+    while t < n / SR:
+        add_into(y, bp(burst(rng, ns(0.006), 0.0008), 5000.0 + 3000.0 * rng.random(), 2.0), t, 0.6 + 0.6 * rng.random())
+        t += rng.expovariate(40.0)
+    return y
+
+
+def s_canister_pop(rng, n):
+    # a siphon "pssht" (a high noise burst) and a cork "pok" (thump(300 Hz), 8 ms) at its end
+    y = zeros(n)
+    m = ns(0.22)
+    add_into(y, mul(hp(noise(rng, m), 2500.0), env_gate(m, 0.004, 0.08, 0.13)), 0.0, 0.8)
+    add_into(y, thump(ns(0.06), 380.0, 300.0, 0.004, 0.008), 0.2, 1.0)
+    add_into(y, bp(burst(rng, ns(0.03), 0.004), 1200.0, 1.5), 0.2, 0.5)
+    return y
+
+
+def _trombone(rng, n, f, vib=0.0, wah=(500.0, 1400.0), wah_t=0.25):
+    """A muted trombone note: a saw through a 1.2 kHz low-pass, a 'wah' band-pass opening over wah_t s."""
+    fr = [f * (1.0 + vib * math.sin(TAU * 5.0 * i / SR) * min(1.0, i / SR / 0.3)) for i in range(n)]
+    x = osc(fr, n, "saw", max_harm=24)
+    x = lp(x, 1200.0)
+    w = bp(x, lambda t: wah[0] * (wah[1] / wah[0]) ** min(1.0, t / wah_t), 1.3)
+    return [0.45 * a + 0.9 * b for a, b in zip(x, w)]
+
+
+def s_death_sting(rng, n):
+    # a muted trombone: G4, F#4, F4 descending, then a long wobbling E4 (5 Hz vibrato) - the "wah wah wah wahhh"
+    y = zeros(n)
+    notes = [(392.0, 0.0, 0.34), (369.99, 0.36, 0.34), (349.23, 0.72, 0.36)]
+    for f, at, d in notes:
+        m = ns(d)
+        add_into(y, mul(_trombone(rng, m, f), env_gate(m, 0.025, d - 0.11, 0.08)), at, 1.0)
+    m = ns(1.12)
+    add_into(y, mul(_trombone(rng, m, 329.63, vib=0.018, wah=(450.0, 1300.0), wah_t=0.4), env_gate(m, 0.03, 0.62, 0.47)),
+             1.08, 1.0)
+    return y
+
+
+def s_halo_chime(rng, n):
+    # a tiny harp glissando up an octave: 8 plucked sines 40 ms apart (C6 major scale to C7)
+    y = zeros(n)
+    for k, semi in enumerate((0, 2, 4, 5, 7, 9, 11, 12)):
+        f = 1046.5 * 2.0 ** (semi / 12.0)
+        add_into(y, modes(ns(0.3), [f, 2.0 * f], [0.12, 0.05], [1.0, 0.2]), 0.04 * k, 0.75 + 0.03 * k)
+    return y
+
+
+def s_heckle_boop(rng, n):
+    # a soft "boop": a sine gliding 660 to 520 Hz, 5 ms attack / 180 ms decay, a 2nd harmonic at -12 dB
+    f = sweep(660.0, 520.0, n, 0.06)
+    x = [a + 0.25 * b for a, b in zip(osc(f, n), osc([2.0 * v for v in f], n))]
+    return mul(x, env_perc(n, 0.005, 0.07))
+
+
+def s_crew_lost_sting(rng, n):
+    # a four-note airline jingle on vibraphone (C5, E5, G5, C6); the last note sags a semitone flat and fades, under a
+    # soft organ chord (C4, E4, G4)
+    y = zeros(n)
+    for k, f in enumerate((523.25, 659.26, 783.99)):
+        add_into(y, vibe_note(ns(1.4), f, 0.9), 0.22 * k, 1.0)
+    m = ns(2.0)
+    fr = [1046.5 * 2.0 ** (-min(1.0, max(0.0, (i / SR - 0.35) / 0.9)) / 12.0) for i in range(m)]
+    sag = mul(osc(fr, m), [math.exp(-i / SR / 0.9) * (0.85 + 0.15 * math.sin(TAU * 6.0 * i / SR)) for i in range(m)])
+    sag = [a + 0.12 * b for a, b in zip(sag, osc([4.0 * v for v in fr], m))]
+    add_into(y, sag, 0.66, 0.9)
+    o = ns(2.6)
+    org = zeros(o)
+    for f in (261.63, 329.63, 392.0):
+        for h, a in ((1, 1.0), (2, 0.4), (4, 0.15)):
+            add_into(org, osc(f * h, o), 0.0, a)
+    org = mul(org, env_gate(o, 0.15, 1.6, 0.85))
+    add_into(y, lp(org, 2000.0), 0.0, 0.06)
+    return y
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -3096,6 +3248,40 @@ SOUNDS = [
      "F6e-3: AEvaJetTopUpValve, looping while the valve is held. ATT_SFX_Small"),
     ("ValveDialTick", s_valve_dial_tick, 0.05, False, 0.01,
      "The valve's dial tick", "F6e-3: AEvaJetTopUpValve, every 10 % filled. ATT_SFX_Small"),
+    # Stage 17 V5 vitals and death (Docs/Art/Brief_Stage17V5_Vitals.md section 6)
+    ("BreathLoop", s_breath_loop, 3.6, True, 0.0,
+     "Helmet breath: in (band-pass noise 900 Hz, 1.2 s), out (600 Hz, 1.8 s), a 0.6 s gap",
+     "V5: owner 2D (-6 dB, 3 kHz low-pass suited) when on the suit tank in bad air or Air under 30; under 30 pitch and rate x1.4"),
+    ("ColdChatter", s_cold_chatter, 1.4, True, 0.0,
+     "Teeth chatter: 2.5 kHz clicks at 14 Hz in 0.4 s bursts, 0.3 s apart",
+     "V5: owner 2D while Warmth is under 30; volume rises with t = (30 - Warmth) / 30"),
+    ("HeartbeatLubDub", s_heartbeat_lub_dub, 0.4, False, 0.05,
+     "One heartbeat: a 55 Hz 'lub', a softer 48 Hz 'dub' 140 ms later, low-passed 400 Hz",
+     "V5: the code times it. Owner 2D (80-110 bpm low, 70 to 40 bpm blacked out); others 3D on ATT_SFX_Heartbeat (silent at 300 cm), 90 bpm Low, 50 bpm Blacked out"),
+    ("BlackoutDown", s_blackout_down, 0.6, False, 0.08,
+     "A TV switching off: a whine falling 6 kHz to 200 Hz, a soft 'bwomp' and a click",
+     "V5: BlackoutBegin, owner 2D"),
+    ("WakeUp", s_wake_up, 0.8, False, 0.08,
+     "A TV switching on (a whine rising 200 Hz to 4 kHz), then a cartoon gasp",
+     "V5: WakeBegin. Owner 2D; others 3D ATT_SFX_Small"),
+    ("CanisterHissLoop", s_canister_hiss_loop, 1.0, True, 0.0,
+     "A soda-siphon hiss: high-passed noise with a fizz of clicks at about 40 per s",
+     "V5: looping while the 2 s canister hold runs. ATT_SFX_Small"),
+    ("CanisterPop", s_canister_pop, 0.4, False, 0.05,
+     "A siphon 'pssht' and a cork 'pok'",
+     "V5: CanisterUseEnd (used), then SFX_WakeUp for the woken. ATT_SFX_Small"),
+    ("DeathSting", s_death_sting, 2.2, False, 0.3,
+     "A muted trombone: G4, F#4, F4, then a long wobbling E4",
+     "V5: Died. Owner 2D; others within 10 m 3D ATT_SFX_Medium. The PA chime and subtitle follow when it ends"),
+    ("HaloChime", s_halo_chime, 0.6, False, 0.1,
+     "A tiny harp glissando up an octave (8 plucks, 40 ms apart)",
+     "V5: the halo appears. ATT_SFX_Small"),
+    ("HeckleBoop", s_heckle_boop, 0.25, False, 0.05,
+     "A soft 'boop': a sine gliding 660 to 520 Hz with a quiet 2nd harmonic",
+     "V5: a heckle ping, 3D at the marker. ATT_SFX_Small"),
+    ("CrewLostSting", s_crew_lost_sting, 2.8, False, 0.4,
+     "An airline jingle on vibraphone (C5, E5, G5, C6) whose last note sags flat, over a soft organ chord",
+     "V5: CrewLostBegin (the CREW LOST card), 2D on every machine"),
 ]
 
 

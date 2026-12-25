@@ -673,6 +673,20 @@ station's main terminal is a retro-future glass dome. **Art calls [Claude, 18 De
   sits near the Avocado suit (`#6E8B2F`); trees never stand where suits are read (they are 300 m out), but art-director
   confirms in the grey test.
 
+### Vitals and death (stage 17)
+
+Brief: `Docs/Art/Brief_Stage17V5_Vitals.md`. **[Claude, 25 Dec 2026]**
+- **Airline customer care, never medical or gory:** no blood, choking or skulls. A blackout is a TV going off the air (CRT
+  switch-off, a PLEASE STAND BY card); death is a halo and a polite memo.
+- **One screen edge per vital:** Warmth = Starlight frost crystals from the corners; Air = a Panel Slate to Ink tunnel;
+  Health = a Hazard Red edge pulse with triangles. Only Health is red on screen.
+- **Blacked out vs dead at a glance:** circling Starlight stars (lit, can be saved) vs a halo (`Starlight_Glow` on
+  `MI_Palette_Sign`, the one emissive: "recover this body").
+- **Three outside heads, three silhouettes:** crew helmet = egg with ear discs; passenger bubble = ball with a knot; crew
+  economy hood = a tall clear bag with an orange twist-tie.
+- **The canister is a chrome soda siphon** with a Hi-Vis lever (no red cap); the SPARE AIR rack is trustworthy safety kit,
+  its only gag an empty "BAY 3: BUDGET CUT" bay. No new palette cells.
+
 ## Shape language
 
 - **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.
@@ -865,3 +879,8 @@ station's main terminal is a retro-future glass dome. **Art calls [Claude, 18 De
     tick and keeps the coat. Outside, hats ride on top of the bubble. "Disembarked early. Very early." only ever
     follows a safe-fate line. Gibby's "Thank you for flying with us!" rides on a new jingle with a subtitle until his
     voice is decided (question 14). All in `Docs/Art/Brief_Stage9_Lever.md`.
+24. **Vitals and death art calls [Claude, 25 Dec 2026] (overrule any).** A blackout is a CRT switch-off and a PLEASE
+    STAND BY card; a dead body gets a glowing halo, a blacked-out one circling stars; the crew economy hood is a clear
+    bag with a twist-tie and an ECONOMY band; the canister is a chrome soda siphon; the rack has a "BAY 3: BUDGET CUT"
+    gag; the death sting is a muted trombone and CREW LOST a jingle that goes flat. Is a sad-trombone death too silly
+    for losing a friend, or exactly the tone? All in `Docs/Art/Brief_Stage17V5_Vitals.md`.

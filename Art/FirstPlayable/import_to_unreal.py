@@ -38,6 +38,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage9Board   (stage 9: Home_TicketBook = the book's pivot pose, + the stage 8 bracket tabs; in the editor)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DomeTerminal   (dome terminal T2: all new meshes; headless is fine)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6e   (F6e-3 Gibby Jets: backpack + locker re-import, the valve new, 12 sounds; headless with the editor CLOSED)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Vitals   (stage 17 V5: 6 new meshes, 11 sounds, ATT_SFX_Heartbeat, SMX_Blackout; headless is fine)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -423,9 +424,16 @@ SETS = {
     'F6e': ['SM_Suit_Backpack', 'SM_SuitLocker_Suit', 'SM_SuitLocker', 'SM_JetValve_Base', 'SM_JetValve_Knob'],
     # F6e-3 art Review 1 (J4 Fwd nozzles re-aimed, J5 stencil and valve plaque): only the meshes that changed
     'F6eR1': ['SM_Suit_Backpack', 'SM_SuitLocker_Suit', 'SM_JetValve_Base'],
+    # Stage 17 V5 vitals and death (build_vitals.py): the halo (MI_Palette_Sign), the dizzy star, the crew economy hood
+    # (glass slot), the spare air canister and its EMPTY tag, the SPARE AIR rack. All new. Plus the 11 V5 sounds,
+    # ATT_SFX_Heartbeat and SMX_Blackout (made by import_sfx.py). The HUD textures: Art/UI/HUD/import_vitals_hud.py.
+    'Vitals': ['SM_Body_Halo', 'SM_FX_DizzyStar', 'SM_Float_Hood_Crew', 'SM_AirCanister', 'SM_AirCanister_EmptyTag',
+               'SM_SpareAirRack'],
 }
 # Sound waves per set: Art/Audio/SFX/SFX_<name>.wav into /Game/Audio/SFX with the settings in Tools/Audio/import_sfx.py
 SET_SOUNDS = {
+    'Vitals': ['BreathLoop', 'ColdChatter', 'HeartbeatLubDub', 'BlackoutDown', 'WakeUp', 'CanisterHissLoop', 'CanisterPop',
+               'DeathSting', 'HaloChime', 'HeckleBoop', 'CrewLostSting'],
     'F6e': ['JetFwipLoop', 'JetFwipStart_01', 'JetFwipStart_02', 'JetFwipStart_03', 'JetSputter', 'JetCutOut',
             'JetEmptyClick', 'JetHoldOn', 'JetHoldOff', 'JetLowBeep', 'ValveHissLoop', 'ValveDialTick'],
     'Stage14d': ['OversizeTubaParp', 'OversizeClockBong', 'OversizeCanoeThunk'],
@@ -564,6 +572,9 @@ SIGN_FACES |= {'SM_Field_Pylon'}
 # cupola's starburst, the sputnik globes and the far model's windows are glow cells on MI_Palette_Lamp.
 GLASS |= {'SM_Dome_Glass'}
 GLASS_SLOTS |= {'SM_Gangway_Vault', 'SM_Gangway_Tube'}
+# Stage 17 V5: the crew economy hood's bag is its glass slot; the halo is a neutral lit face (Starlight_Glow, 1.5x)
+GLASS_SLOTS |= {'SM_Float_Hood_Crew'}
+SIGN_FACES |= {'SM_Body_Halo'}
 LAMPS |= {'SM_Dome_Cupola', 'SM_Dome_SputnikLamp', 'SM_Depot_FarModel'}
 
 # ---------------------------------------------------------------- textures

@@ -1304,8 +1304,8 @@ Status: **Built, needs playtest** (reviewed by reading at 180334b, 24 Dec 2026; 
 - **The pack's turn is fixed,** measured idle, walking and floating. Poses with another torso twist would leave the nozzles off line.
 - **A second player joining or leaving the valve** restarts its ticks.
 
-## Crew vitals (stage 17 V1 to V4)
-Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by reading at 5aa8c5c, 24 Dec 2026; V3 reviewed by reading at 2bd56ef, 25 Dec 2026, before any Editor build or headless run; V4 money reviewed by reading at b1f5811, 25 Dec 2026, reported headless: vitals 132/132, crewbody passes, no editor round yet. Reported headless results for V2: vitals 67 checks pass, crewbody passes at 0, 100 and 200 ms, jets and valve pass; the 2P editor test was running at review time). Spec and checklists: `Docs/Vitals_Plan.md`. All numbers are PLACEHOLDER in `FCrewVitalsTuning` (not in `Data/`). Air or Warmth at 0 blacks you out; blackout and death are under "Blackout, revive, death" below.
+## Crew vitals (stage 17 V1 to V5)
+Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by reading at 5aa8c5c, 24 Dec 2026; V3 reviewed by reading at 2bd56ef, 25 Dec 2026, before any Editor build or headless run; V4 money reviewed by reading at b1f5811, 25 Dec 2026, reported headless: vitals 132/132, crewbody passes, no editor round yet; V5 look and sound reviewed by reading at 04a1f86, 25 Dec 2026, editor test running at review time. Reported headless results for V2: vitals 67 checks pass, crewbody passes at 0, 100 and 200 ms, jets and valve pass; the 2P editor test was running at review time). Spec and checklists: `Docs/Vitals_Plan.md`. All numbers are PLACEHOLDER in `FCrewVitalsTuning` (not in `Data/`). Air or Warmth at 0 blacks you out; blackout and death are under "Blackout, revive, death" below.
 
 - **Who.** Every crew member has Air, Warmth and Health (0-100), and a suit air tank while suited. Passengers have none. Nothing hurts Health yet except debug; it comes back 1 a second after 10 s without a hit.
 - **Good air** refills Air (20 a second) and Warmth (10 a second). The suit tank is not used.
@@ -1332,13 +1332,13 @@ Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by readin
 - **Others see** `Zib is blacked out (0:09)` or `Zib (deceased)` within 3 m; the pilot's CREW OUTSIDE line shows `Zib, BLACKED OUT 0:09` or `Zib, DECEASED`.
 - **Leaving while down.** Blacked out: the body goes, the carry ends, and it counts as a death ("left mid-nap"). Dead and already spectating: the body stays in the ship.
 - **Not built:** dragging by the hand, life ring auto-catch (only someone who caught the ring while awake is on it), carry turning into a tow at the door, muffled sound, a pilot line for someone down inside.
-- **Co-op split.** The server decides everything. Limp and woozy ride in the predicted move with a grace of a round trip plus 0.3 s. The carry is server-placed. Ragdoll, dark screen, labels and death camera are local.
+- **Co-op split.** The server decides everything. Limp and woozy ride in the predicted move with a grace of a round trip plus 0.3 s. The carry is server-placed. Ragdoll, blackout screen, labels and death camera are local.
 - **Debug (not in Shipping).** `Blackout`, `Kill`, `Revive`, `Hurt <amount>`, `BodyUnpossess` (all take `[player]`).
 - **Code:** `Vitals/CrewVitalsComponent`, `Vitals/CrewVitalsRecords`, `Vitals/AirCanister`, `Vitals/VitalsHud`, `Physics/CrewBody.cpp`, `Physics/CrewBodyBridge.h`, `ToTheMoonCharacterMovementComponent`, `ToTheMoonPlayerController` (carry input), `Physics/CrewBodyTest.cpp`, `Tools/Tests/vitals/crewbody_headless.sh`.
 
 ### Spectating, the dead list and the all-dead end (stage 17 V3)
 - **Spectating.** 2 s after death you leave your body (server) and watch. The list is the living crew in player order, then the hull cameras (DOOR, TAIL, PORT, STBD, NOSE), then your own body. It starts on the first living crewmate, else TAIL. If what you watch goes away it moves on within 0.25 s.
-- **Spectator controls.** LMB next, RMB back, Space swaps EYES and SHOULDER, E pings (a marker at the aim point of the person you watch, up to 20 m, 3 s, one every 3 s, no sound yet). A spectator sees no vitals row, wrist strip or prompts, and cannot use anything.
+- **Spectator controls.** LMB next, RMB back, Space swaps EYES and SHOULDER, E pings (a marker at the aim point of the person you watch, up to 20 m, 3 s, one every 3 s; V5 adds a blue diamond and a boop, see the known limits for the host). A spectator sees no vitals row, wrist strip or prompts, and cannot use anything.
 - **The dead list.** Kept by player id (by name if there is no id). Rejoining while on it makes you a spectator with no pawn. New players join alive. The living see a CREW DOWN line on the pilot panel.
 - **The all-dead end.** When a death leaves nobody alive in a running mission, the ship calms and 3 s later the mission jumps to Payout: a 3 s CREW LOST card, then results with a TOTAL LOSS stamp, rating SEE ME. In flight and not docked, the ship is towed. On the pad or docked there is no tow. Joining during the 3 s does not cancel it.
 - **Money.** See "Deaths and money" below.
@@ -1366,8 +1366,28 @@ Numbers: `Data/Milestone5_Vitals.csv`, kept in step with the `FPayoutTuning` def
 - **Co-op split.** Server only; clients see the replicated statement and company.
 - **Code:** `Payout/PayoutComponent` (`BuildCrewFeeLines`), `Payout/PayoutTypes.h`, `Company/CompanyComponent`, `Company/CompanyTypes.h`, `Company/TTMCompanySave.h`, `Docking/DockingControlComponent` (`ServerBillReturnedToSender`), `Refuel/RefuelComponent`, `EVA/OutsideStateComponent` (`ServerRescued`), `Vitals/CrewSpectate`.
 
+### Look and sound (stage 17 V5)
+Status: **Built, needs playtest.** Brief: `Docs/Art/Brief_Stage17V5_Vitals.md`. All local and cosmetic, from state that already replicates; a dedicated server does none of it.
+
+- **Screen edges (owner).** Under 30: frost (Warmth), a closing tunnel (Air), a beating red edge (Health); a Health hit flashes red for 0.4 s. Half strength in the pilot seat.
+- **Blackout (owner).** A 0.5 s CRT switch-off, then PLEASE STAND BY with `BLACKED OUT 0:12`; the clock turns green with a check while a rescue stops it. Waking: a 0.4 s switch-on, then a vignette and a +-2 deg camera roll while woozy. Other sounds are muffled (800 Hz, -8 dB).
+- **Reduced motion.** `ttm.ReducedMotion 1` steadies the tunnel and red edge and stops the roll (no options menu yet).
+- **Cards and HUD.** A condolence card for the dead player; the CREW LOST memo; a red triangle and a glyph on alarmed vitals rows; TOTAL LOSS as a tilted stamp; halo and check or triangle beside each death line.
+- **Seen by everyone.** A halo over a dead body (hidden on the carrier's machine); three stars over a blacked-out or waking crew member (mesh fallback: `NS_DizzyStars` is not imported); the crew economy hood instead of the bubble helmet; the soda siphon canister with its EMPTY tag, hiss, pop and puff; the SPARE AIR rack; the heckle diamond.
+- **Sounds.** Heartbeat (owner 80-110 bpm with a vital under 30, 70 down to 40 blacked out; others within 300 cm, 90 bpm Low, 50 blacked out), breath loop, teeth chatter, blackout, wake, death sting, halo chime, then Gibby's PA death line, CREW LOST sting. Owner sounds are low-passed at 3 kHz while suited. A late joiner gets no replayed one-shots.
+- **Poses (each machine's own ragdoll).** Inside: knees and elbows 120 deg total (+-60, not one-way), 5 deg sideways; neck +-30, spine +-20; angular damping 4, joint damping 8. Outside: spin capped at 20 deg/s, arms drift on a soft drive (stiffness 6, damping 5), joint damping 4, angular 1. Carried: fireman's carry at rotation (-30, 0, 180), dangling limbs damped 1.5 and 3; the carried player's camera glides (carrier speed + 900 cm/s).
+- **Knobs:** `RagdollHingeRangeDeg`, `RagdollHingeSideLimitDeg`, `RagdollNeckLimitDeg`, `RagdollSpineLimitDeg`, `RagdollAngularDamping`, `RagdollJointDamping`, `OutsideSpinMaxDegS`, `OutsideArmDriveStiffness`/`Damping`, `OutsideJointDamping`, `OutsideAngularDamping`, `CarryLimbAngularDamping`, `CarryLimbJointDamping`, `CrewCarryRotation` (on the movement component).
+- **Debug (not in Shipping).** `VitalsFX <frost|tunnel|pulse|standby|woozy> <0-1>`, `VitalsFX off`.
+- **Code:** `Vitals/VitalsFx`, `Vitals/VitalsHud`, `Vitals/AirCanister`, `Vitals/CrewSpectate`, `ToTheMoonHUD`, `ToTheMoonCameraManager`, `Payout/RunResultsWidget`, `EVA/OutsideStateComponent`, `Physics/CrewBody.cpp`. Assets: `/Game/UI/HUD`, `/Game/Audio`, `Tools/Audio/import_sfx.py`.
+
 ### Crew vitals known limits and open issues (reviewer-qa, reading only)
-V4 (25 Dec 2026, at b1f5811):
+V5 (25 Dec 2026, at 04a1f86):
+- **The listen host never hears the heckle boop** (the marker starts before its spawn time is set).
+- **Knees and elbows may bend backwards:** the limits are symmetric and the brief asks for one way only. Outside, the knees get no bend.
+- **The blackout muffle also covers the owner's own heartbeat and blackout sound.**
+- HUD textures are only weakly held, so a packaged game may reload them after each garbage collection (a possible hitch).
+
+V4 (25 Dec 2026, at b1f5811; the first four are reported fixed, see "Review fixes" above, not re-reviewed):
 - **The abandoned-flight bill leaves out crates** not yet billed, so quitting a cargo run is cheaper than losing the crew.
 - **It leaves out the tow after a hull-zero tow,** and adds a tow after the ship has latched at the depot.
 - **It ignores deaths already recorded** (the 500 Lone Crew line, dead players who left).
@@ -1375,14 +1395,14 @@ V4 (25 Dec 2026, at b1f5811):
 - **TOTAL LOSS statement:** a stowaway line still reads "(bonus)" though none is paid.
 
 V3 (25 Dec 2026): the six review findings (stuck dead, double billing, self-restart, quit-and-rejoin, Lone Crew free ride, Revive in the wait) are fixed in 368bddd and checked in 2P/3P PIE. Still open:
-- No sound for the heckle ping yet. The rejoin match falls back to the player's name when the net id differs (a name clash is possible).
+- The rejoin match falls back to the player's name when the net id differs (a name clash is possible).
 - The two V3 money items (pad fuel top-up, "By the book" on TOTAL LOSS) are fixed in V4.
 
 Open from V2 (24 Dec 2026):
 - The other V2 limits listed before (early tug wake, carrier sitting down, carrier leading a passenger, immediate tug pickup) are fixed, and so are the four V1 limits (1e85d7f).
 
 ## Planned: vitals, death, rough-housing and side gigs (milestone 5, stages 17-21)
-Status: **Planned (19 Dec 2026). Stage 17 V1 to V4 are built (see "Crew vitals"); the rest is not.** Replaces the old stages 17-20 (side gigs with catches, prank charges, the Gibby Hotline). Specs: `Docs/Vitals_Plan.md` (17), `Docs/SideGigs_Plan.md` (18-21), summary in `Docs/MissionFlow_Plan.md` section 11.
+Status: **Planned (19 Dec 2026). Stage 17 V1 to V5 are built (see "Crew vitals"); the rest is not.** Replaces the old stages 17-20 (side gigs with catches, prank charges, the Gibby Hotline). Specs: `Docs/Vitals_Plan.md` (17), `Docs/SideGigs_Plan.md` (18-21), summary in `Docs/MissionFlow_Plan.md` section 11.
 
 - **Vitals (17):** Air, Warmth, Health per crew member (server, values owner-only). Outside unsuited, a vented hold and a holed room drain them; the suit tank lasts 4 min. Air or Warmth at 0: a 15 s blackout a crewmate can revive (carry to air, reel, tow, spare air canister); then death. Health 0 kills at once. Dead players spectate the living until the mission ends; all crew dead ends the mission (towed, TOTAL LOSS).
 - **Rough-housing (18):** thrown props knock out crew, passengers and stowaways for 1-3 s (ragdoll, 4 s immunity); a crewmate's tether can be unhooked (1.5 s, the victim can brace).

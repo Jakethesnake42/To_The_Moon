@@ -12,6 +12,7 @@
 #include "Components/ButtonSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ScaleBox.h"
@@ -25,6 +26,8 @@
 #include "Components/WrapBox.h"
 #include "Components/WrapBoxSlot.h"
 #include "Kismet/GameplayStatics.h"
+#include "Engine/Texture2D.h"
+#include "Vitals/VitalsFx.h"
 #include "Styling/CoreStyle.h"
 
 #define LOCTEXT_NAMESPACE "RunResults"
@@ -128,6 +131,20 @@ UTextBlock* URunResultsWidget::MakeText(const FText& Text, FName Typeface, int32
 	Block->SetFont(FCoreStyle::GetDefaultFontStyle(Typeface, Size));
 	Block->SetColorAndOpacity(FSlateColor(Color));
 	return Block;
+}
+
+UWidget* URunResultsWidget::MakeGlyph(const TCHAR* IconName, const TCHAR* Fallback, const FLinearColor& Color, float SizePx)
+{
+	// V5: a white HUD glyph (/Game/UI/HUD) tinted, else a character in the default font (its fallback has the shapes)
+	if (UTexture2D* Icon = TTMVitalsFx::LoadHudTexture(IconName))
+	{
+		UImage* Image = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+		Image->SetBrushFromTexture(Icon);
+		Image->SetDesiredSizeOverride(FVector2D(SizePx, SizePx));
+		Image->SetColorAndOpacity(Color);
+		return Image;
+	}
+	return MakeText(FText::FromString(Fallback), TEXT("Bold"), FMath::RoundToInt(SizePx * 0.85f), Color);
 }
 
 void URunResultsWidget::AddSectionHeading(const FText& Text)
@@ -383,20 +400,39 @@ void URunResultsWidget::BuildLayout()
 	TowedStampText = MakeText(LOCTEXT("TowedStamp", "TOWED"), TEXT("Black"), 24, ResultsRed());
 	TowedInner->SetContent(TowedStampText);
 
-	// TOTAL LOSS (stage 17 V3.8): the TOWED stamp's style, shown only after the all-dead end
+	// TOTAL LOSS (stage 17 V3.8), V5 (Docs/Art/Brief_Stage17V5_Vitals.md section 3): a rubber stamp turned -8 deg, a
+	// Hazard Red double border, a small triangle before the words (T_Icon_Warn once imported). Shown only after the all-dead end; it slams down with Gibby's stamp (UpdateStamp, SFX_StampSlam)
 	TotalLossStamp = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("TotalLossStamp"));
-	TotalLossStamp->SetPadding(FMargin(4.0f));
+	TotalLossStamp->SetPadding(FMargin(3.0f));
 	TotalLossStamp->SetBrushColor(ResultsRed());
-	TotalLossStamp->SetRenderTransformAngle(-4.0f);
+	TotalLossStamp->SetRenderTransformAngle(-8.0f);
 	TotalLossStamp->SetVisibility(ESlateVisibility::Collapsed);
 	UVerticalBoxSlot* TotalLossSlot = SideStamps->AddChildToVerticalBox(TotalLossStamp);
 	TotalLossSlot->SetHorizontalAlignment(HAlign_Center);
-	TotalLossSlot->SetPadding(FMargin(0.0f, 2.0f));
+	TotalLossSlot->SetPadding(FMargin(0.0f, 6.0f));
+	UBorder* TotalLossGap = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	TotalLossGap->SetBrushColor(ResultsCream());
+	TotalLossGap->SetPadding(FMargin(2.0f));
+	TotalLossStamp->SetContent(TotalLossGap);
+	UBorder* TotalLossRule = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	TotalLossRule->SetBrushColor(ResultsRed());
+	TotalLossRule->SetPadding(FMargin(2.0f));
+	TotalLossGap->SetContent(TotalLossRule);
 	UBorder* TotalLossInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	TotalLossInner->SetBrushColor(ResultsCream());
-	TotalLossInner->SetPadding(FMargin(12.0f, 4.0f));
-	TotalLossStamp->SetContent(TotalLossInner);
-	TotalLossInner->SetContent(MakeText(LOCTEXT("TotalLossStamp", "TOTAL LOSS"), TEXT("Black"), 24, ResultsRed()));
+	TotalLossInner->SetPadding(FMargin(10.0f, 3.0f));
+	TotalLossRule->SetContent(TotalLossInner);
+	UOverlay* TotalLossFace = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	TotalLossInner->SetContent(TotalLossFace);
+	UHorizontalBox* TotalLossWords = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	TotalLossFace->AddChildToOverlay(TotalLossWords);
+	// The triangle: T_Icon_Warn tinted Hazard Red, else U+25B2 (the default font's fallback has it)
+	UHorizontalBoxSlot* TotalLossTriSlot = TotalLossWords->AddChildToHorizontalBox(MakeGlyph(TEXT("T_Icon_Warn"), TEXT("\u25B2"), ResultsRed(), 18.0f));
+	TotalLossTriSlot->SetVerticalAlignment(VAlign_Center);
+	TotalLossTriSlot->SetPadding(FMargin(0.0f, 0.0f, 6.0f, 0.0f));
+	UHorizontalBoxSlot* TotalLossTextSlot = TotalLossWords->AddChildToHorizontalBox(MakeText(LOCTEXT("TotalLossStamp", "TOTAL LOSS"), TEXT("Black"), 24, ResultsRed()));
+	TotalLossTextSlot->SetVerticalAlignment(VAlign_Center);
+	// T_UI_StampGrunge (white = ink kept) needs a UI material that cuts the voids; until one exists the stamp is clean
 
 	// Gibby's stamp: a coloured frame round a cream box, tilted, slammed down last
 	StampOuter = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Stamp"));
@@ -705,7 +741,25 @@ void URunResultsWidget::RefreshSummaryPage(const FRunSummary& Summary)
 	{
 		// Only when someone died (or TOTAL LOSS): a clean run keeps the card as it was
 		const bool bShowCrew = Summary.bCrewLost || Summary.CrewDeathLines.Num() > 0;
-		const FString CrewText = bShowCrew ? UPayoutComponent::BuildCrewSummaryText(Summary, ResultsCrewFrontLines) : FString();
+		FString CrewText = bShowCrew ? UPayoutComponent::BuildCrewSummaryText(Summary, ResultsCrewFrontLines) : FString();
+		// V5: a halo ring before each death line, a check (recovered) or a triangle (not recovered) after it; one text
+		// colour here (the full statement's rows colour them)
+		if (!CrewText.IsEmpty())
+		{
+			TArray<FString> CrewLines;
+			CrewText.ParseIntoArray(CrewLines, TEXT("\n"), false);
+			for (int32 Index = 1; Index < CrewLines.Num(); ++Index)
+			{
+				if (CrewLines[Index].StartsWith(TEXT("+")))
+				{
+					continue;
+				}
+				const TCHAR* After = CrewLines[Index].EndsWith(TEXT("Body not recovered.")) ? TEXT(" \u25B2")
+					: CrewLines[Index].EndsWith(TEXT("Body recovered.")) ? TEXT(" \u2713") : TEXT("");
+				CrewLines[Index] = TEXT("\u25CB ") + CrewLines[Index] + After;
+			}
+			CrewText = FString::Join(CrewLines, TEXT("\n"));
+		}
 		CrewSummaryText->SetText(FText::FromString(CrewText));
 		CrewSummaryText->SetColorAndOpacity(FSlateColor(Summary.bCrewLost ? ResultsRed() : ResultsInk()));
 		CrewSummaryText->SetFont(FCoreStyle::GetDefaultFontStyle(Summary.bCrewLost ? TEXT("Bold") : TEXT("Regular"), 15));
@@ -1128,8 +1182,20 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 		{
 			UTextBlock* DeathText = MakeText(FText::FromString(DeathLine), TEXT("Italic"), 15, ResultsInk());
 			DeathText->SetAutoWrapText(true);
+			// V5: the glyphs in the label column: a halo ring (dead), then a GoGreen check (body recovered) or a Hazard
+			// Red triangle (not recovered). The halo is Slate here, not Starlight: Starlight does not read on the cream page
+			UHorizontalBox* Glyphs = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+			Glyphs->AddChildToHorizontalBox(MakeGlyph(TEXT("T_Icon_Halo"), TEXT("\u25CB"), ResultsSlate(), 16.0f))->SetPadding(FMargin(0.0f, 0.0f, 4.0f, 0.0f));
+			if (DeathLine.EndsWith(TEXT("Body not recovered.")))
+			{
+				Glyphs->AddChildToHorizontalBox(MakeGlyph(TEXT("T_Icon_Warn"), TEXT("\u25B2"), ResultsRed(), 16.0f));
+			}
+			else if (DeathLine.EndsWith(TEXT("Body recovered.")))
+			{
+				Glyphs->AddChildToHorizontalBox(MakeGlyph(TEXT("T_Icon_Check"), TEXT("\u2713"), ResultsHex(TEXT("2EC4B6")), 16.0f));
+			}
 			AddRow({
-				{ MakeText(FText::GetEmpty(), TEXT("Bold"), 15, ResultsInk()), 0.16f },
+				{ Glyphs, 0.16f },
 				{ DeathText, 0.84f }
 			}, FMargin(0.0f, 1.0f));
 		}
@@ -1302,9 +1368,15 @@ void URunResultsWidget::UpdateStamp(float DeltaTime)
 
 	StampElapsed += DeltaTime;
 	const float T = StampElapsed - StampDelaySeconds;
+	// V5: the TOTAL LOSS stamp slams down with Gibby's (one SFX_StampSlam for both)
+	UBorder* SideSlam = TotalLossStamp && TotalLossStamp->GetVisibility() != ESlateVisibility::Collapsed ? TotalLossStamp.Get() : nullptr;
 	if (T < 0.0f)
 	{
 		StampOuter->SetRenderOpacity(0.0f);
+		if (SideSlam)
+		{
+			SideSlam->SetRenderOpacity(0.0f);
+		}
 		return;
 	}
 
@@ -1334,6 +1406,11 @@ void URunResultsWidget::UpdateStamp(float DeltaTime)
 
 	StampOuter->SetRenderOpacity(1.0f);
 	StampOuter->SetRenderScale(FVector2D(Scale, Scale));
+	if (SideSlam)
+	{
+		SideSlam->SetRenderOpacity(1.0f);
+		SideSlam->SetRenderScale(FVector2D(Scale, Scale));
+	}
 }
 
 void URunResultsWidget::HandleContinueClicked()

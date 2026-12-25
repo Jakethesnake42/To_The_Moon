@@ -136,7 +136,12 @@ protected:
 	void OnBackPressed();
 	void OnViewPressed();
 	void OnPingPressed();
+	/** Both hidden meshes back (the watched player's and the body they carry). */
 	void RestoreHiddenMesh();
+	/** The watched player's mesh only. */
+	void RestoreWatchedMesh();
+	/** V5 editor round: the body the watched player carries hidden on this machine (EYES and SHOULDER); null restores. */
+	void SetHiddenCarriedMesh(USkeletalMeshComponent* Mesh);
 
 	UPROPERTY(ReplicatedUsing = OnRep_Spectating)
 	bool bSpectating = false;
@@ -169,6 +174,7 @@ private:
 	bool bLocalBound = false;
 	double LastPingServerTime = -1000.0;
 	TWeakObjectPtr<USkeletalMeshComponent> HiddenMesh;
+	TWeakObjectPtr<USkeletalMeshComponent> HiddenCarriedMesh;
 	/** Owner: the smoothed SHOULDER / remains camera. */
 	FVector LastArmLocation = FVector::ZeroVector;
 	bool bHaveArm = false;
@@ -176,7 +182,9 @@ private:
 
 /**
  *  Stage 17 V3.4: the heckle ping's "!" marker ("Kit says: look!"), spawned by the server, seen by everyone for
- *  HeckleMarkerSeconds (its life span). Moves nothing. Drawn by the HUD (TTMCrewSpectate::DrawHeckleMarkers).
+ *  HeckleMarkerSeconds (its life span). Moves nothing. Drawn by the HUD (TTMCrewSpectate::DrawHeckleMarkers). V5: a Signal Blue
+ *  diamond (TTMVitalsFx::DrawHeckleDiamond) and SFX_HeckleBoop (a quiet 2D cue, every machine, only when it is new: a late joiner
+ *  gets no boop).
  */
 UCLASS(NotBlueprintable)
 class TOTHEMOON_API AHecklePingMarker : public AActor
@@ -187,9 +195,17 @@ public:
 
 	AHecklePingMarker();
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void BeginPlay() override;
 
 	UPROPERTY(Replicated)
 	FString Label;
+
+	/** V5: the server time it was spawned and its life span (the diamond's pop-in, bob and fade on every machine). */
+	UPROPERTY(Replicated)
+	double SpawnServerTime = 0.0;
+
+	UPROPERTY(Replicated)
+	float LifeSeconds = 3.0f;
 };
 
 /**
