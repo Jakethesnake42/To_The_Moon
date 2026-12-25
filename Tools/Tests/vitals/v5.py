@@ -468,3 +468,134 @@ def carried_vis(tag='', name='BP_FirstPersonCharacter_C_1'):
             m = b.get_editor_property('mesh')
             out.append('%s vis %s' % (mch, m.is_visible()))
     log('CVIS %s %s' % (tag, ' | '.join(out)))
+
+
+def fx_spawn_dump(path, z=9500.0, delay_frames=6):
+    # spawn a Niagara system in the editor world, then fx.DumpParticleData after a few ticks (short bursts)
+    import builtins
+    w = ed_world()
+    c = unreal.NiagaraFunctionLibrary.spawn_system_at_location(w, unreal.load_asset(path), unreal.Vector(0, 0, z),
+                                                               unreal.Rotator(0, 0, 0), unreal.Vector(1, 1, 1), True, True)
+    st = {'f': 0}
+
+    def tick(dt):
+        st['f'] += 1
+        if st['f'] in (delay_frames, delay_frames * 4):
+            unreal.SystemLibrary.execute_console_command(w, 'fx.DumpParticleData 1')
+            log('FXDUMP frame %d' % st['f'])
+        if st['f'] > delay_frames * 4:
+            unreal.unregister_slate_post_tick_callback(builtins._v5_fxd)
+    builtins._v5_fxd = unreal.register_slate_post_tick_callback(tick)
+    log('FXSPAWN %s %s' % (path, c.get_name() if c else None))
+
+
+def survey(pat='Board|Gate|Queue|Bag|Pallet|Terminal|HomeDock|Ship|Hull|Cockpit|Lectern|Shutter|Lever|Decor|PlayerStart|Deck|Fence|Rail|Entrance|Glare|Dash|HullVision|Seat|Door', world=None):
+    import re
+    w = world or ed_world()
+    rx = re.compile(pat, re.I)
+    for a in unreal.GameplayStatics.get_all_actors_of_class(w, unreal.Actor):
+        n = a.get_actor_label() if hasattr(a, 'get_actor_label') else a.get_name()
+        cn = a.get_class().get_name()
+        if rx.search(n) or rx.search(cn):
+            l = a.get_actor_location(); r = a.get_actor_rotation()
+            par = a.get_attach_parent_actor()
+            o, e = a.get_actor_bounds(False)
+            log('SURV %-34s %-30s at (%.0f,%.0f,%.0f) yaw %.0f ext (%.0f,%.0f,%.0f) parent %s' % (n[:34], cn[:30], l.x, l.y, l.z, r.yaw,
+                e.x, e.y, e.z, par.get_actor_label() if par else '-'))
+
+
+def survey_box(x0, x1, y0, y1, z0=-100, z1=600, skip='EVA_|HC_|DZ_|FD_|SL_'):
+    import re
+    w = ed_world(); sk = re.compile(skip)
+    for a in unreal.GameplayStatics.get_all_actors_of_class(w, unreal.Actor):
+        l = a.get_actor_location()
+        n = a.get_actor_label()
+        if x0 <= l.x <= x1 and y0 <= l.y <= y1 and z0 <= l.z <= z1 and not sk.match(n):
+            o, e = a.get_actor_bounds(False); r = a.get_actor_rotation()
+            log('BOX %-34s %-26s at (%.0f,%.0f,%.0f) yaw %.0f centre (%.0f,%.0f,%.0f) ext (%.0f,%.0f,%.0f)' % (n[:34], a.get_class().get_name()[:26],
+                l.x, l.y, l.z, r.yaw, o.x, o.y, o.z, e.x, e.y, e.z))
+
+
+def actor_mesh(label):
+    w = ed_world()
+    for a in unreal.GameplayStatics.get_all_actors_of_class(w, unreal.Actor):
+        if a.get_actor_label() == label:
+            for c in a.get_components_by_class(unreal.StaticMeshComponent):
+                m = c.static_mesh
+                if not m:
+                    continue
+                b = m.get_bounding_box()
+                log('AMESH %s comp %s mesh %s box min %s max %s xf %s' % (label, c.get_name(), m.get_name(), b.min, b.max, c.get_world_transform()))
+                for s in [x for x in dir(m) if 'socket' in x.lower()][:0]:
+                    pass
+                for n in ['Board', 'DepartureBoard', 'Entrance', 'Gate', 'Queue', 'BagDrop', 'Lectern', 'Lever', 'Shutter', 'Canopy']:
+                    s = m.find_socket(n)
+                    if s:
+                        log('AMESH socket %s rel %s rot %s' % (n, s.relative_location, s.relative_rotation))
+
+
+def text_owners(x0=-1500, x1=1500, y0=-450, y1=2000):
+    w = ed_world(); seen = set()
+    for a in unreal.GameplayStatics.get_all_actors_of_class(w, unreal.Actor):
+        for c in a.get_components_by_class(unreal.TextRenderComponent):
+            l = c.get_world_location()
+            if x0 <= l.x <= x1 and y0 <= l.y <= y1 and a.get_actor_label() not in seen:
+                seen.add(a.get_actor_label())
+                al = a.get_actor_location()
+                log('TXT %s (%s) actor at (%.0f,%.0f,%.0f) yaw %.0f text comp at (%.0f,%.0f,%.0f)' % (a.get_actor_label(), a.get_class().get_name(),
+                    al.x, al.y, al.z, a.get_actor_rotation().yaw, l.x, l.y, l.z))
+
+
+def pie_server_world():
+    import cargo_driver as d
+    return d.pc('server').get_world()
+
+
+def pie_box(x0, x1, y0, y1, z0=-100, z1=700, skip='EVA_|HC_|DZ_|FD_|SL_|E2_|E5_|AR_|DK_|LG_|DT_|DTK_'):
+    import re
+    w = pie_server_world(); sk = re.compile(skip)
+    for a in unreal.GameplayStatics.get_all_actors_of_class(w, unreal.Actor):
+        l = a.get_actor_location(); n = a.get_name()
+        try:
+            n = a.get_actor_label()
+        except Exception:
+            pass
+        if x0 <= l.x <= x1 and y0 <= l.y <= y1 and z0 <= l.z <= z1 and not sk.match(n):
+            o, e = a.get_actor_bounds(False)
+            log('PBOX %-34s %-26s at (%.0f,%.0f,%.0f) yaw %.0f centre (%.0f,%.0f,%.0f) ext (%.0f,%.0f,%.0f) hid %s' % (n[:34], a.get_class().get_name()[:26],
+                l.x, l.y, l.z, a.get_actor_rotation().yaw, o.x, o.y, o.z, e.x, e.y, e.z, a.get_editor_property('hidden')))
+
+
+def ed_trace(a, b, world=None):
+    w = world or ed_world()
+    h = unreal.SystemLibrary.line_trace_single(w, unreal.Vector(*a), unreal.Vector(*b), unreal.TraceTypeQuery.TRACE_TYPE_QUERY1,
+                                               True, [], unreal.DrawDebugTrace.NONE, True)
+    if h is None:
+        return None
+    t = h.to_tuple()
+    if not t[0]:
+        return None
+    loc = t[4]; act = t[9]; comp = t[10]
+    return (round(loc.x, 1), round(loc.y, 1), round(loc.z, 1), act.get_actor_label() if act else None, comp.get_name() if comp else None)
+
+
+def glare_map():
+    for x in range(-170, 1, 10):
+        row = []
+        for y in range(-2840, -2749, 10):
+            r = ed_trace((x, y, 260), (x, y, 60))
+            row.append('%s:%s' % (y, ('%.0f' % r[2] + ('' if r[3] == 'FD_Console' else '*' + str(r[3])[:6])) if r else '-'))
+        log('GLARE x %d  %s' % (x, ' '.join(row)))
+
+
+def wall_y(x, z, y0=-2600, y1=-2300):
+    r = ed_trace((x, y0, z), (x, y1, z))
+    log('WALL x %s z %s -> %s' % (x, z, r))
+
+
+def edge_scan(y, z=90, x0=-400, x1=400, step=10, world=None):
+    out = []
+    for x in range(x0, x1 + 1, step):
+        r = ed_trace((x, y - 150, z), (x, y + 150, z), world)
+        out.append('%d:%s' % (x, ('%.0f%s' % (r[1], '' if r[3] in ('E2_GateDeck',) else '*' + str(r[3])[:10])) if r else '-'))
+    log('EDGE y %s z %s  %s' % (y, z, ' '.join(out)))
