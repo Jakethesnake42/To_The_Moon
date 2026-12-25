@@ -77,7 +77,8 @@ rough = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant, -
 MEL.connect_material_property(rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
 MEL.recompile_material(mat); eal.save_loaded_asset(mat, False)
 lamps = {}
-for n, c, g in (('Off', (0.04, 0.04, 0.045), 0.0), ('Green', (0.06, 0.75, 0.28), 8.0), ('Amber', (1.0, 0.42, 0.02), 8.0)):
+# Green = GoGreen_Lamp in linear at Glow 0.6 (R3-M1, Docs/Art/RewardLoop_Brief.md: sampled in PIE so the ring reads green, not mint)
+for n, c, g in (('Off', (0.04, 0.04, 0.045), 0.0), ('Green', (0.012, 0.434, 0.195), 0.6), ('Amber', (1.0, 0.42, 0.02), 8.0)):
     mi = get_or_create(P, 'MI_RefuelLamp_' + n, unreal.MaterialInstanceConstantFactoryNew(), unreal.MaterialInstanceConstant)
     MEL.set_material_instance_parent(mi, mat)
     MEL.set_material_instance_vector_parameter_value(mi, 'Color', unreal.LinearColor(c[0], c[1], c[2], 1))
