@@ -1342,24 +1342,20 @@ Status: **Built, needs playtest** (V1 reviewed at 2033f31; V2 reviewed by readin
 - **The all-dead end.** When a death leaves nobody alive in a running mission, the ship calms and 3 s later the mission jumps to Payout: a 3 s CREW LOST card, then results with a TOTAL LOSS stamp, rating SEE ME. In flight and not docked, the ship is towed. On the pad or docked there is no tow. Joining during the 3 s does not cancel it.
 - **Money until V4.** No contract pay and all fares refunded. Before the cargo unload in flight, bags and passengers are also billed as returned to sender, plus the tow line. Hazard pay and bonuses already earned still count.
 - **Gibby's Lone Crew Policy.** With one player connected, the first death of the mission puts you back in your body in the crew quarters after the 2 s: Air 25, Warmth 25, Health 50, woozy 3 s, no suit. The second death is the all-dead end.
-- **Last leaver.** If the last living player leaves and dead players are still connected, they come back alive ("HR found your paperwork"). The death records stay. See the known limits: this is broken inside the first 2 s after a death.
-- **Results.** A `Crew: X of N reported for duty` row and one line per death (cause, place, time, body recovered or not).
-- **MissionStart.** Everyone gets their own body back, or a new pawn. Bodies of players who left are destroyed, and the dead list clears.
+- **Last leaver.** If the last living player leaves while dead players are still connected, before Payout, the all-dead end starts after 3 s as for a death. The results add "<Name>: the last one out didn't turn off the lights." and the leaver does not count as reporting for duty. Anyone joining during the end or its Payout spectates until MissionStart. A dead player can't restart themselves (`PlayerCanRestart`).
+- **Lone Crew Policy adrift** bills the normal crew tow fee, with no rescue bonus. The PA line is "[Gibby] Gibby's Lone Crew Policy has been applied. Please try harder." A debug `Revive` during the 3 s wait cancels the end. A berth refusal plus an all-dead end bills returned-to-sender once and reads "Refused at the berth".
+- **Results.** A `Crew: X of N reported for duty` row and one line per death (cause, place, time, body recovered or not). The front card shows the row only when someone died (2 lines, then "+N more"); TOWED or BERTH REFUSED stack above TOTAL LOSS. `PayoutStatus` prints all of it.
+- **MissionStart.** Everyone gets their own body back, or a new pawn in the crew quarters ("HR found your paperwork. Back to work."). Bodies of players who left are destroyed, and the dead list clears.
 - **Co-op split.** The server decides spectating, the watch target, pings, the dead list and the end. The camera, keys and HUD are local. For a player with no pawn the server takes network relevancy from what they watch.
 - **Debug (not in Shipping).** `DeadList`, `CrewLostNow`, `Spectate [next|back|ping|list]`, `Revive <player>` (also brings a spectator back).
 - **Code:** `Vitals/CrewSpectate`, `Vitals/SpectateViewBridge`, `Physics/RemoteEyeView`, `Physics/SpectatorRelevancy`, `Vitals/CrewVitalsRecords`, `ToTheMoonGameMode`, `ToTheMoonPlayerState` (`bCrewDead`), `ToTheMoonCameraManager`, `ToTheMoonHUD`, `Payout/PayoutComponent`, `Payout/RunResultsWidget`, `Vitals/VitalsTest.cpp`.
 
 ### Crew vitals known limits and open issues (reviewer-qa, reading only)
-Open from V3 (25 Dec 2026, at 2bd56ef):
-- **Stuck dead (blocker).** If the last living player leaves within 2 s of someone's death, the last-leaver rule leaves that player dead in their body, never spectating, and the mission cannot end.
-- **A berth refusal plus an all-dead end bills returned-to-sender twice** if everyone dies during the 6 s refusal.
-- **A rejoined dead player can spawn a live pawn** with the engine's restart call (console `StartFire`, or a modified client).
-- **The last living client can quit and rejoin** to revive the dead and dodge TOTAL LOSS.
-- **The Lone Crew Policy is a free ride home:** dying adrift alone brings you inside with no tow fee, and may pay the blowout rescue bonus.
-- **A debug `Revive` in the 3 s wait** does not cancel the all-dead end.
+V3 (25 Dec 2026): the six review findings (stuck dead, double billing, self-restart, quit-and-rejoin, Lone Crew free ride, Revive in the wait) are fixed in 368bddd and checked in 2P/3P PIE. Still open:
+- No sound for the heckle ping yet. The rejoin match falls back to the player's name when the net id differs (a name clash is possible).
+- Money items for V4: an all-dead run on the pad still bills the emergency fuel top-up, and "By the book" is still paid on TOTAL LOSS.
 
 Open from V2 (24 Dec 2026):
-- **No "Grab their hand outside" message** when a carry ends at the rear door.
 - The other V2 limits listed before (early tug wake, carrier sitting down, carrier leading a passenger, immediate tug pickup) are fixed, and so are the four V1 limits (1e85d7f).
 
 ## Planned: vitals, death, rough-housing and side gigs (milestone 5, stages 17-21)
