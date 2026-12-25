@@ -430,3 +430,41 @@ def hood(machine='server'):
                 l = c.get_world_location()
                 log('HOOD %s %s (%s) %s mesh %s vis %s at (%.0f,%.0f,%.0f)' % (machine, a.get_name(), ps.get_player_name() if ps else None,
                     c.get_name(), m.get_name(), c.is_visible(), l.x, l.y, l.z))
+
+
+def stars_height(machine='server', name='BP_FirstPersonCharacter_C_1'):
+    # the NS_DizzyStars component(s) in machine's world vs the body's head bone and its mesh top (helmet top)
+    import cargo_driver as d
+    b = body(machine, name); m = b.get_editor_property('mesh')
+    head = m.get_socket_location('head')
+    o, e, r = unreal.SystemLibrary.get_component_bounds(m)
+    for c in unreal.GameplayStatics.get_all_actors_of_class(d.pc(machine), unreal.Actor):
+        for nc in c.get_components_by_class(unreal.NiagaraComponent):
+            a = nc.get_asset()
+            if a and 'DizzyStars' in a.get_name():
+                l = nc.get_world_location()
+                log('STARSH %s comp (%.1f,%.1f,%.1f) head (%.1f,%.1f,%.1f) comp-head z %.1f | owner %s attach %s' % (machine, l.x, l.y, l.z,
+                    head.x, head.y, head.z, l.z - head.z, c.get_name(), nc.get_attach_socket_name()))
+
+
+def helmet_top(machine='server', name='BP_FirstPersonCharacter_C_1'):
+    # world-up distance from the head bone to the first surface of the body's mesh straight above it (complex trace)
+    b = body(machine, name); m = b.get_editor_property('mesh')
+    h = m.get_socket_location('head')
+    for cx in (True, False):
+        r = m.line_trace_component(h + unreal.Vector(0, 0, 80), h - unreal.Vector(0, 0, 5), cx, False, False)
+        log('HELMET %s complex %s -> %s' % (machine, cx, r))
+
+
+def carried_vis(tag='', name='BP_FirstPersonCharacter_C_1'):
+    # the body's (server name) mesh visibility on each machine, and whether it is being carried
+    out = []
+    for mch in ('server', 'client', 'client2'):
+        try:
+            b = body(mch, name)
+        except Exception:
+            continue
+        if b:
+            m = b.get_editor_property('mesh')
+            out.append('%s vis %s' % (mch, m.is_visible()))
+    log('CVIS %s %s' % (tag, ' | '.join(out)))
