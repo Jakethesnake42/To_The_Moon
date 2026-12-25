@@ -348,7 +348,7 @@ BB_SOCK = 0.072                                  # the spring's top (the head so
 
 
 def _bobble():
-    a = _r2('SM_Decor_Bobblehead_Body', "Dashboard Gibby bobblehead, body (reward loop R2 brief 3b; DECOR_Bobblehead): a walnut puck base r 4 x 1.5 with a cream plate 2 mm proud on the front (GIBBY, Ink); a chunky figure in the orange jumpsuit with teal collar and cuffs, a cream-gloved right thumb up, a chrome spring at the neck. Faceless until Gibby's design is final: the head is a separate mesh. Pivot = the base's bottom centre, +X toward the pilot, +Z up. Sockets Head (the spring's top: SM_Decor_Bobblehead_Head attaches here; wobble it about this point) and Sign (the Fit-Out clipboard: hung from the thumb; leave the clipboard off here if it covers an instrument). On the pilot's glare shield, left end. No collision.")
+    a = _r2('SM_Decor_Bobblehead_Body', "Dashboard Gibby bobblehead, body (reward loop R2 brief 3b; DECOR_Bobblehead): a walnut puck base r 4 x 1.5 with a cream plate 2 mm proud on the front (GIBBY, Ink); a chunky figure in the orange jumpsuit with teal collar and cuffs, the right arm raised in a wave with an open cream mitten (a flat palm facing the pilot, a short thumb angled toward the midline), a chrome spring at the neck. Faceless until Gibby's design is final: the head is a separate mesh. Pivot = the base's bottom centre, +X toward the pilot, +Z up. Sockets Head (the spring's top: SM_Decor_Bobblehead_Head attaches here; wobble it about this point) and Sign (the Fit-Out clipboard: hung from the mitten's thumb tip; leave the clipboard off here if it covers an instrument). On the pilot's glare shield, left end. No collision.")
     a.add(bm_cyl(0.04, 0.015, 12), 'WalnutVeneer', mat=T(0, 0, 0.0075), sil='base')
     # Review 1 W2: a flat cream slab 2 mm proud of the puck's front (the old flat plate's ends sank into the curve and
     # cut the letters), GIBBY as one line of Ink 1 mm proud of it, round letters (res 2)
@@ -363,21 +363,32 @@ def _bobble():
     a.add(bm_cyl(0.0055, 0.022, 6), 'ShuttleOrange', mat=T(0, 0.021, 0.051) @ R(-12, 0, 0))
     a.add(bm_cyl(0.006, 0.004, 6), 'CabinTeal', mat=T(0, 0.023, 0.039))
     a.add(bm_sphere(0.0055, 6, 4), 'HullCream', mat=T(0, 0.024, 0.034))
-    # right arm (-Y): the upper arm out, the forearm up, a teal cuff, a cream fist with the thumb up
-    sh, el, wr = Vector((0, -0.017, 0.058)), Vector((0.006, -0.03, 0.05)), Vector((0.01, -0.032, 0.07))
+    # right arm (-Y), raised in a wave: the upper arm out and down, the forearm up and out (clear of the head's +-20 deg
+    # wobble), a teal cuff, an open cream mitten. Coordinator after Review 1: a fist with one upright digit read as a
+    # rude gesture, so the hand is a chunky mitten 2.3 wide x 2.5 tall x 0.9 thick (the wrist is 1.0) facing the pilot,
+    # turned 30 deg toward the pilot's seat (the pilot sits at the figure's left: +Y; turned, it never shows a thin
+    # upright edge from the side either) and its top leaning 14 deg outward,
+    # with a short thumb angled out of its inner edge toward the midline (a right hand, palm forward)
+    sh, el, wr = Vector((0, -0.017, 0.058)), Vector((0.007, -0.037, 0.050)), Vector((0.013, -0.050, 0.068))
     for p0, p1 in ((sh, el), (el, wr)):
         m, L = along(p0, p1)
         a.add(bm_cyl(0.005, L + 0.004, 6), 'ShuttleOrange', mat=m)
-    m, L = along(wr, wr + Vector((0.0, 0.0, 0.004)))
+    m, L = along(wr, wr + (wr - el).normalized() * 0.004)
     a.add(bm_cyl(0.0058, 0.004, 6), 'CabinTeal', mat=m)
-    a.add(bm_box(0.015, 0.013, 0.014), 'HullCream', mat=T(0.011, -0.032, 0.079), sil='thumb')        # the fist
-    a.add(bm_cyl(0.0034, 0.013, 5), 'HullCream', mat=T(0.011, -0.030, 0.0925), sil='thumb')        # the thumb, up
+    PM = T(0.015, -0.055, 0.082) @ R(0, 0, 30) @ R(14, 0, 0) @ FACE['+X']    # drawing x = the figure's left, y = up
+    a.add(bm_extrude(rrect(0.023, 0.025, 0.009, 2), -0.0045, 0.0045), 'HullCream', mat=PM, sil='thumb')  # the palm
+    ta = math.radians(35)
+    t0, t1 = PM @ Vector((0.009, -0.004, 0.0)), PM @ Vector((0.009 + 0.008 * math.cos(ta), -0.004 + 0.008 * math.sin(ta), 0.0))
+    m, L = along(t0, t1)
+    a.add(bm_cyl(0.0036, L, 6), 'HullCream', mat=m, sil='thumb')                                     # the thumb, out
     # the spring: a chrome coil, 2.5 turns
     coil = [Vector((0.006 * math.cos(2 * math.pi * 2.5 * k / 15), 0.006 * math.sin(2 * math.pi * 2.5 * k / 15),
                     0.066 + 0.006 * k / 15)) for k in range(16)]
     a.add(tube3d(coil, 0.0015, 3), 'ChromeTrim', smooth_angle=60)
     a.socket('Head', mat=T(0, 0, BB_SOCK))
-    a.socket('Sign', mat=T(0.011, -0.030, 0.099))
+    a.socket('Sign', mat=T(*t1))                         # the thumb's tip: the clipboard hangs here
+    print(f'R2 MITTEN thumb tip {tuple(round(c * 100, 2) for c in t1)} cm, clearance to the head ball (r 3.2, its '
+          f'centre 3 cm over the Head socket): {((t1 - Vector((0, 0, BB_SOCK + 0.030))).length - 0.032) * 100:.1f} cm')
 
     h = _r2('SM_Decor_Bobblehead_Head', "Dashboard Gibby bobblehead, head (reward loop R2 brief 3b): a big orange ball r 3.2 (16 x 12, smooth) whose front is cut flat and carries the round G badge as the face: a complete coin r 2.4, 2 mm proud (orange ring, cream disc, Ink G; no swoosh); a Cabin Teal pilot cap with a chrome badge and a short Ink peak. No eyes, teeth or ears until Gibby is final: the real head swaps in here with no other change. Pivot = the neck point (SM_Decor_Bobblehead_Body socket Head), +X toward the pilot, +Z up; the ball's centre is 3 cm above it. Wobble (Should): a damped spring about the pivot, +-20 deg, settling in 1.5 s; a nod every 8 s at rest. No collision.")
     # Review 1 W2: a round ball (16 round x 12 pole to pole, smooth), its front cut flat where its radius is 2.4 cm, the
@@ -521,6 +532,9 @@ def reward_r2_previews():
         inst('SM_Decor_LavaBlob', LL @ sk('SM_Decor_LavaLamp', f'Blob_{i}') @ Matrix.Diagonal((sc, sc, sc, 1)))
     o = inst('SM_FitOut_Sign', LL @ sk('SM_Decor_LavaLamp', 'Sign'))
     BB = DC @ T(0.30, 0.9, 1.0)
+    # the windshield frame behind the dash (in the cockpit the bobblehead sits in front of the windshield, not the cream
+    # rear wall: the cream mitten is judged against that)
+    pv_mesh('pv_r2_screen', [(bm_box(0.01, 0.8, 0.5), 'PanelSlate', DC @ T(0.005, 0.8, 1.25))])
     inst('SM_Decor_Bobblehead_Body', BB)
     hd = inst('SM_Decor_Bobblehead_Head', BB @ sk('SM_Decor_Bobblehead_Body', 'Head') @ R(0, 6, 8))
     hd.visible_shadow = False      # preview only: Eevee's sun shadow is coarser than the 3 cm ball (blotches, not facets)
@@ -568,6 +582,10 @@ def reward_r2_renders():
     bb = R2['bobble'].translation
     ts(bb + Vector((0.45, -0.12, 0.10)), bb + Vector((0, 0, 0.075)), 45)                # the bobblehead at 60 cm
     ts(bb + Vector((0.45, -0.05, 0.07)), bb + Vector((0, 0, 0.056)), 80)                # its face and plate, close
+    ts(bb + Vector((0.60, 0.0, 0.07)), bb + Vector((0, 0, 0.06)), 45)                   # the wave: from the front
+    ts(bb + Vector((0.0, 0.60, 0.07)), bb + Vector((0, 0, 0.06)), 45)                   # from its left
+    ts(bb + Vector((0.0, -0.60, 0.07)), bb + Vector((0, 0, 0.06)), 45)                  # from its right
+    ts(bb + Vector((0.50, 0.28, 0.20)), bb + Vector((0, 0, 0.06)), 45)                  # from the pilot's seat, 60 cm
     lc_ = R2['lc']
     ts(lc_ @ Vector((-2.2, 0.9, 1.75)), lc_ @ Vector((-0.45, 0.0, 1.55)), 35)          # the placard from behind
     ts(s + Vector((4.0, -0.6, 1.3)), s + Vector((0, -0.3, 1.0)), 40)                    # the patched slat at 4 m

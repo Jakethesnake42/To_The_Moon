@@ -2686,11 +2686,11 @@ Brief: `Docs/Art/RewardLoop_Brief.md` sections 1-6. Build: `blender -b --factory
 | SM_GateShutter_Sign | 558 (200) | Over: the 43-letter second line is baked text. Back centre, +X out; attach to slat 10 |
 | SM_Decor_LavaLamp | 240 (700) | Shelf back centre at its underside, +X out of the wall. Sockets Blob_0..2 (centres 5 mm inside the bottle: blob motion offset = r(z) - 0.5 cm, scale 0.8-1.0), Sign |
 | SM_Decor_LavaBlob | 36 (40) | ShuttleOrange_Glow on MI_Palette_Sign (SIGN_FACES) |
-| SM_Decor_Bobblehead_Body | 517 (500) | Base bottom centre, +X toward the pilot. Sockets Head (the spring top), Sign (the thumb). GIBBY on a cream slab 2 mm proud of the puck |
+| SM_Decor_Bobblehead_Body | 553 (500) | Base bottom centre, +X toward the pilot. Sockets Head (the spring top), Sign (the mitten's thumb tip). GIBBY on a cream slab 2 mm proud of the puck. The right arm waves an open mitten (flat palm turned 30 deg toward the pilot, thumb out), never a fist with one raised digit |
 | SM_Decor_Bobblehead_Head | 494 (300) | Over: Review 1 W2 asked for a 16 x 12 smooth ball. The neck point; the G badge is a coin r 2.4, 2 mm proud of the cut face, no swoosh. Swap for the real Gibby head later |
 | SM_FitOut_Sign | 330 (150) | Over: four lines of baked text. The hang point, hangs -Z, +X front |
 
-The whole set as placed (19 slats, 3 blobs) is 5,647 tris (the brief allowed about 7,200). The preview studio sits at Blender Y 1 km
+The whole set as placed (19 slats, 3 blobs) is 5,683 tris (the brief allowed about 7,200). The preview studio sits at Blender Y 1 km
 (it was 43 km, where float32 broke small detail in the renders; see Gotchas). NS_FitOutPuff:
 `fx_reward_r2_build.py`, which editor-operator runs in the open editor. Panel textures: `Art/UI/WishBook/build_wishbook_ui.py`
 (Pillow, 13 textures incl. `T_WB_PriceFlash_Grey`, `T_WB_BankTag`, `T_WB_BankTag_Debt` from Review 1) and
