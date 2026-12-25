@@ -241,7 +241,11 @@ AActor* AToTheMoonGameMode::ChoosePlayerStart_Implementation(AController* Player
 		{
 			if (!bAlreadyLogged)
 			{
-				UE_LOG(LogPreflight, Log, TEXT("%s joins after lift-off: starting at crew quarters (%s)."), *GetNameSafe(Player), *CrewQuarters->GetName());
+				// The same spot serves a join after lift-off and a dead player's new pawn at MissionStart (stage 17 V3)
+				const UMissionDirectorComponent* Director = GetMissionDirector();
+				const bool bMissionStartRespawn = Director && Director->IsMissionActive() && Director->GetCurrentPhase() == EMissionPhase::Boarding;
+				UE_LOG(LogPreflight, Log, TEXT("%s %s: starting at crew quarters (%s)."), *GetNameSafe(Player),
+					bMissionStartRespawn ? TEXT("respawns at MissionStart") : TEXT("joins after lift-off"), *CrewQuarters->GetName());
 			}
 			return CrewQuarters;
 		}

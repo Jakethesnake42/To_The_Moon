@@ -359,20 +359,28 @@ void URunResultsWidget::BuildLayout()
 	UVerticalBoxSlot* BestSlot = NetBox->AddChildToVerticalBox(BestText);
 	BestSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 
+	// The side stamps (TOWED or BERTH REFUSED, then TOTAL LOSS) stack in one column between the net and Gibby's stamp,
+	// so any mix of them is never wider than the widest one and the net keeps its room (V3 editor round: side by side,
+	// BERTH REFUSED + TOTAL LOSS + SEE ME squeezed the net box and the stamps drew over "-3,200")
+	UVerticalBox* SideStamps = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("SideStamps"));
+	UHorizontalBoxSlot* SideStampsSlot = Hero->AddChildToHorizontalBox(SideStamps);
+	SideStampsSlot->SetVerticalAlignment(VAlign_Center);
+	SideStampsSlot->SetPadding(FMargin(16.0f, 0.0f, 0.0f, 0.0f));
+
 	// TOWED (F3): a red stamp tilted the other way, shown only when the Gopher Recovery Tug brought the ship in
 	TowedStamp = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("TowedStamp"));
 	TowedStamp->SetPadding(FMargin(4.0f));
 	TowedStamp->SetBrushColor(ResultsRed());
 	TowedStamp->SetRenderTransformAngle(6.0f);
 	TowedStamp->SetVisibility(ESlateVisibility::Collapsed);
-	UHorizontalBoxSlot* TowedSlot = Hero->AddChildToHorizontalBox(TowedStamp);
-	TowedSlot->SetVerticalAlignment(VAlign_Center);
-	TowedSlot->SetPadding(FMargin(24.0f, 0.0f, 0.0f, 0.0f));
+	UVerticalBoxSlot* TowedSlot = SideStamps->AddChildToVerticalBox(TowedStamp);
+	TowedSlot->SetHorizontalAlignment(HAlign_Center);
+	TowedSlot->SetPadding(FMargin(0.0f, 2.0f));
 	UBorder* TowedInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	TowedInner->SetBrushColor(ResultsCream());
-	TowedInner->SetPadding(FMargin(16.0f, 6.0f));
+	TowedInner->SetPadding(FMargin(12.0f, 4.0f));
 	TowedStamp->SetContent(TowedInner);
-	TowedStampText = MakeText(LOCTEXT("TowedStamp", "TOWED"), TEXT("Black"), 30, ResultsRed());
+	TowedStampText = MakeText(LOCTEXT("TowedStamp", "TOWED"), TEXT("Black"), 24, ResultsRed());
 	TowedInner->SetContent(TowedStampText);
 
 	// TOTAL LOSS (stage 17 V3.8): the TOWED stamp's style, shown only after the all-dead end
@@ -381,14 +389,14 @@ void URunResultsWidget::BuildLayout()
 	TotalLossStamp->SetBrushColor(ResultsRed());
 	TotalLossStamp->SetRenderTransformAngle(-4.0f);
 	TotalLossStamp->SetVisibility(ESlateVisibility::Collapsed);
-	UHorizontalBoxSlot* TotalLossSlot = Hero->AddChildToHorizontalBox(TotalLossStamp);
-	TotalLossSlot->SetVerticalAlignment(VAlign_Center);
-	TotalLossSlot->SetPadding(FMargin(16.0f, 0.0f, 0.0f, 0.0f));
+	UVerticalBoxSlot* TotalLossSlot = SideStamps->AddChildToVerticalBox(TotalLossStamp);
+	TotalLossSlot->SetHorizontalAlignment(HAlign_Center);
+	TotalLossSlot->SetPadding(FMargin(0.0f, 2.0f));
 	UBorder* TotalLossInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	TotalLossInner->SetBrushColor(ResultsCream());
-	TotalLossInner->SetPadding(FMargin(16.0f, 6.0f));
+	TotalLossInner->SetPadding(FMargin(12.0f, 4.0f));
 	TotalLossStamp->SetContent(TotalLossInner);
-	TotalLossInner->SetContent(MakeText(LOCTEXT("TotalLossStamp", "TOTAL LOSS"), TEXT("Black"), 30, ResultsRed()));
+	TotalLossInner->SetContent(MakeText(LOCTEXT("TotalLossStamp", "TOTAL LOSS"), TEXT("Black"), 24, ResultsRed()));
 
 	// Gibby's stamp: a coloured frame round a cream box, tilted, slammed down last
 	StampOuter = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Stamp"));
@@ -398,7 +406,7 @@ void URunResultsWidget::BuildLayout()
 	UHorizontalBoxSlot* StampSlot = Hero->AddChildToHorizontalBox(StampOuter);
 	StampSlot->SetVerticalAlignment(VAlign_Center);
 	// Room for the tilt: a rotated stamp draws outside its layout box (about 12 px each side at -9 degrees)
-	StampSlot->SetPadding(FMargin(44.0f, 0.0f, 16.0f, 0.0f));
+	StampSlot->SetPadding(FMargin(32.0f, 0.0f, 16.0f, 0.0f));
 
 	UBorder* StampInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	StampInner->SetBrushColor(ResultsCream());
