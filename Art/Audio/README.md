@@ -171,6 +171,18 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_OversizeTubaParp.wav` | Placeholder: a sad, deflating tuba 'parp' (breathy attack, sagging sawtooth, a flutter out) | `UCargoCrateType::DamageSound` on the tuba case's crate type (14d; volume 0.8). ATT_SFX_Medium | one-shot (0.7 s) | `/Game/Audio/SFX/SFX_OversizeTubaParp` |
 | `SFX/SFX_OversizeClockBong.wav` | Placeholder: one deep grandfather-clock BONG after a wooden knock, a tiny spring 'boing' at 0.25 s | `UCargoCrateType::DamageSound` on the clock's crate type (14d; volume 0.8). ATT_SFX_Medium | one-shot (2 s) | `/Game/Audio/SFX/SFX_OversizeClockBong` |
 | `SFX/SFX_OversizeCanoeThunk.wav` | Placeholder: a hollow aluminium canoe 'thunk' with a short ring | `UCargoCrateType::DamageSound` on the canoe's crate type (14d; volume 0.8). ATT_SFX_Medium | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_OversizeCanoeThunk` |
+| `SFX/SFX_JetFwipLoop.wav` | Gibby Jets firing: a soft breathy hiss (band-pass 2.5 kHz, 8 Hz flutter, low-passed 6 kHz) | F6e-3: one looping component per suit while any nozzle fires; +3 dB and pitch +5 % per extra firing direction. Wearer: 2D at -6 dB low-passed 3 kHz; others: 3D ATT_SFX_Small | **loop** (0.5 s) | `/Game/Audio/SFX/SFX_JetFwipLoop` |
+| `SFX/SFX_JetFwipStart_01.wav` | A short jet 'fwip' (band-pass sweeping 1.2 to 3.5 kHz), take 1 | F6e-3: on each firing bit's rising edge (a direction starts), a random take. ATT_SFX_Small | one-shot (0.12 s) | `/Game/Audio/SFX/SFX_JetFwipStart_01` |
+| `SFX/SFX_JetFwipStart_02.wav` | Jet 'fwip', take 2 | F6e-3: as JetFwipStart_01 | one-shot (0.12 s) | `/Game/Audio/SFX/SFX_JetFwipStart_02` |
+| `SFX/SFX_JetFwipStart_03.wav` | Jet 'fwip', take 3 | F6e-3: as JetFwipStart_01 | one-shot (0.12 s) | `/Game/Audio/SFX/SFX_JetFwipStart_03` |
+| `SFX/SFX_JetSputter.wav` | A jet 'pft' (band-pass falling 2 kHz to 700 Hz, a tiny thump) | F6e-3: each sputter on-pulse. ATT_SFX_Small | one-shot (0.15 s) | `/Game/Audio/SFX/SFX_JetSputter` |
+| `SFX/SFX_JetCutOut.wav` | The jets cutting out: a two-part cough, then a sad whistle falling 1,200 to 380 Hz with vibrato | F6e-3: once when the jets cut out on unclip. ATT_SFX_Small | one-shot (1.2 s) | `/Game/Audio/SFX/SFX_JetCutOut` |
+| `SFX/SFX_JetEmptyClick.wav` | Empty tank: two dry valve clicks and a faint hiss | F6e-3: jets pressed on an empty tank, owner only (PlaySound2D) | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_JetEmptyClick` |
+| `SFX/SFX_JetHoldOn.wav` | Station hold on: 'ding-ding' up a major third (E6, G#6) | F6e-3: hold bit rising edge. Wearer 2D, others quiet 3D ATT_SFX_Small | one-shot (0.45 s) | `/Game/Audio/SFX/SFX_JetHoldOn` |
+| `SFX/SFX_JetHoldOff.wav` | Station hold off: 'ding-ding' down a major third (G#6, E6) | F6e-3: hold bit falling edge. Wearer 2D, others quiet 3D ATT_SFX_Small | one-shot (0.45 s) | `/Game/Audio/SFX/SFX_JetHoldOff` |
+| `SFX/SFX_JetLowBeep.wav` | Low tank: one soft round 880 Hz beep | F6e-3: every 2 s while the jet tank is Low (the code times it). Wearer 2D, others quiet 3D ATT_SFX_Small | one-shot (0.15 s) | `/Game/Audio/SFX/SFX_JetLowBeep` |
+| `SFX/SFX_ValveHissLoop.wav` | The JET TOP-UP valve filling: a bright steady hiss (high-passed 2 kHz) with a gentle swell | F6e-3: AEvaJetTopUpValve, looping while the valve is held. ATT_SFX_Small | **loop** (1 s) | `/Game/Audio/SFX/SFX_ValveHissLoop` |
+| `SFX/SFX_ValveDialTick.wav` | The valve's dial tick | F6e-3: AEvaJetTopUpValve, every 10 % filled. ATT_SFX_Small | one-shot (0.05 s) | `/Game/Audio/SFX/SFX_ValveDialTick` |
 
 ## Setup suggestions
 

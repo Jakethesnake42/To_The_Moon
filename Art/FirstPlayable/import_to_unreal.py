@@ -37,6 +37,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage14c   (mixed runs 14c: the freight label + T_Want_CheckCrate; both new)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage9Board   (stage 9: Home_TicketBook = the book's pivot pose, + the stage 8 bracket tabs; in the editor)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DomeTerminal   (dome terminal T2: all new meshes; headless is fine)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6e   (F6e-3 Gibby Jets: backpack + locker re-import, the valve new, 12 sounds; headless with the editor CLOSED)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -416,9 +417,15 @@ SETS = {
                      'SM_Dome_ArchSign_Cargo', 'SM_Dome_Shutter_OpeningSoon', 'SM_Dome_Shutter_Customs',
                      'SM_Dome_ArchBack_Lounge', 'SM_Gangway_Vault', 'SM_Gangway_Tube', 'SM_Gangway_Gate1',
                      'SM_Dock_Backboard', 'SM_Depot_FarModel'],
+    # F6e-3 the Gibby Jets (build_eva.py build_backpack, build_f6e.py): the backpack re-made (same name, pivot and five
+    # sockets, + 8 Jet_* nozzle sockets), the locker suit and locker (their pack and halos follow it; same sockets),
+    # the JET TOP-UP valve base (socket Knob) and its knob. Re-import over the old three; the valve is new.
+    'F6e': ['SM_Suit_Backpack', 'SM_SuitLocker_Suit', 'SM_SuitLocker', 'SM_JetValve_Base', 'SM_JetValve_Knob'],
 }
 # Sound waves per set: Art/Audio/SFX/SFX_<name>.wav into /Game/Audio/SFX with the settings in Tools/Audio/import_sfx.py
 SET_SOUNDS = {
+    'F6e': ['JetFwipLoop', 'JetFwipStart_01', 'JetFwipStart_02', 'JetFwipStart_03', 'JetSputter', 'JetCutOut',
+            'JetEmptyClick', 'JetHoldOn', 'JetHoldOff', 'JetLowBeep', 'ValveHissLoop', 'ValveDialTick'],
     'Stage14d': ['OversizeTubaParp', 'OversizeClockBong', 'OversizeCanoeThunk'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
