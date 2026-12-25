@@ -4,7 +4,13 @@
 # open editor through the NiagaraToolsets bridge, like Tools/Tests/fx/f6_fx_build.py (the helpers are copied from it):
 #   python Tools/Tests/mcp_call.py script Art/FirstPlayable/fx_f6e_build.py
 # then polls GetSystemCompileState until not compiling and not stale, THEN saves (Gotchas). Delete an asset first to
-# rebuild it. Written by pipeline-artist without an editor: untested until editor-operator runs it.
+# rebuild it. Review 1 (J1-J4, 24 Dec 2026) values. User parameters on NS_GibbyJet: User.Thin (float, 0; 1 = the
+# sputter look) and User.LifeScale (float, 1; multiplies every particle life: the code sets 1.5 on the wearer's own
+# Fwd nozzles, so their puffs live 0.45 s and reach the edge of the view).
+# Stale-compile trap (Docs/Gotchas.md, 25 Dec 2026): a fresh build can report UpToDate yet run script data without the
+# Particle Update stack. kick() below rewrites one HLSL input per emitter AFTER every module is in (the text changes,
+# the value does not), which forces the real recompile. Still poll GetSystemCompileState, save, and check with
+# Tools/Tests/eva/f6e3_pdump.py that Scale is set and Position moves.
 import json
 
 WHICH = ['NS_GibbyJet', 'NS_GibbyJetCutOut']
@@ -197,60 +203,118 @@ def cone_world(em, strength_expr, angle, axis_expr):
     enum_in(em, PS, m, 'Cone Axis Coordinate Space', CS_ENUM, 'ENiagaraCoordinateSpace::World', 'World')
 
 
+KICKS = []
+
+
+def kick_later(em, script, mn, inp, expr):
+    KICKS.append((em, script, mn, inp, expr))
+
+
+def kick():
+    """Rewrite each recorded HLSL input as '(expr) * 1.0': a real text change, the same value, so the stack's scripts
+    are dirtied and recompiled after the whole stack exists (the fix editor-operator found by hand)."""
+    for em, script, mn, inp, expr in KICKS:
+        hl(em, script, mn, inp, '(%s) * 1.0' % expr)
+    KICKS.clear()
+
+
+def scale_set(em, expr):
+    mn = setp(em, PU, [('Particles.Scale', V3, expr)])
+    kick_later(em, PU, mn, 'Particles.Scale', expr)
+
+
+THIN = 'saturate(User.Thin)'
+LIFE = 'User.LifeScale'
+
+
 def build_gibbyjet():
-    """One component per nozzle socket (+X = the gas direction), active while its pair's bit is set. Activation fires a
-    3-puff onset burst; the steady stream is 18/s, 80 % SM_FX_Puff_Light / 20 % SM_FX_Puff, 240 cm/s along +X in a 10 deg
-    cone, drag 4, scale 0.08 -> 0.35 -> 0, spin 90 deg/s, life 0.25 s (about 6 alive). User.Thin = 1 (the sputter): no
-    stream; each on-pulse (the code re-activates the component) bursts 2 light puffs at 0.2 and 1 slate at 0.25, life
-    0.2 s. World space, so the plume stays behind a moving wearer. Lit, never emissive."""
+    """One component per nozzle socket (+X = the gas direction), active while its pair's bit is set. World space, lit.
+    Gas (J1): activation bursts 4 puffs at scale 0.4; then 24/s, 90 % SM_FX_Puff_Light / 10 % SM_FX_Puff, 220 cm/s in a
+    10 deg cone, drag 4, scale 0.12 -> 0.55 (at 40 % of life) -> 0, spin 90 deg/s, life 0.30 s x LifeScale, cap 8.
+    Streak (J1): 1 SM_FX_Streak every 0.15 s along the velocity, 380 cm/s, life 0.12 s x LifeScale, cap 2.
+    User.Thin = 1, the sputter (J2): no stream and no onset; each on-pulse (the code re-activates the component) bursts
+    Cough: 4 SM_FX_Puff_Light at 0.35 and 2 SM_FX_Puff_Ink at 0.30, 160 cm/s, life 0.35 s x LifeScale, cap 6, and
+    Streak bursts 1."""
     new_system('NS_GibbyJet')
     user_var('User.Thin', FLOAT, 0.0)
-    bb = (-150, -150, -150, 150, 150, 150)
+    user_var('User.LifeScale', FLOAT, 1.0)
+    bb = (-200, -200, -200, 200, 200, 200)
+    # -- Gas: the steady stream and its onset puffs
     em = 'Gas'
     emitter(em, ['SM_FX_Puff_Light', 'SM_FX_Puff'], bounds=bb, cap=8)
     fl(em, EU, 'EmitterState', 'Loop Duration', 1000.0)          # one onset burst per activation, not per loop
-    rate_expr(em, '18.0 * (1.0 - saturate(User.Thin))')
-    burst(em, 3)
-    lifetime(em, 'User.Thin > 0.5 ? 0.2 : 0.25')
-    cone(em, 'lerp(220.0, 260.0, rand(1.0))', 10.0)
-    setp(em, PS, [('Particles.MeshIndex', INT,
-                   'User.Thin > 0.5 ? ((float)Particles.UniqueID - 3.0 * floor((float)Particles.UniqueID / 3.0) > 1.5 ? 1 : 0)'
-                   ' : (rand(1.0) < 0.8 ? 0 : 1)')] + spin_spawn(90.0, 90.0))
+    rate_expr(em, '24.0 * (1.0 - %s)' % THIN)
+    b = module(em, EU, '/Niagara/Modules/Emitter/SpawnBurst_Instantaneous')
+    hl(em, EU, b, 'Spawn Count', '(int)(4.0 * (1.0 - %s) + 0.5)' % THIN)
+    lifetime(em, '0.30 * %s' % LIFE)
+    cone(em, 'lerp(200.0, 240.0, rand(1.0))', 10.0)
+    setp(em, PS, [('Particles.MeshIndex', INT, 'rand(1.0) < 0.9 ? 0 : 1'),
+                  ('Particles.Onset', FLOAT, 'Emitter.Age < 0.02 ? 1.0 : 0.0')] + spin_spawn(90.0, 90.0))
     setp(em, PU, [('Particles.Velocity', V3, 'Particles.Velocity * max(1.0 - 4.0 * Engine.DeltaTime, 0.0)'),
                   ('Particles.MeshOrientation', QUAT, spin_q(0))])
     solve(em)
-    setp(em, PU, [('Particles.Scale', V3, 'User.Thin > 0.5 ? (Particles.MeshIndex == 1 ? 0.25 : 0.2).xxx * (1.0 - %s) : %s'
-                   % (NA, pw('0.08', '0.35', 0.6)))])
+    scale_set(em, 'Particles.Onset > 0.5 ? (0.4 * (1.0 - %s * %s)).xxx : %s' % (NA, NA, pw('0.12', '0.55', 0.4)))
+    # -- Cough: the sputter's on-pulse (Thin only)
+    em = 'Cough'
+    emitter(em, ['SM_FX_Puff_Light', 'SM_FX_Puff_Ink'], bounds=bb, cap=6)
+    fl(em, EU, 'EmitterState', 'Loop Duration', 1000.0)
+    b = module(em, EU, '/Niagara/Modules/Emitter/SpawnBurst_Instantaneous')
+    hl(em, EU, b, 'Spawn Count', '(int)(6.0 * %s + 0.5)' % THIN)
+    lifetime(em, '0.35 * %s' % LIFE)
+    cone(em, 'lerp(140.0, 180.0, rand(1.0))', 18.0)
+    setp(em, PS, [('Particles.MeshIndex', INT, 'frac((float)Particles.UniqueID / 6.0) * 6.0 > 3.5 ? 1 : 0')]
+         + spin_spawn(60.0, 120.0))
+    setp(em, PU, [('Particles.Velocity', V3, 'Particles.Velocity * max(1.0 - 3.0 * Engine.DeltaTime, 0.0)'),
+                  ('Particles.MeshOrientation', QUAT, spin_q(0))])
+    solve(em)
+    scale_set(em, '(Particles.MeshIndex == 1 ? 0.30 : 0.35) * min(1.0, 0.6 + 4.0 * %s) * (1.0 - %s * %s).xxx'
+              % (NA, NA, NA))
+    # -- Streak: shows the direction (steady 1 per 0.15 s; 1 per sputter pulse)
+    em = 'Streak'
+    emitter(em, ['SM_FX_Streak'], facing='Velocity', bounds=bb, cap=2)
+    fl(em, EU, 'EmitterState', 'Loop Duration', 1000.0)
+    rate_expr(em, '(1.0 / 0.15) * (1.0 - %s)' % THIN)
+    b = module(em, EU, '/Niagara/Modules/Emitter/SpawnBurst_Instantaneous')
+    hl(em, EU, b, 'Spawn Count', '(int)(%s + 0.5)' % THIN)
+    lifetime(em, '0.12 * %s' % LIFE)
+    cone(em, '380.0', 4.0)
+    solve(em)
+    scale_set(em, '(1.0 - 0.5 * %s).xxx' % NA)
+    kick()
 
 
 def build_gibbyjet_cutout():
-    """One shot at each Jet_Down socket when the jets cut out on unclip: a cough of 4 slate puffs (150 cm/s, scale 0.3),
-    then a wisp of 6 small slate puffs (scale 0.15) drifting at 30 cm/s with a slow curl, spin 40 deg/s, fading over
-    1.5 s. Cap 10. World space."""
+    """J3. One shot at each Jet_Down socket when the jets cut out on unclip. World space, cap 14.
+    Cough: 6 SM_FX_Puff at scale 0.45, 150 cm/s in a 25 deg cone, drag 3, life 0.4 s.
+    Wisp (from 0.15 s): 8 puffs, 70 % SM_FX_Puff_Light / 30 % SM_FX_Puff, scale 0.25 -> 0.45 (then out over the last
+    20 %), 25 cm/s, the drift curling at 40 deg/s, spin 40 deg/s, life 2.0 s."""
     new_system('NS_GibbyJetCutOut')
-    bb = (-200, -200, -200, 200, 200, 200)
+    bb = (-250, -250, -250, 250, 250, 250)
     em = 'Cough'
-    emitter(em, ['SM_FX_Puff'], bounds=bb, cap=4)
-    once(em, 0.6); burst(em, 4); lifetime(em, '0.5')
+    emitter(em, ['SM_FX_Puff'], bounds=bb, cap=6)
+    once(em, 0.6); burst(em, 6); lifetime(em, '0.4')
     cone(em, 'lerp(130.0, 170.0, rand(1.0))', 25.0)
     setp(em, PS, [('Particles.MeshOrientation', QUAT, RQUAT)])
     setp(em, PU, [('Particles.Velocity', V3, 'Particles.Velocity * max(1.0 - 3.0 * Engine.DeltaTime, 0.0)')])
     solve(em)
-    setp(em, PU, [('Particles.Scale', V3, pw('0.15', '0.3', 0.3))])
+    scale_set(em, pw('0.3', '0.45', 0.25))
     em = 'Wisp'
-    emitter(em, ['SM_FX_Puff'], bounds=bb, cap=6)
-    once(em, 2.0)
+    emitter(em, ['SM_FX_Puff_Light', 'SM_FX_Puff'], bounds=bb, cap=8)
+    once(em, 2.5)
     b = module(em, EU, '/Niagara/Modules/Emitter/SpawnBurst_Instantaneous')
-    in_(em, EU, b, 'Spawn Count', 6)
+    in_(em, EU, b, 'Spawn Count', 8)
     fl(em, EU, b, 'Spawn Time', 0.15)
-    lifetime(em, '1.5')
-    cone(em, 'lerp(25.0, 35.0, rand(1.0))', 30.0)
-    setp(em, PS, [('Particles.CurlPhase', FLOAT, 'rand(6.2832)')] + spin_spawn(40.0, 40.0))
-    setp(em, PU, [('Particles.Velocity', V3, 'Particles.Velocity + float3(0.0, sin(Particles.Age * 3.0 + Particles.CurlPhase), '
-                   'cos(Particles.Age * 3.0 + Particles.CurlPhase)) * 20.0 * Engine.DeltaTime'),
+    lifetime(em, '2.0')
+    cone(em, 'lerp(22.0, 28.0, rand(1.0))', 30.0)
+    setp(em, PS, [('Particles.MeshIndex', INT, 'rand(1.0) < 0.7 ? 0 : 1'),
+                  ('Particles.CurlPhase', FLOAT, 'rand(6.2832)')] + spin_spawn(40.0, 40.0))
+    # the curl: a sideways push of |v| x 0.698 rad/s (40 deg/s) turning about the drift
+    setp(em, PU, [('Particles.Velocity', V3, 'Particles.Velocity + float3(0.0, sin(Particles.Age * 0.698 + Particles.CurlPhase), '
+                   'cos(Particles.Age * 0.698 + Particles.CurlPhase)) * 17.5 * Engine.DeltaTime'),
                   ('Particles.MeshOrientation', QUAT, spin_q(0))])
     solve(em)
-    setp(em, PU, [('Particles.Scale', V3, '(0.15 * (1.0 - %s)).xxx' % NA)])
+    scale_set(em, '(lerp(0.25, 0.45, min(%s / 0.8, 1.0)) * saturate((1.0 - %s) / 0.2)).xxx' % (NA, NA))
+    kick()
 
 
 BUILDERS = {'NS_GibbyJet': build_gibbyjet, 'NS_GibbyJetCutOut': build_gibbyjet_cutout}

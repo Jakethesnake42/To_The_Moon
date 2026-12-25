@@ -80,8 +80,9 @@ def _valve():
                                        for i in range(len(p)))) > 2e-7:
                 stripes.append(p)
     a.add(bm_flat_polys(stripes, 0.0203), 'HiVisYellow', mat=VW)
-    a.add(bm_extrude(rrect(0.17, 0.035, 0.004, 2, cy=0.0775), 0.015, 0.019), 'Starlight', mat=VW)
-    text(a, 'JET TOP-UP', 0.022, 'Ink', VW, 0, 0.0775, 0.0192, max_w=0.16, res=1)
+    # Review 1 J5: the plaque stands 2 mm proud of the hazard border (top Z 2.2) and the letters 1 mm above it
+    a.add(bm_extrude(rrect(0.17, 0.035, 0.004, 2, cy=0.0775), 0.015, 0.022), 'Starlight', mat=VW)
+    text(a, 'JET TOP-UP', 0.022, 'Ink', VW, 0, 0.0775, 0.023, max_w=0.16, res=1)
     # the hose bib (local X down, Y across, Z out)
     bx, by = JV_BIB.x, JV_BIB.y
     a.add(bm_cyl(0.018, 0.045, 10), 'ChromeTrim', mat=T(bx, by, 0.0375), smooth_angle=50)

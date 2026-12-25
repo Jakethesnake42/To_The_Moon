@@ -2643,6 +2643,12 @@ Sheets: `Renders/55_GibbyJets_Pack(_Gray).png` (the pack from behind, the side, 
 Space and on a cream hull; the valve head-on and beside the CYCLE panel), `Renders/56_GibbyJets_FX(_Gray).png` (mock puffs:
 forward, strafe right, up, sputter, cut-out, strafe side-on).
 
+Review 1 (24 Dec 2026, imported headless with `--set F6eR1`): J4 Jet_Fwd_L/R aimed 30 deg out and 10 deg down (UE rot
+P -10, Y -+30; loc (0.2, -+29.7, 16.0)); J5 the TETHERED USE ONLY plate 16 x 3.6 with the stencil at cap 1.8, bold, condensed
+x0.5 across to fit one line; the valve's JET TOP-UP plaque 2 mm proud of the hazard border (top Z 2.2), letters at Z 2.3.
+fx_f6e_build.py carries the J1-J3 values, `User.LifeScale` (float, 1: multiplies every life) and kick(), which rewrites one
+HLSL input per emitter after the stack is built so the compile is not stale.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

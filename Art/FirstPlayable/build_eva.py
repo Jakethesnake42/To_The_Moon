@@ -637,11 +637,15 @@ def gj_cowl_x(y):
 def gj_nozzles():
     """(socket, base on the pack, unit gas direction, socket +Z); the mouth = base + dir * (stub + bell)."""
     s2 = 1 / math.sqrt(2)
+    c10, s10 = math.cos(math.radians(10)), math.sin(math.radians(10))
+    c30, s30 = math.cos(math.radians(30)), math.sin(math.radians(30))
     out = []
     for L, sy in (('L', 1), ('R', -1)):
         ya = 0.17 * sy
+        fd = Vector((c10 * c30, sy * c10 * s30, -s10))        # Review 1 J4: 30 deg out, 10 deg down (was 45 out, level)
+        fu = (Vector((0, 0, 1)) - fd * fd.z).normalized()     # socket +Z: up, square to the gas direction
         out += [(f'Jet_Aft_{L}', Vector((gj_cowl_x(ya) + 0.004, ya, -0.15)), Vector((-s2, sy * s2, 0)), Vector((0, 0, 1))),
-                (f'Jet_Fwd_{L}', Vector((-0.045, 0.27 * sy, 0.17)), Vector((s2, sy * s2, 0)), Vector((0, 0, 1))),
+                (f'Jet_Fwd_{L}', Vector((-0.045, 0.27 * sy, 0.17)), fd, fu),
                 (f'Jet_Up_{L}', Vector((-0.10, 0.185 * sy, 0.262)), Vector((0, 0, 1)), Vector((-1, 0, 0))),
                 (f'Jet_Down_{L}', Vector((-0.17, 0.10 * sy, -0.236)), Vector((0, 0, -1)), Vector((-1, 0, 0)))]
     return out
@@ -670,12 +674,20 @@ def _gj_decal(a, F):
               'Ink', mat=R_)
     text(a, 'GIBBY JETS', 0.024, 'Ink', OV, 0, -0.020, 0.004, max_w=0.15, res=1)
     text(a, 'Go Further, Faster, Free-er!', 0.012, 'Ink', OV, 0, -0.041, 0.004, max_w=0.13, res=1)
-    PL = F @ T(gj_cowl_x(0.07), 0, -0.152) @ FACE['-X']
-    a.add(bm_flat_polys([rect(-0.07, -0.015, 0.07, 0.015)], 0.002), 'Starlight', mat=PL)
-    tri = [(-0.064 + 0.012 * math.cos(math.radians(90 + 120 * k)), -0.002 + 0.012 * math.sin(math.radians(90 + 120 * k)))
+    PL = F @ T(gj_cowl_x(0.08), 0, -0.152) @ FACE['-X']     # Review 1 J5: plate 16 x 3.6, stencil cap 1.8 bold
+    a.add(bm_flat_polys([rect(-0.08, -0.018, 0.08, 0.018)], 0.002), 'Starlight', mat=PL)
+    tri = [(-0.068 + 0.011 * math.cos(math.radians(90 + 120 * k)), -0.002 + 0.011 * math.sin(math.radians(90 + 120 * k)))
            for k in range(3)]
     a.add(bm_flat_polys([tri], 0.004), 'HazardRed', mat=PL)
-    text(a, 'TETHERED USE ONLY', 0.014, 'Ink', PL, 0.008, 0, 0.004, max_w=0.112, res=1)
+    # one line at a true 1.8 cap is ~20 cm wide: condense it across (stencil letters) instead of shrinking the cap
+    tw = 0.132
+    nat = bm_text('TETHERED USE ONLY', 0.018, res=1, bold=0.0006)
+    w_ = max(v.co.x for v in nat.verts) - min(v.co.x for v in nat.verts)
+    nat.free()
+    k_ = min(1.0, tw / w_)
+    text(a, 'TETHERED USE ONLY', 0.018, 'Ink', PL @ T(0.011, 0, 0) @ Matrix.Diagonal((k_, 1, 1, 1)), 0, 0, 0.004, res=1,
+         bold=0.0006)
+    print(f'GJ STENCIL TETHERED USE ONLY: cap 1.8 cm, natural width {w_ * 100:.1f} cm, condensed x{k_:.2f} to {w_ * k_ * 100:.1f}')
 
 
 def build_backpack(a, F, player=False, stowed=False):

@@ -421,6 +421,8 @@ SETS = {
     # sockets, + 8 Jet_* nozzle sockets), the locker suit and locker (their pack and halos follow it; same sockets),
     # the JET TOP-UP valve base (socket Knob) and its knob. Re-import over the old three; the valve is new.
     'F6e': ['SM_Suit_Backpack', 'SM_SuitLocker_Suit', 'SM_SuitLocker', 'SM_JetValve_Base', 'SM_JetValve_Knob'],
+    # F6e-3 art Review 1 (J4 Fwd nozzles re-aimed, J5 stencil and valve plaque): only the meshes that changed
+    'F6eR1': ['SM_Suit_Backpack', 'SM_SuitLocker_Suit', 'SM_JetValve_Base'],
 }
 # Sound waves per set: Art/Audio/SFX/SFX_<name>.wav into /Game/Audio/SFX with the settings in Tools/Audio/import_sfx.py
 SET_SOUNDS = {
