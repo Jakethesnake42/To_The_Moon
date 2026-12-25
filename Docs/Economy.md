@@ -48,7 +48,7 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Data/Milestone5_Mixed.csv` | Milestone 5 mixed-run numbers (`Docs/MixedRuns_Plan.md`, stage 14): the Combo Saver pay rate, the shared boarding and checks clocks, oversize luggage. Same columns as the milestone 3 file. Everything else on a mixed run uses the rows of the three files above. |
 | `Tools/EconomySim/mixed_sim.py` | Plays the cargo and passenger sims with the same seeds and merges them into one mixed run (one boarding clock, one checklist, the turnaround, one refuel, one bill), with the damage layer on top. Reads all four CSVs. Exit code 1 if a mixed-run rule (`M` numbers) fails. |
 | `Data/Milestone5_Rewards.csv` | Milestone 5 reward loop tunables (`Docs/RewardLoop_Plan.md`): starting bank, debt floors, Easy Credit, the countersign window, vouchers, Gibby's Crew Allowance. Same columns as the milestone 3 file. |
-| `Data/Catalogue.csv` | Every catalogue item (ship upgrades, liveries, cabin decor, personal cosmetics): price, currency, unlock, what chaos it removes, status. Imported as `DT_Catalogue`. |
+| `Data/Catalogue.csv` | Every catalogue item (ship upgrades, liveries, cabin decor, personal cosmetics): price, currency, unlock, what chaos it removes, status, and `InShop` (1 = on the Wish Book in this build; new last column from R2). Imported as `DT_Catalogue`. |
 | `Tools/EconomySim/reward_sim.py` | Careers of 20 runs drawn from the run sims (damage on): bank, Easy Credit, unlocks, the run each wish-list item is bought on, Gibby Bucks a mission, the pillbox's savings. Exit code 1 if a reward-loop rule (`W` numbers) fails. |
 | `Data/Milestone5_Vitals.csv` | Stage 17 V4 (`Docs/Vitals_Plan.md`): the death and body fees, the Lone Crew Policy, the canister, the TOTAL LOSS rules (recorded as rows: zeros and on/off flags where a rule has no number), the abandoned-flight bill. Same columns as the milestone 3 file. |
 | `Tools/EconomySim/vitals_sim.py` | Stage 17 V4 check: the ledger for a crew member in trouble (every revive, death, quit and Lone Crew outcome), the TOTAL LOSS bill against the finished runs of the cargo, passenger and mixed sims (damage on, every profile, 1-4 players) and against the worst finish for every subset of the manifest aboard, quitting, the Lone Crew Policy, the out-of-fuel tow and the re-timed EVA trip. Exit code 1 if a `V` rule fails. |
@@ -1560,7 +1560,7 @@ cannot make that true, and should not try:**
 4. **When money persists (milestone 5), no game over: Gibby's Easy Credit.** A chaotic crew loses 750-2,250 a run on
    average, which is fine for one results screen and a dead end for a bank. The bank can go below zero and the crew
    can always take a contract. While in debt each statement adds an "Easy Credit interest" line (10% of the debt, at
-   least 50) and the shop is closed. The debt is floored at -2,500 (one contract's best net): Gibby writes off the rest
+   least 50) and the shop is closed. The debt is floored at -2,500 (one contract's best net; **-2,250 from R2**, see "R2: the first Wish Book page"): Gibby writes off the rest
    ("Gibby forgives. Gibby never forgets."), so a bad streak never digs a hole one clean run can't climb out of. This
    answers Jake's open question (debt or floor): both.
 5. **Pay per minute is the milestone 5 yardstick.** With the guessed run lengths a clean pair earns 224 a minute on
@@ -1697,7 +1697,7 @@ phase with 220 s when stage 14b is built (`Data/Milestone5_Mixed.csv`, row `Mixe
 
 Specced in `Docs/RewardLoop_Plan.md` (numbers and sim results in its section 13). **Decided by Claude while Jake was
 away (18 Dec 2026).** In short:
-- **Bank:** start 1,000; the run's net goes in at Payout; Easy Credit 10% (min 50) and the -2,500 floor as decided in the
+- **Bank:** start 1,000; the run's net goes in at Payout; Easy Credit 10% (min 50) and the -2,500 floor (-2,250 from R2) as decided in the
   balance pass, **-2,000 for a solo crew** (a clean solo cargo run nets about 2,230, so one clean run climbs out about
   half the time, as for a crew); CREDIT HOLD closes only the team side of the shop.
 - **Catalogue (credits):** Quick-Ratchet Tie-Downs 1,200, Long-Reach Fuel Hose 1,500 (2 runs), Deluxe Padded Seats 2,000
@@ -3198,7 +3198,7 @@ is 6,600-10,550 below zero (table), more than the debt floor, so for most compan
 (Solo bills the policy 500 and the second death 250. "The least it bills" leaves out everything already on the ledger,
 so a real one is worse.)
 
-**The safety net** is the bank's: the debt floor (-2,500, solo -2,000) holds any TOTAL LOSS from an empty bank, the
+**The safety net** is the bank's: the debt floor (-2,250 from R2, was -2,500; solo -2,000) holds any TOTAL LOSS from an empty bank, the
 shop closes below 0, and one clean run (0.6-1.0 of one) climbs back to 0. A rich company pays the whole bill: losing
 the whole crew should be the worst day the company has.
 
@@ -3299,6 +3299,43 @@ editor-operator: nothing to place. Test: a 2P all-dead end in flight (no By the 
 top-up, returned to sender, the 4,500 tow, death lines), one on the pad (debug `CrewLostNow`: no 1,750), a solo Lone
 Crew Policy (one 500 line), a body reeled in after a blowout (no bonus), and a host quit after lift-off then reload
 (the abandoned flight statement).
+
+## R2: the first Wish Book page (25 Dec 2026)
+
+Spec: `Docs/RewardLoop_Plan.md`, "R2 build spec". Every call here is [Claude, 25 Dec 2026]. The check is
+`Tools/EconomySim/reward_sim.py` with a new V4 vitals layer, on by default (`--no-vitals` gives the old pools). The layer
+adds a crew death to each run per player: clean 3%, sloppy 10%, chaotic 20%. A death costs 250 / 350 / 400 in a
+70 / 20 / 10 split; solo, it is a 500 Lone Crew use. The layer also adds a TOTAL LOSS per run at its least bill:
+clean 0.2%, sloppy 1%, chaotic 4%; solo, a tenth to a third of that. These rates are GUESSES until playtests. Section 6
+adds rules W10-W14. All 14 W rules pass at 1, 2, 3 and 4 players.
+
+- **The lava lamp stays 400, the day-one buy** (W10). After buying it from the 1,000 float, the crew can still have
+  the dearest death on run 1 (400; solo, the 500 policy) and be in the black after that cargo run. Clean crews: 99-100%
+  of runs. Sloppy crews: 85-88%.
+- **The bobblehead: 0 credits, `RunsCompleted 1`** (was `Commendation 0`; R5's first-run commendation gives it later)
+  (W11). Free stuff for finishing a run, refused on CREDIT HOLD like everything else.
+- **`InShop`** is a new last column in `Data/Catalogue.csv`: 1 for `DECOR_LavaLamp` and `DECOR_Bobblehead`, 0 for
+  every other row.
+- **CREDIT HOLD after a TOTAL LOSS: the pair debt floor goes from -2,500 to -2,250** (`Bank.DebtFloor`). With the V4
+  deaths in the runs, one clean pair's cargo run climbed out of -2,500 in only 49-50% of runs. W6 failed, and the shop
+  stayed shut for two runs as often as one. At -2,250, a clean crew is off CREDIT HOLD after one run in 64-68% of runs
+  and within two runs 90% of the time (W6, W12). Solo stays -2,000 (70% after one run). A sloppy crew waits a median of
+  3 runs. That is the feel for a tiny catalogue: one good run and you are shopping again. The start float stays 1,000.
+- **Returns can't be farmed** (W13). A return refunds exactly what was charged. R2 has no vouchers, no InShop item is
+  another's prerequisite, and nothing counts purchases. Three rules to keep when the catalogue grows:
+  - Refund the amount charged, kept with the visit's purchase list, not today's price.
+  - Refuse to return an item that another owned item `Requires`.
+  - Any future counter or commendation that counts purchases counts them at the gate, after the return window.
+- **The order rule stays `Bank - Price >= ShopClosedBelow` (0)** (W14). If an order could take the bank down to the
+  floor, a crew could spend up to 2,250 of Gibby's money that the floor's write-off (or a TOTAL LOSS) would then forgive.
+
+### What has to change (R2)
+
+- gameplay-coder:
+  - `FCompanyTuning::DebtFloor` -2500 → **-2250**. This touches R1's code, so it waits until your Source change is done.
+  - The catalogue struct and loader read the new **`InShop`** column (bool, last column).
+  - Store the charged amount with each purchase in the visit's return list.
+- pipeline-artist: the `DT_Catalogue` import gets the `InShop` column (the bobblehead row's unlock changed too).
 
 ## Progression feel (direction for milestone 5)
 
@@ -3557,6 +3594,8 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
     the built airlock (out 31 s, in 15 s): one trip is still about 66 s, so nothing in the damage balance moves.
 102. **Three solo lives:** the Lone Crew Policy stays 500 for both uses (flat). Every check holds. A host who quits
     is billed every life still left, so quitting never beats dying out.
+103. **R2 shop numbers:** the lava lamp stays 400, and the bobblehead is free after the first run. The pair debt floor
+    moves -2,500 → -2,250, so after a TOTAL LOSS a clean crew is shopping again after one run (64-68%, was 49%).
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).
