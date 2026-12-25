@@ -73,6 +73,12 @@ namespace TTMCrewBodyLocal
 	constexpr float TTMCrewBodyLeashMaxAccel = 6000.0f;
 	/** The held camera moving more than this in one frame (cm) is blended instead. */
 	constexpr float TTMCrewBodyCameraJumpCm = 40.0f;
+	/** Carried: the owner's camera moves at most this much faster (cm/s) than the carrier walks, over a frame of at most
+	 *  TTMCrewBodyCarryCameraMaxFrameS. V5's fireman's carry tips the capsule's axis toward the vertical, so the lift's head
+	 *  bone (floor to shoulder) swept the clamped camera along it, and the carried capsule's own jumps at lag (the attach
+	 *  landing) showed as cuts: up to 52 cm in one frame at 200 ms. Now they glide. */
+	constexpr float TTMCrewBodyCarryCameraMaxCmS = 900.0f;
+	constexpr float TTMCrewBodyCarryCameraMaxFrameS = 1.0f / 60.0f;
 	/** V3 re-possess: a body this close above the floor (cm) is set on it when its owner takes it back. */
 	constexpr float TTMCrewBodyRepossessSettleCm = 150.0f;
 	/** The ragdoll starts with at most this speed (cm/s) of the capsule's. */
@@ -1648,6 +1654,14 @@ void UToTheMoonCharacterMovementComponent::UpdateCrewCamera(float RagdollWeight,
 	{
 		CrewCameraBlendLeft = FMath::Max(CrewCameraBlendLeft - DeltaTime, 0.0f);
 		Spot = FMath::Lerp(Spot, CrewCameraBlendFrom, TTMCrewBodySmoothStep(CrewCameraBlendLeft / FMath::Max(CrewLiftBlendSeconds, 0.1f)));
+	}
+	if (bCrewCameraLastValid && GetCrewCarrierHere() != nullptr)
+	{
+		// On the shoulder: rate-limited (the carrier's walking speed plus the knob), so the lift and any jump glide
+		const ACharacter* CarrierNow = GetCrewCarrierHere();
+		const float MaxStep = (static_cast<float>(CarrierNow->GetVelocity().Size()) + TTMCrewBodyCarryCameraMaxCmS)
+			* FMath::Clamp(DeltaTime, 0.0f, TTMCrewBodyCarryCameraMaxFrameS);
+		Spot = CrewCameraLastWorld + (Spot - CrewCameraLastWorld).GetClampedToMaxSize(MaxStep);
 	}
 	Camera->SetWorldLocation(Spot);
 	CrewCameraLastWorld = Spot;
