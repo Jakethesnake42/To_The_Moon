@@ -124,6 +124,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Hose")
 	void SetMaxLengthCm(float InLengthCm);
 
+	/** Server: change the length only while the hose is at rest, for a length that depends on the crew (R3 Long-Reach
+	 *  Hose, 1200 -> 1800 at refuel open). A longer hose always applies. A shorter one applies only when nobody holds the
+	 *  prop and its end is inside the new length with TautSlackCm to spare (a shorter hose never yanks the nozzle out of
+	 *  a player's hands or the port). Returns true when MaxLengthCm is now InLengthCm. The drawn hose keeps its segments
+	 *  at most HoseTetherSegmentMaxCm long (an 18 m hose draws 30, every machine, from the replicated length). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Hose")
+	bool SetHoseLengthAtRest(float InLengthCm);
+
 	/** Every machine (constructor or BeginPlay of the owner; not replicated): where the hose plugs into the prop. The
 	 *  socket on the prop's root mesh wins (then the fallback socket "Hose"); without either, LocalOffset in the prop's
 	 *  root space (scale included). */
@@ -140,6 +148,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Hose")
 	float GetMaxLengthCm() const { return MaxLengthCm; }
+
+	/** This machine's drawn hose: how many segments it has now (0 before it is drawn, or on a dedicated server). */
+	int32 GetDrawnSegmentCount() const { return HoseInstanceTransforms.Num(); }
 
 	/** Where the hose leaves the reel (this component's location). */
 	UFUNCTION(BlueprintPure, Category="Hose")
