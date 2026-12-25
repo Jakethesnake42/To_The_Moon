@@ -24,6 +24,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Vitals/CrewVitalsComponent.h"
 
 #define LOCTEXT_NAMESPACE "EvaSuitLocker"
 
@@ -54,16 +55,41 @@ namespace TTMEvaLockerLocal
 	/** F6e-2: under this the tank counts as not full (percent; the owner's figure is whole percent). */
 	constexpr float EvaLockerTankFullPercent = 99.5f;
 
-	/** F6e-2, any side: the suited hold here is a refill: the Gibby Jets tank is under full (OutPercent). Stage 17's air
-	 *  joins this test when vitals are built (one hold, LockerRefillSeconds then the longer air time). */
-	bool EvaLockerRefillWanted(const APlayerController* User, float& OutPercent)
+	/** Stage 17 V1: under this the suit air tank counts as not full (percent, on the 0.5 steps both sides share). */
+	constexpr float EvaLockerAirFullPercent = 99.0f;
+
+	/** F6e-2 and stage 17 V1, any side (the server, or the user's own machine for the prompt): the suited hold here is a
+	 *  refill: the Gibby Jets tank (OutPercent) or the suit air tank (OutAirPercent, UCrewVitalsComponent) is under full.
+	 *  One hold (LockerRefillSeconds) fills both. bOutAirLow: the air tank is the one (or one of them) under full. */
+	bool EvaLockerRefillWanted(const APlayerController* User, float& OutPercent, float& OutAirPercent, bool& bOutAirLow, bool& bOutJetsKnown)
 	{
 		const UEvaSuitComponent* Suit = EvaLockerSuitOf(User);
 		const ACharacter* Character = User ? Cast<ACharacter>(User->GetPawn()) : nullptr;
 		bool bInfinite = false;
 		OutPercent = 100.0f;
-		return Suit && Suit->IsSuited() && TTMEvaPhysicsBridge::GetJetTankPercent(Character, OutPercent, bInfinite) && !bInfinite
-			&& OutPercent < EvaLockerTankFullPercent;
+		OutAirPercent = 100.0f;
+		bOutAirLow = false;
+		bOutJetsKnown = false;
+		if (!Suit || !Suit->IsSuited())
+		{
+			return false;
+		}
+		bOutJetsKnown = TTMEvaPhysicsBridge::GetJetTankPercent(Character, OutPercent, bInfinite) && !bInfinite;
+		const bool bJetsLow = bOutJetsKnown && OutPercent < EvaLockerTankFullPercent;
+		// The air tank in the owner's 0.5 steps on both sides (the server's exact value rounded the way the owner gets it), so
+		// the prompt and the server's hold never disagree near full
+		const bool bHaveAir = UCrewVitalsComponent::GetSuitTankPercent(Character, OutAirPercent);
+		OutAirPercent = FMath::RoundToFloat(OutAirPercent * 2.0f) * 0.5f;
+		bOutAirLow = bHaveAir && OutAirPercent < EvaLockerAirFullPercent;
+		return bJetsLow || bOutAirLow;
+	}
+
+	bool EvaLockerRefillWanted(const APlayerController* User, float& OutPercent)
+	{
+		float AirPercent = 100.0f;
+		bool bAirLow = false;
+		bool bJetsKnown = false;
+		return EvaLockerRefillWanted(User, OutPercent, AirPercent, bAirLow, bJetsKnown);
 	}
 
 	/** The colour board counts as "above the locker" within this far sideways (cm) and at least this high above its
@@ -484,8 +510,18 @@ FText AEvaSuitLocker::GetUsePromptFor(const APlayerController* User) const
 		return GetUsePrompt();
 	}
 	float Tank = 100.0f;
-	if (TTMEvaLockerLocal::EvaLockerRefillWanted(User, Tank))
+	float AirTank = 100.0f;
+	bool bAirLow = false;
+	bool bJetsKnown = false;
+	if (TTMEvaLockerLocal::EvaLockerRefillWanted(User, Tank, AirTank, bAirLow, bJetsKnown))
 	{
+		// Stage 17 V1: with the air tank low the prompt names both ("Refill your suit (air 40%, jets 72%)")
+		if (bAirLow)
+		{
+			return bJetsKnown
+				? FText::Format(LOCTEXT("PromptRefillSuit", "Refill your suit (air {0}%, jets {1}%)"), FMath::FloorToInt(AirTank), FMath::FloorToInt(Tank))
+				: FText::Format(LOCTEXT("PromptRefillSuitAir", "Refill your suit (air {0}%)"), FMath::FloorToInt(AirTank));
+		}
 		return FText::Format(LOCTEXT("PromptRefill", "Refill your Gibby Jets ({0}%)"), FMath::FloorToInt(Tank));
 	}
 	if (Suit->IsSuited())
@@ -643,12 +679,26 @@ void AEvaSuitLocker::OnUseCompleted(APlayerController* User)
 	}
 	if (bRefill)
 	{
-		// F6e-2: the server's tank, full; the owner's prediction jumps with the serial
+		// F6e-2: the server's tank, full; the owner's prediction jumps with the serial. Stage 17 V1: the suit air tank too
 		ACharacter* Character = Cast<ACharacter>(User->GetPawn());
-		if (Suit->IsSuited() && TTMEvaPhysicsBridge::SetJetTank(Character, 1.0f, TEXT("suit locker refill")))
+		if (!Suit->IsSuited())
 		{
-			UE_LOG(LogEVA, Log, TEXT("[EVA] %s refilled their Gibby Jets at %s."), *GetNameSafe(User->PlayerState.Get()), *GetName());
-			User->ClientMessage(LOCTEXT("Refilled", "[Ship] Gibby Jets full. Go Further, Faster, Free-er!").ToString());
+			return;
+		}
+		float AirTank = 100.0f;
+		const bool bAirWasLow = UCrewVitalsComponent::GetSuitTankPercent(Character, AirTank) && AirTank < TTMEvaLockerLocal::EvaLockerAirFullPercent;
+		if (UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Character))
+		{
+			Vitals->ServerFillSuitTank(TEXT("suit locker refill"));
+		}
+		const bool bJets = TTMEvaPhysicsBridge::SetJetTank(Character, 1.0f, TEXT("suit locker refill"));
+		if (bJets || bAirWasLow)
+		{
+			UE_LOG(LogEVA, Log, TEXT("[EVA] %s refilled their suit (air%s) at %s."), *GetNameSafe(User->PlayerState.Get()),
+				bJets ? TEXT(" and Gibby Jets") : TEXT(""), *GetName());
+			User->ClientMessage(bAirWasLow
+				? LOCTEXT("RefilledSuit", "[Ship] Suit air and Gibby Jets full. Go Further, Faster, Free-er!").ToString()
+				: LOCTEXT("Refilled", "[Ship] Gibby Jets full. Go Further, Faster, Free-er!").ToString());
 			MulticastJetsFullDing();
 		}
 		return;

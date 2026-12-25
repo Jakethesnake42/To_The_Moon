@@ -56,6 +56,8 @@
 #include "Repair/ShipRepairComponent.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaDebug.h"
+#include "Vitals/CrewVitalsComponent.h"
+#include "Vitals/ShipAir.h"
 #include "EVA/EvaJobComponent.h"
 #include "EVA/EvaOuterJobPoint.h"
 #include "EVA/OutsideStateComponent.h"
@@ -3144,6 +3146,57 @@ void AToTheMoonPlayerController::ServerEvaCommand_Implementation(const FString& 
 	for (int32 Index = 0; Index < Lines.Num(); ++Index)
 	{
 		UE_LOG(LogEVA, Log, TEXT("%s: %s (requested by %s)"), *Name, *Lines[Index], *GetNameSafe(PlayerState));
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] %s: %s"), *Name, *Lines[Index]) : Lines[Index]);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::Vitals(const FString& PlayerName)
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("Vitals"), PlayerName);
+#endif
+}
+
+void AToTheMoonPlayerController::VitalsSet(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("VitalsSet"), Args);
+#endif
+}
+
+void AToTheMoonPlayerController::SuitAir(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("SuitAir"), Args);
+#endif
+}
+
+void AToTheMoonPlayerController::VitalsGod(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("VitalsGod"), OnOff);
+#endif
+}
+
+void AToTheMoonPlayerController::AirShow()
+{
+#if !UE_BUILD_SHIPPING
+	bool& bShow = TTMShipAir::AirShowEnabled();
+	bShow = !bShow;
+	PrintMissionDebug(FString::Printf(TEXT("AirShow %s (this machine)"), bShow ? TEXT("on") : TEXT("off")));
+#endif
+}
+
+void AToTheMoonPlayerController::ServerVitalsCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	UCrewVitalsComponent::RunDebugCommand(this, Command.Left(16), Args.Left(64), Lines);
+	const FString Name = Command.Left(16);
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogVitals, Log, TEXT("%s: %s (requested by %s)"), *Name, *Lines[Index], *GetNameSafe(PlayerState));
 		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] %s: %s"), *Name, *Lines[Index]) : Lines[Index]);
 	}
 #endif

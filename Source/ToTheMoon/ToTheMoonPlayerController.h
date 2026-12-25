@@ -745,6 +745,29 @@ public:
 	UFUNCTION(Exec)
 	void EvaJob(const FString& ZoneAndWhat);
 
+	// ---- Stage 17 V1 vitals debug (Docs/Vitals_Plan.md "Debug"; run on the server, nothing in Shipping) ----
+
+	/** Vitals [player]: Air, Warmth, Health, the suit tank, the air and its rates; the hold's and fore's air. Server. */
+	UFUNCTION(Exec)
+	void Vitals(const FString& PlayerName);
+
+	/** VitalsSet <Air|Warmth|Health> <0-100> [player]. Server. */
+	UFUNCTION(Exec)
+	void VitalsSet(const FString& Args);
+
+	/** SuitAir <0-100> [player]: the suit air tank. Server. */
+	UFUNCTION(Exec)
+	void SuitAir(const FString& Args);
+
+	/** VitalsGod [on|off]: no drains for anyone (no argument flips it). Server. */
+	UFUNCTION(Exec)
+	void VitalsGod(const FString& OnOff);
+
+	/** AirShow: this machine draws the hold and fore air spaces with their condition, and your own vitals debug line
+	 *  above the vitals row (flips; local). */
+	UFUNCTION(Exec)
+	void AirShow();
+
 protected:
 
 	/** Server: one packet of the seated pilot's controls (unreliable; a lost one is replaced by the next ~33 ms later). */
@@ -770,6 +793,10 @@ protected:
 	/** Server: the Eva* debug commands (empty in Shipping). */
 	UFUNCTION(Server, Reliable)
 	void ServerEvaCommand(const FString& Command, const FString& Args);
+
+	/** Server: the stage 17 vitals debug commands (empty in Shipping). */
+	UFUNCTION(Server, Reliable)
+	void ServerVitalsCommand(const FString& Command, const FString& Args);
 
 	/** Local: when the last pilot packet went out and what it said (rate limit). */
 	double LastShipPilotInputSendTime = -1.0;

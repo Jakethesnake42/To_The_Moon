@@ -23,7 +23,8 @@ class UTextRenderComponent;
  *  it), two suits (the airlock tuning's SuitsPerLocker). Hold Use 5 s to suit up, 3 s to take the suit off (it goes back in).
  *  F6e-2: suited with a Gibby Jets tank under full, Use is "Refill your Gibby Jets" first (LockerRefillSeconds 4 s, at
  *  any locker); at full it is the suit coming off. Server: the refill sets the tank through the bridge (the owner's
- *  prediction jumps with it). When vitals (stage 17) are built, their air joins the same hold (EvaLockerRefillWanted).
+ *  prediction jumps with it). Stage 17 V1: the suit air tank (UCrewVitalsComponent) joins the same hold
+ *  (EvaLockerRefillWanted): "Refill your suit (air 40%, jets 72%)" when the air tank is under full, and one hold fills both.
  *
  *  Server: which suits are out (the wearers' UEvaSuitComponents); SuitsAvailable replicates for the prompt and the
  *  placeholder suits on the rack. Two players racing for the last suit: whoever finishes the hold first gets it, the

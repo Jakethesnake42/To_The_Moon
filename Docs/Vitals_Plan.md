@@ -1,10 +1,11 @@
 # Vitals, Death and Spectating Plan (milestone 5, stage 17)
 
-**Status (19 Dec 2026): spec only, nothing built.** Owner: game-designer. Build spec for stage 17 of
-`Docs/MissionFlow_Plan.md`. It comes first in the side gig block because the Saboteur and the Foil (stage 20), the
-bomb and the alien (stages 19-20) and the rough-housing tether unhook (stage 18) all need people who can die.
-Numbers marked PLACEHOLDER are starting points for economy-designer and playtest. Every design call made while Jake was
-away is marked **[Claude, 19 Dec 2026]**; change any.
+**Status (24 Dec 2026): spec, split into build stages V1-V5. V1 built on `claude/vitals` (as-built notes under V1), waiting for the PIE test list.** Owner:
+game-designer. Build spec for stage 17 of `Docs/MissionFlow_Plan.md`. It comes first in the side gig block because the
+Saboteur and the Foil (stage 20), the bomb and the alien (stages 19-20) and the rough-housing tether unhook (stage 18)
+all need people who can die. Numbers marked PLACEHOLDER are starting points for economy-designer and playtest. Design
+calls made while Jake was away are marked **[Claude, 19 Dec 2026]** (the first spec) or **[Claude, 24 Dec 2026]** (this
+update, to fit what was built since); change any.
 
 ## Jake's direction (19 Dec 2026)
 
@@ -15,6 +16,22 @@ This **drops the old rule "the crew wins or loses together; nothing can lose a c
 section 11, 15 Dec 2026). Death is now part of the chaos. It still never ends the *company*: a death lasts until the
 end of the mission, and everyone is back in uniform at the next `MissionStart`.
 
+## What has been built since the 19 Dec spec (and what it changes here)
+
+| Built | What it is (see `Docs/Mechanics.md`) | What it changes in this plan |
+| --- | --- | --- |
+| **F6e Gibby Jets** (PRs 60-62, 24 Dec) | A suit thruster tank (100 %, 2.5 %/s burn) in the movement, predicted, owner-only; wrist strip `JETS 72%  \|  HOLD` in place of PUFFS | The jets tank and the air tank are **separate** tanks. Jetting never uses air; air never feeds the jets. |
+| **Locker refill** (F6e-2) | Suited with the jets under 99.5 %, Use on the suit locker is "Refill your Gibby Jets (72%)", hold 4 s (`LockerRefillSeconds`), `EvaLockerRefillWanted` is the test | **One 4 s hold refills both tanks.** The old 10 s "Top up your air" is dropped (V1). |
+| **JET TOP-UP valve** (F6e-2) | Hold's port wall by the rear-door CYCLE panel, 6 s, works in a vented hold | **Jets only.** Air is refilled at the locker, by a canister, or by breathing ship air. |
+| **Pilot line** (F6e-2) | "CREW OUTSIDE: 1 (Zib, jets 40%)" | Gets the air time too (V1, Should). |
+| **Wrist strip** (F6a-F6e) | One line above the tool strip, fitted to 960 px: `TETHER 12/32 m  \|  JETS 72%  \|  HOLD  \|  BRACED  \|  DENT 2/5`, ADRIFT and BEACON lines | AIR does **not** go into that line. It gets its own short row on the wrist, directly above it (see "The vitals row"). The built line keeps every string, so tests that read it still pass. |
+| **Ship layout** (L1-L4) | The hold is the airlock (rear door = outer hatch, bulkhead A wheel door = inner door), suit lockers on the cabin side of bulkhead A | Two air spaces: the **hold** and **fore** (cabin, service bay, cockpit). See "Rooms and air". |
+| **Stage 11 blowout, life ring, F6c adrift, tow and tug** | As in Mechanics; the crew blown out get a bubble helmet and float ring (`FOutsideNetState::bFloatRing`), ring 45 s, tug honk then pickup 10 s later | Kept exactly as built. Vitals only *read* them in V1; V2 adds what a blacked-out or dead person does in them. |
+| **Vented hold and the airlock cycle** | `AHoldDoor::IsAirlockVented` (`bAirlockVented`), `TTMEvaAccess::IsHoldVented`, `IsRearDoorOpenInFlight`, `IsHoldSealedOff`, `IsInAirlockRoom` | These are the room pressure lookups. Nothing new is replicated for rooms. |
+| **Air leaks** (F5c) | `UAirLeakComponent::IsZoneLeaking(Zone)`; a plate, tape, plug or human cork seals a hole; stops when docked | A leaking zone drains the air space it opens into. |
+| **Mission director** | `JumpToPhase` exists; the hull-0 tow (`bTowed`, the TOWED stamp) exists | The all-dead end (V3) reuses both. |
+| **Hull-O-Vision camera** (F6d) | The pilot's hull camera | The spectator view when nobody is alive (V3). |
+
 ## Goal and player fantasy
 
 Space is trying to kill you, Gibby's safety budget is not helping, and your friends might be helping it. Vitals turn
@@ -22,166 +39,472 @@ the existing outside, blowout and hull systems into real danger, and give the sa
 should be funny and short, not a punishment: you black out, your friends get a few seconds to save you, and if they
 don't you float around as a spectator heckling them until the payout.
 
+**What your hands do:** watch the wrist, decide when to come in, haul a limp friend over your shoulder through the
+inner door, slap a canister on a spacewalker, crank the reel like your life depends on it (theirs does).
+**What goes wrong:** the spacewalker who forgot to refill, the cabin crew who left the inner door open during a
+blowout, the pilot who noticed the hull hole only when the screen went grey.
+**Why a friend:** you can never revive yourself. Every save needs someone else.
+
 ## The three vitals [Claude, 19 Dec 2026]
 
 Every crew member has three vitals, owned by the server and shown only to that player (plus a heartbeat sound the
-people next to you can hear when you are low).
+people next to you can hear when you are low, V5).
 
 | Vital | Full | Drains when | Refills when |
 | --- | --- | --- | --- |
-| **Air** | 100 | Outside without a suit (fast), suit tank in use outside, a vented hold or a room with an unpatched hole (slow) | Back in a pressurised room (fast); suit tank refilled at the suit locker |
-| **Warmth** | 100 | Outside without a suit (fast), standing in a vented hold (slow), a few seconds in the depot's freezer cargo (Could) | Inside a pressurised room (steady) |
-| **Health** | 100 | Hard hits: the bomb's blast, the alien's bite, a ray gun shot, a crushing crate fall (Could) | Slowly on its own after 10 s without a hit (1 per s PLACEHOLDER) |
+| **Air** | 100 | Your air space has bad air and your suit isn't feeding you (no suit, or the suit tank is empty) | Your air space has good air; or your suit tank feeds you |
+| **Warmth** | 100 | Unsuited in bad air (outside, vented, drafted) | Unsuited or suited in good air (steady); the suit heats, so suited Warmth never drains |
+| **Health** | 100 | Hard hits only. **Nothing in stage 17 hurts you** except debug: the hits come with rough-housing and the gigs (stages 18-20) [Claude, 24 Dec 2026] | 1 per s after 10 s without a hit |
 
-**Starting PLACEHOLDER numbers (seconds from full to empty):**
+### The suit tank and your Air [Claude, 24 Dec 2026]
+
+Two numbers, so the suit is a real lifeline and running dry is a scramble, not an instant death:
+- **Suit air tank** (0-100 %, only while suited): full when the suit goes on (and at `MissionStart`, which puts the suits
+  back). **4 min** of breathing (0.42 %/s PLACEHOLDER). It is used whenever your air space is bad (outside, a vented or
+  drafted hold, a holed room); in good air the helmet vents and the tank is not used.
+- **Air** (your lungs, 0-100): while the tank has air, it feeds you and your Air stays full. When the tank is empty you
+  are on the no-hood rate: **10 s** to 0. That is the "AIR EMPTY" panic window to reach good air or a friend with a
+  canister.
+
+### Drain and refill rates (PLACEHOLDER; the worst one that applies wins, holes add up)
 
 | Situation | Air | Warmth |
 | --- | --- | --- |
-| Inside, pressurised | refills to full in 5 s | refills to full in 10 s |
-| Suited, outside | the suit tank: **4 min**, shown on the wrist strip `AIR 2:41` | no drain (the suit heats) |
-| Unsuited, outside, with the passenger bubble hood (blown out by a burst or the lever) | **30 s** (the crew get the economy hood: "Passenger hoods are for passengers.") | 45 s |
-| Unsuited, outside, no hood (walked out of an open airlock) | **10 s** | 30 s |
-| In a vented hold (rear door open in flight, hold not repressurised) | 60 s | 90 s |
-| In a room with an unpatched Holed zone | 3 min (one hole), faster with more | no drain |
+| Good air (inside, pressurised, no leaking hole; or off the ship at a depot or on Earth) | refills to full in 5 s (+20/s) | refills to full in 10 s (+10/s) |
+| Suited, bad air, tank not empty | tank 4 min; Air stays full | no drain |
+| Suited, bad air, tank empty | 10 s (-10/s) | no drain |
+| Unsuited, outside, with the float ring and bubble hood (blown out: burst, pop, lever) | **30 s** (-3.3/s): the crew get the economy hood ("Passenger hoods are for passengers.") | 45 s (-2.2/s) |
+| Unsuited, outside, no ring (walked out of an open rear door) | **10 s** (-10/s) | 30 s (-3.3/s) |
+| Unsuited, hold vented or drafted, or fore drafted | 60 s (-1.7/s) | 90 s (-1.1/s) |
+| Unsuited, room with leaking holes | 3 min per hole (-0.56/s each) | no drain |
 
-- **The suit tank** starts full when you put the suit on and refills to full in 10 s when you hold Use on the suit
-  locker while suited ("Top up your air"). It only drains outside. Clipped or adrift makes no difference: running out
-  of air on a long spacewalk is the risk Jake named.
-- **Cold** is the slower killer: an unsuited person outside chokes before they freeze, unless they have a hood. It
-  matters most in the vented hold, where Air and Warmth both drop and the frost on the screen is the warning.
-- Vitals never drain outside a running mission, in the crew quarters at the start, or during Payout.
+- **Vitals never drain** outside a running mission (no mission, `MissionStart`, Payout, Complete), when the nav mode is
+  anything but Flight or Docking (Parked, Taxi, takeoff roll, climb, Ascent, Docked: Earth and the depot have air), or
+  for a player in the crew quarters respawn moment. Refills always run.
+- **Cold** is the slower killer: unsuited outside you choke before you freeze. It matters in the vented hold, where both
+  drop and the frost on the screen (V5) is the warning.
 
-## Blackout, revive, death [Claude, 19 Dec 2026]
+## Rooms and air [Claude, 24 Dec 2026]
 
-1. **Low:** under 30, the vital's icon blinks on the wrist strip, the screen edge frosts (Warmth), narrows and goes
-   grey (Air) or flashes red (Health), and a heartbeat plays (others hear it within 3 m).
-2. **Blackout:** when Air or Warmth hits 0 you **black out** for **15 s** PLACEHOLDER: you drop what you hold, go limp
-   (the rough-housing knock-out body, stage 18), and your screen goes dark with a slow heartbeat. A crewmate can
-   **revive** you in that window by getting you to air and warmth: carry or tow you inside a pressurised room, reel you
-   in on the life ring or the tether, or **slap a spare air canister on you** (new prop: hold Use 2 s on the blacked-out
-   person; one canister refills Air to 50 and Warmth to 50, two canisters in the hold, refilled at Payout). Revived:
-   you wake on the spot with that vital at 25 and stand up after 2 s.
-3. **Death:** a blackout that runs out, or **Health reaching 0** (no blackout for Health: the bomb is the bomb), kills
-   you. You go limp for good. A small cartoon halo pops above the body and a Gibby PA plays ("Gopher Spacelines
-   regrets to announce a sudden vacancy in the crew.").
-4. **The body** stays where it fell as a heavy grabbable ragdoll prop (like a passenger to carry, 70 kg). Bringing it
-   back aboard before Payout halves the death fee ("Body recovered") and is a small, dark, very Gibby job. A body
-   outside drifts like an adrift person and the tug fetches it at Arrival like anyone else.
+The server works out each crew member's **air space** and its **condition** ten times a second from state that already
+exists and replicates (so every machine can show the same cause):
+
+| Air space | How it is found | Condition |
+| --- | --- | --- |
+| **Outside** | `UOutsideStateComponent` state is not Inside (OutsideTethered or Adrift), or `TTMEvaPhysicsBridge::IsOutside` | Always bad. Ring or not comes from `FOutsideNetState::bFloatRing`. |
+| **Hold** | `TTMEvaAccess::IsInAirlockRoom` (the airlock room volume) | **Vented** if `IsHoldVented`; else **Drafted** if `IsRearDoorOpenInFlight`; else **Holed (n)** if `CargoHold` is leaking; else **Good**. |
+| **Fore** (cabin, service bay, cockpit; one air space, the cockpit door does not seal) | Inside `AShipInteriorVolume::ContainsPoint` and not in the hold | **Drafted** if the hold is Vented or Drafted **and** the inner door is not sealed (`!IsHoldSealedOff`); else **Holed (n)** counting leaking `Nose`, `CabinPort`, `CabinStarboard`; else **Good**. |
+| **Off ship** | None of the above (the depot, the Earth gate, the terminal) | Good. |
+
+- "Leaking" is `UAirLeakComponent::IsZoneLeaking`: a hole sealed by a plate, tape, a plug or a human cork doesn't drain.
+- A hold that is cycling in counts as Vented until `bAirlockVented` clears (the 5 s repressurise ends).
+- **Fore Drafted is new pressure on the inner door:** during a blowout with the wheel open, the cabin crew start losing
+  air too, so sealing it is urgent for the crew, not only for the passengers.
+- Passengers have no vitals in stage 17 (see "Passengers and NPCs").
+
+## The HUD: the vitals row [Claude, 24 Dec 2026]
+
+The wrist strip is full, so AIR gets its own short row on the wrist, drawn **directly above the wrist strip** in the
+same font (on an unsuited person, where there is no wrist strip, in the same place above the tool strip). It is never
+longer than about 45 characters.
+
+| When | The row reads |
+| --- | --- |
+| Suited, good air | `AIR 4:00` (the tank's time left at the nominal rate, white, dim) |
+| Suited, bad air, tank feeding you | `AIR 2:41  \|  hold vented` (counting down; the cause in grey) |
+| Tank empty, or unsuited in bad air | `AIR 0:08  \|  outside, no suit` (seconds until your Air is 0 at the current rate, red) |
+| Warmth below full | `COLD 55` added after AIR (only while not full) |
+| Health below full | `HURT 80` added (only while not full) |
+| Unsuited, everything full, good air | Hidden |
+| Seated pilot | Shown when anything is draining or not full (the wrist strip itself stays hidden for the pilot, as built) |
+
+- Under 30 (or the tank under 25 %), that section blinks red at 2 Hz. At 0 it is solid red: `AIR 0`.
+- Causes, shortest form: `outside`, `outside, no suit`, `hold vented`, `hold open`, `cabin draft`, `hull hole`,
+  `2 hull holes`.
+- The countdown runs on the owner's machine from the replicated values, rate and stamp, so it ticks smoothly and never
+  jumps more than the ping.
+
+## The suit locker: one hold for both tanks [Claude, 24 Dec 2026]
+
+- Suited with the jets **or** the air tank under 99.5 %, Use on any suit locker is a refill: hold **4 s**
+  (`LockerRefillSeconds`, unchanged), both tanks full at the end, nothing if let go early.
+- Prompt: jets only low: "Refill your Gibby Jets (72%)" (the built text, so the F6e-2 tests still pass). Air low:
+  "Refill your suit (air 40%, jets 72%)".
+- With both full, Use takes the suit off, as built. A part-empty suit is refilled before it can come off.
+- `EvaLockerRefillWanted` also returns true for the air tank; the completion also fills the air tank through the vitals
+  component (server).
+- The lockers are on the cabin side of bulkhead A. A spacewalker in a vented hold has to cycle in to reach one, so on a
+  long job the friend with a **spare air canister** (V2) is the faster refill.
+
+## Blackout, revive, death (V2) [Claude, 19 Dec 2026; details 24 Dec 2026]
+
+1. **Low:** under 30, the row blinks (V1); screen edges and heartbeat come in V5.
+2. **Blackout:** Air or Warmth at 0 blacks you out for **15 s** PLACEHOLDER. You drop what you hold, let go of a rail,
+   a grab handle or a led passenger, leave a seat (the seat's normal exit: a blacked-out pilot leaves the ship to AUTO or
+   nobody, as if they had stood up) and go limp. Screen fades to black with a slow heartbeat; a "BLACKED OUT 0:12" line
+   is the only HUD. Drains and refills keep running.
+3. **Revive (you never revive yourself):**
+   - **Good air:** a crewmate carries you into good air (Throw on a blacked-out crewmate lifts them over the shoulder,
+     the passenger carry: walk x0.5), cranks you in on the tether, tows you to the hatch (F6c tow), or reels you in on
+     the life ring. Good air refills you at the normal rate; when the vital that hit 0 is back to **25**, you wake.
+   - **Spare air canister:** hold Use **2 s** on a blacked-out crewmate while holding a canister: Air and Warmth go to at
+     least 50 and you wake at once. Suited, it also puts +50 % in their suit tank (2 min). One canister, one use.
+   - **The tug:** a blacked-out person the tug picks up is woken in the crew quarters (good air there).
+4. **Waking:** on the spot, 2 s to stand, then **3 s woozy** (walk x0.5, cannot black out again: the vital stays at 1
+   or more). Then the normal rules.
+5. **Death:** a blackout that runs out, or **Health at 0** (no blackout for Health). You go limp for good. In V2 the
+   dead player keeps the view from the body with "You are deceased." (spectating is V3). A halo and the PA come in V5.
+6. **The body** is the dead player's own pawn, limp, carryable like a blacked-out person (70 kg feel), and stays where
+   it fell. Outside it drifts like an adrift person (the drift brake stops it going far) and the tug collects it at the
+   beacon end or at Arrival like anyone else: the tug brings it to the crew quarters and it counts as **recovered**. A
+   body back aboard (any good-air space) before Payout is recovered too (V4 halves the fee).
+
+**Spare air canister (new prop, V2):** about 4 kg, 50 cm, a chrome bottle with a red valve and a GIBBY AIR stencil
+(placeholder shape until V5). Two per ship, on a **SPARE AIR** clip rack on the hold's port wall near the JET TOP-UP
+valve (not blocking it). A normal grabbable: carry, throw, lost overboard like a tool. An empty one stays a prop
+("EMPTY" tag). Both are back on the rack at `MissionStart`. Crew only; a canister does nothing on a conscious person in
+stage 17 [Claude, 24 Dec 2026: keeps the two canisters for saves; a "top up a friend" use is an open question].
 
 **Not deaths:**
 - A knock-out from a thrown object (stage 18) is 1-3 s and never kills.
-- Falling inside the ship never hurts.
-- Passengers: see "Passengers and NPCs" below.
+- Falling inside the ship never hurts. Falling out of the world stays a respawn (a level bug, not a death).
+- A player leaving is never a death (see "When everyone is dead").
 
-## Spectating [Claude, 19 Dec 2026]
+## Spectating (V3) [Claude, 19 Dec 2026]
 
 - A dead player becomes a **spectator** at once. The camera moves to the first living crew member's eyes (or a
-  shoulder view, toggle with Jump), Next/Prev (left and right mouse) cycles through the living crew. With nobody alive,
-  the camera is the hull camera.
+  shoulder view, toggle with Jump); Next/Prev (left and right mouse) cycles through the living crew. With nobody alive,
+  the camera is the Hull-O-Vision hull camera.
 - A small banner: "You are deceased. Gibby is sorry for your loss. Watching: Zib". Dead players keep voice chat and can
-  heckle; they never see another player's dossier or wrist card (owner-only stays owner-only).
+  heckle; they never see another player's vitals row, dossier or wrist card (owner-only stays owner-only).
 - Dead players stay dead until the mission ends. A dead player who disconnects and rejoins in the same mission comes
   back as a spectator (the server keeps the dead list keyed by unique net id, the same way the gigs keep assignments),
   so leaving and rejoining is not a free life. A brand-new player joining mid-mission spawns alive in the crew quarters
-  as today.
-- At `MissionStart` every dead player respawns in the crew quarters in uniform.
+  as today. A player who leaves while blacked out is put on the dead list (their blackout would have run out)
+  [Claude, 24 Dec 2026: so quitting is not an escape].
+- At `MissionStart` every dead player respawns in the crew quarters in uniform, all vitals full.
 
-## When everyone is dead [Claude, 19 Dec 2026]
+## When everyone is dead (V3) [Claude, 19 Dec 2026; leave rule 24 Dec 2026]
 
-The mission can now end early for the first time. When **no crew member is alive** (solo included):
-- The phase jumps straight to Payout. Gopher Recovery Tug #7 tows the ship home (the existing TOWED stamp and the
-  F3 tow fee, 4,500 PLACEHOLDER), cargo still aboard is delivered Late and Damaged, passengers aboard are delivered
-  Furious, and the results get a red **TOTAL LOSS** stamp and a "Crew: 0 of 3 reported for duty" line.
-- This never happens because a player *left*: a crew whose last living player drops still follows the old rule
-  (the mission never fails just because someone left; the host carries on).
+The mission can now end early for the first time. When a **death** leaves no connected crew member alive (solo
+included):
+- The phase jumps straight to Payout (`JumpToPhase`, forward only; never a phase inserted in the middle, per
+  `Docs/Gotchas.md`). Gopher Recovery Tug #7 tows the ship home (the existing hull-0 `bTowed` path: TOWED stamp and its
+  tow fee), cargo still aboard is delivered Late and Damaged as it stands, passengers aboard are delivered Furious, and
+  the results get a red **TOTAL LOSS** stamp (V4) and a "Crew: 0 of 3 reported for duty" line.
+- This never happens because a player *left*. If the last living player leaves and only dead players are connected,
+  the dead respawn alive in the crew quarters ("HR found your paperwork.") and the mission goes on; the deaths stay on
+  the bill [Claude, 24 Dec 2026].
 
-## Money and the results [Claude, 19 Dec 2026, PLACEHOLDERS for economy-designer]
+## Money and the results (V4) [Claude, 19 Dec 2026, PLACEHOLDERS for economy-designer]
 
-- **Crew death:** "Crew replacement and paperwork" 300 per dead crew member, category Airlock and recovery (renamed
-  **Accidents and recovery** when this is built). "Body recovered" halves it.
-- **Passenger death:** the fare is refunded and "Passenger compensation" 1,000 is billed. It blocks EXEMPLARY.
+- **Crew death:** "Crew replacement and paperwork" 300 per dead crew member, category Airlock and recovery, shown as
+  **Accidents and recovery** from V4 (display name only; `EMissionFeeCategory::AirlockRecovery` keeps its value).
+  "Body recovered" halves it.
+- **Any crew death blocks EXEMPLARY** [Claude, 24 Dec 2026].
 - **Results card:** a CREW row ("Crew 2/3 | Zib: ran out of air, 4:12 into the flight") and gag cause lines ("Kit:
-  froze solid in the cargo hold. Brave, though.").
+  froze solid in the cargo hold. Brave, though."). A blackout you were revived from gets a small line too ("Zib had a
+  little nap outside. Kit brought a canister.").
+- **What it should feel like:** a death costs about as much as a bad late fee, so it stings without ruining a run.
+  The canister and the locker are free.
 - Dying costs the dead player nothing personally, except what their gig says (most gigs need you alive, see
   `Docs/SideGigs_Plan.md`).
 
-## Passengers and NPCs [Claude, 19 Dec 2026; open question 1 for Jake]
+## Passengers and NPCs [Claude, 19 Dec 2026; scope 24 Dec 2026; open question 1 for Jake]
 
-Jake's Saboteur gig counts "survivors, which could include NPCs", so NPCs have to be able to die. To keep the
-Express Disembarkation gag and the stowaway jettison non-lethal (they are built and tested, and an airline that
-spaces stowaways for real is a different joke), passengers and stowaways die **only from the big threats**:
-- the smuggled bomb's blast, the loose alien's bites, ray gun shots (Health, same numbers as crew);
-- being outside with **no** hood (a crew member carries one out of an open airlock, or the alien cycles one out).
+**Stage 17 gives passengers and stowaways no vitals at all** [Claude, 24 Dec 2026]. The only things that should kill an
+NPC are the gig threats (the bomb's blast, the alien's bites, ray gun shots) and being outside with no hood, and none of
+those exist yet (crew cannot carry a passenger out: F6c known limits). NPC Health comes with the threats in stages
+19-20. So the passenger hood, the float ring, the tug and Express Disembarkation stay exactly as built and tested.
 
-A passenger blown out by a burst or the lever still gets the bubble hood and the float ring and is still fetched alive
-by the tug, as built. Passengers have no Warmth or Air drain inside the ship (vented hold included: they wear the good
-hoods). A dead passenger is a 70 kg body prop like a dead crew member.
+Jake's Saboteur gig counts "survivors, which could include NPCs", so stages 19-20 add: Health on passengers and
+stowaways (same numbers as crew), death from those threats only, and a dead passenger as a 70 kg body.
 
-Stowaways count as NPCs for the Saboteur and the Foil.
+## Co-op roles and player counts
+
+| Players | How it plays |
+| --- | --- |
+| **1** | You watch your own wrist. Nobody can revive you: a blackout is a death and the death ends the run (TOTAL LOSS). The solo 1.25x timer stays; tank and hood times are the same. The canister is useless solo, on purpose. |
+| **2** | The classic pair: one outside, one inside on the crank with a canister in their pocket. Every save is a sprint. |
+| **3-4** | Someone is "the medic" by habit: canister on the belt, watches the pilot line for air times. A blowout with three people means the inner door, the ring and the canister all at once. |
+
+- **Join in flight:** alive in the crew quarters, full vitals, no suit.
+- **Drop:** a dead or blacked-out player leaving: their body goes with their pawn; the suit returns (built `EndPlay`).
+  Dead list rules above.
 
 ## What this changes in things already built (knock-on effects)
 
-| Built today | Changes to |
-| --- | --- |
-| **F6c adrift and the tug:** an adrift crew member is always picked up alive by the tug (beacon 60 s, or 60 m out) | Kept, but the suit tank keeps draining: a spacewalker low on air when they unclip can black out before the tug arrives. The tug collects whatever it finds (alive, blacked out = revived on pickup, or a body). |
-| **Stage 11 blowout:** an unsuited crew member blown out gets the bubble helmet and float ring; ring deflates over 45 s, then the tug | Crew get the economy hood: 30 s of Air. The life ring rescue becomes a real race. If nobody reels them in, they black out at 30 s and die at 45 s, so the tug (honk at 45 s, pickup at 55 s) collects a body. Passengers are unchanged. |
-| **Crew respawn at the crew quarters** (lift-off shuttle, tug pickup, falling out of the world) | Still used for those cases (a living crew member is moved, not killed). Dead players do not respawn until `MissionStart`. Falling out of the world stays a respawn (it is a level bug, not a death). |
-| **"The mission never ends early"** (mission director, soft timers) | Still true for timers and for players leaving. New exception: everyone dead jumps to Payout. |
-| **The vented hold after a blowout** (draft until the rear door is shut) | Now drains Air and Warmth for anyone standing in it: shutting the door is urgent. |
-| **Holed hull zones (F3, F5)** | Now slowly drain the room's Air: patching is urgent, not just a bill. |
-| **Join in flight** | New players spawn alive as today; a dead player who rejoins stays a spectator. |
-| **Solo** | One death ends the run with TOTAL LOSS. A 1.25x timer stays; the suit tank and hood times are the same. |
+| Built today | Changes to | Stage |
+| --- | --- | --- |
+| **Suit locker refill** (4 s, jets only) | Refills both tanks; new prompt only when air is low | V1 |
+| **Pilot line** "CREW OUTSIDE: 1 (Zib, jets 40%)" | "(Zib, air 2:10, jets 40%)" | V1 |
+| **F6c adrift and the tug** | Kept; the tank keeps draining, so air can run out first. The tug collects what it finds: alive, blacked out (woken on pickup) or a body (recovered). | V1 reads, V2 changes |
+| **Stage 11 blowout** | Crew blown out: 30 s of Air on the ring. If nobody reels them in they black out at 30 s and die at 45 s, so the tug (honk at 45 s, pickup at 55 s) collects a body. Passengers unchanged. | V1 drains, V2 deaths |
+| **The inner door during a blowout** | Left open, the cabin is Drafted: unsuited crew in it lose air at the 60 s rate | V1 |
+| **Life ring and tow** | Work on a blacked-out person (a blacked-out floater can't grab the ring: the ring catches them by itself, Should) | V2 |
+| **Passenger carry** (Throw on a passenger) | Also lifts a blacked-out or dead crew member | V2 |
+| **Crew respawn at the crew quarters** (lift-off shuttle, tug pickup, out of the world) | Still used for moves, not deaths. Dead players do not respawn until `MissionStart`. | V2, V3 |
+| **"The mission never ends early"** | Still true for timers and for players leaving. New exception: a death that leaves nobody alive jumps to Payout. | V3 |
+| **The vented hold, holed zones** | Now drain unsuited crew (and the suit tank) | V1 |
+| **Payout categories and EXEMPLARY** | Death fee, "Accidents and recovery" label, a death blocks EXEMPLARY | V4 |
 
 ## Server and client split
 
 | Piece | Runs on | Replicated as |
 | --- | --- | --- |
-| Vitals values, drains, refills, blackout and death | Server | `UCrewVitalsComponent` on the character: the three vitals as bytes **owner-only**; a small `EVitalState` (Fine, Low, BlackedOut, Dead) to everyone (for the heartbeat, the limp body, the halo, the revive prompt) |
-| Room pressure (pressurised, vented, holed) | Server (from the airlock, rear door and the built leak state, `UAirLeakComponent` / `FAirLeakZoneNetState`: a hole sealed by a plate, tape, a plug or a human cork doesn't drain Air) | Not new: each machine reads the existing states for the frost and hiss cues |
-| Revive (carry inside, canister) | Server | The canister is a normal prop; the revive is the state change |
-| Dead list for the mission | Server, keyed by unique net id | `bIsDead` on the player state (everyone) |
-| Spectator camera | Owning client only (a spectator pawn or view target on the living crew) | Nothing new |
-| All-dead end | Server (mission director) | The phase change, as today |
+| Vitals values, suit air tank, drains, refills (V1); blackout, revive, death (V2) | Server, 10 Hz | `UCrewVitalsComponent` on the character: Air, Warmth, Health, suit tank, the current Air rate and the cause, with a server-time stamp, **owner-only**; `EVitalState` (Fine, Low, BlackedOut, Dead) **to everyone** (the limp body, the revive prompt, the heartbeat, the halo) |
+| Air space and condition | Any side, from existing replicated state (outside state, airlock and hold door, leak states, interior volume) | Nothing new |
+| The locker refill | Server (as built), plus the air tank | The tank in the owner-only vitals state |
+| Limp body: no input, carry, float (V2) | Server decides; the owner's movement stops predicting input while limp | `EVitalState`, the existing carry and tow states |
+| Canister use (V2) | Server (reach and sight checked there, like the punch) | The canister is a normal prop; the revive is the state change |
+| Dead list (V3) | Server, keyed by unique net id | `bIsDead` on the player state (everyone) |
+| Spectator camera (V3) | Owning client only (view target on a living crew member or the hull camera) | Nothing new |
+| All-dead end (V3) | Server (mission director) | The phase change, as today |
+| Fees and results (V4) | Server (payout) | The run summary, as today |
+| Screen edges, heartbeat, halo, PA (V5) | Every machine from `EVitalState` (heartbeat for others within 3 m) and, for the owner, the vitals | Nothing new; PA lines as the built PA |
 
 ## Debug (not in Shipping)
 
-`Vitals` (your three values and state), `VitalsSet <Air|Warmth|Health> <0-100> [player]`, `Blackout [player]`, `Kill
-[player]`, `Revive [player]`, `VitalsGod` (no drain, for other tests), `SpectateNext`. HUD debug line on the owner:
-`Air 64 (-3.3/s, outside no suit) | Warmth 90 | Health 100 | Fine`.
+V1: `Vitals [player]` (values, tank, air space, condition, rates, state), `VitalsSet <Air|Warmth|Health> <0-100>
+[player]`, `SuitAir <0-100> [player]`, `VitalsGod [on|off]` (no drain, for other tests), `AirShow` (draws the hold and
+fore spaces and their condition). V2: `Blackout [player]`, `Kill [player]`, `Revive [player]`, `Hurt <amount> [player]`.
+V3: `SpectateNext`. All through the existing server debug RPC path, like `EvaStatus`. HUD debug line on the owner:
+`Vitals: Air 64 (-3.3/s, outside, ring) | Warmth 90 | Health 100 | tank 41% | Fine`.
 
-## Tests (2-player PIE, then 3)
+---
 
-- [ ] Suited spacewalk: the wrist strip counts the tank down; top up at the locker; let it run out: blackout 15 s, the
-  other player tows you inside in time: revived at 25 Air.
-- [ ] Unsuited, step out of an open airlock: blackout at 10 s; the other player slaps a canister on: revived.
-- [ ] Nobody helps: death, halo, PA; the dead player spectates the living one and cycles to the hull camera with one
-  player left; dead player rejoins: still a spectator.
-- [ ] Blowout with one crew member unsuited: hood 30 s, life ring race; again with nobody reeling: the tug collects a
-  body; results show the death line and fee.
-- [ ] Both players die: jump to Payout, TOWED and TOTAL LOSS stamps; `MissionStart`: both alive in uniform.
-- [ ] A passenger ejected by the lever: hood, ring, tug, alive (unchanged).
-- [ ] Lag 200 ms: blackout and death timing match on both machines within the ping.
+# Build stages (one PR each)
 
-## Owners
+Each stage builds and tests on its own. Every stage ends with editor-operator's 2-player PIE round (listen server + 1
+client, the client does the risky part), a 100 ms / 2 % lag pass, the regression list for the systems it touches, and
+reviewer-qa's read and `Docs/Mechanics.md` entry.
 
-- **gameplay-coder:** `UCrewVitalsComponent`, room pressure lookups, drains, blackout, revive, death, the dead list,
-  spectating, the all-dead end, results lines, debug.
-- **physics-netcode:** the limp body (shared with the stage 18 knock-out ragdoll), the body as a carryable prop, the
-  body adrift.
-- **economy-designer:** the death, compensation and recovery fees; a check that a death costs about as much as a bad
-  late fee so it stings without ruining a run.
-- **art-director / pipeline-artist:** wrist strip vitals icons, frost and grey-out screen edges, the halo, the
-  economy hood, the spare air canister, PA lines (tone: cheery, corporate, never gory).
-- **editor-operator:** canisters in the hold, the tests above.
-- **reviewer-qa:** check no vitals values reach other machines, then `Docs/Mechanics.md`.
+| Stage | What | Owners | Touches (do not break) |
+| --- | --- | --- | --- |
+| **V1** | Vitals component, suit air tank, air spaces, drains and refills, the vitals row, locker hold, pilot line, debug. **No blackout, no death.** | gameplay-coder (all); editor-operator (tests) | Suit locker (F6e-2 refill), wrist strip HUD area, pilot line, MissionStart reset. Reads only: outside state, airlock, hold door, leaks, interior volume, nav mode. |
+| **V2** | Blackout, revive (good air, crank, tow, ring, canister, tug), death, the limp body and its carry, the canister prop and rack | gameplay-coder (states, rules, canister, prompts); physics-netcode (limp movement, carrying a crew pawn, limp float, ring auto-catch); pipeline-artist (placeholder canister and rack, Could); editor-operator (rack placement in `Lvl_CargoRun` and `Lvl_PassengerRun`, tests) | Grabber carry, F6c tow and tug pickup, life ring, tether crank, people pull, seats (pilot, copilot, passenger seats untouched), suit `EndPlay`, MissionStart |
+| **V3** | Spectating, the dead list, rejoin rules, the all-dead end and the last-leaver rule | gameplay-coder; editor-operator | Player controller camera, Hull-O-Vision, game mode login and respawn, mission director `JumpToPhase`, hull-0 tow path |
+| **V4** | Death fee and "Body recovered", category label, EXEMPLARY rule, CREW row and cause lines, TOTAL LOSS stamp | economy-designer (numbers, `Data/` rows, `Docs/Economy.md`, balance check); gameplay-coder (payout and results code); editor-operator | `UPayoutComponent`, run summary, `RunResultsWidget`, the TOWED stamp, EXEMPLARY rules |
+| **V5** | Look and sound: frost, grey and red screen edges, blackout fade art, heartbeat, wake gasp, halo, economy hood look, canister final mesh, PA lines, row blink polish | art-director (brief `Docs/Art/Brief_Vitals.md` first); pipeline-artist (assets); gameplay-coder (hooks); editor-operator (shots, 2P sound check) | Helmet frame drawing, stage 11 bubble helmet (crew only get the hood swap), PA system |
+
+The smallest version worth playtesting is **V1 + V2**: tanks that run out and friends who can save you. V3 makes it
+fair for the dead; V4 and V5 make it funny.
+
+## V1: vitals, air and the HUD row (ready to build)
+
+**Goal:** every crew member has Air, Warmth, Health and (suited) a suit air tank that drain and refill by the rules
+above; the owner sees them on the vitals row; the locker refills both tanks. At 0 nothing happens yet except a log line
+and a solid red `AIR 0`.
+
+**Must**
+1. `UCrewVitalsComponent` on `AToTheMoonCharacter` (crew only, never on passengers), server ticks at 10 Hz.
+   - Floats on the server: Air, Warmth, Health (0-100), SuitTank (0-100, meaningful only while suited), seconds since
+     the last hit.
+   - `EVitalState` enum, append-only: Fine, Low, BlackedOut, Dead. V1 only sets Fine and Low (any vital under 30, or the
+     tank under 25 % while in use). Replicated to everyone.
+   - Owner-only replicated struct: the four values quantised (a byte each is enough; the tank needs about 0.5 % steps),
+     the current Air rate and tank rate (signed, per second), the cause enum, and the server time of the sample. Sent
+     on a change of rate or cause at once, and at least once a second. The owner's HUD extrapolates from it.
+   - `ServerApplyHit(Amount, Cause)` and `ServerSetVital` (debug) exist from V1 so stages 18-20 only call them.
+2. **Air space lookup** (`TTMShipAir` or similar, any side): returns air space (Outside, Hold, Fore, OffShip), condition
+   (Good, Holed n, Drafted, Vented, Space), ring flag, and the short cause text, exactly per "Rooms and air". Reads only
+   existing state; adds nothing to replication.
+3. **Rates** per the drain table, worst wins, holes add. Gate: mission running (not None, `MissionStart` moment,
+   Payout, Complete) and nav mode Flight or Docking; refills always run. All numbers in one tuning struct
+   (`FCrewVitalsTuning`) with PLACEHOLDER defaults; economy-designer may move them to `Data/` later.
+4. **Suit tank:** 100 when the suit goes on; dropped when it comes off; `MissionStart` fills everyone (suits go back).
+   Used only in bad air.
+5. **Resets:** `MissionStart` sets everyone to full and Fine. Late joiners start full.
+6. **Locker:** `EvaLockerRefillWanted` true when jets or air tank is under 99.5 %; completion fills both; prompt text
+   per "The suit locker". The valve is unchanged (jets only).
+7. **Vitals row** on the HUD per "The HUD: the vitals row", above the wrist strip (or the tool strip), plain text, red
+   blink under 30. Owner only.
+8. **Debug:** the V1 commands and the HUD debug line.
+
+**Should**
+9. Pilot line: "CREW OUTSIDE: 1 (Zib, air 2:10, jets 40%)". The pilot reads the spacewalker's tank time, so the tank
+   time (only, not Air, Warmth or Health) of a crew member who is outside is also replicated to everyone in 10 s steps
+   [Claude, 24 Dec 2026: the pilot calling "Zib, you've got a minute" is good co-op talk].
+10. `AirShow` draws the spaces.
+
+**Could**
+11. Health regen display polish; a "+" tick on the row while refilling.
+
+**Server/client:** server owns every value and the tank; the lookup runs anywhere; the owner's HUD draws from the
+owner-only state; nothing in the movement or prediction changes (the jets tank stays where it is).
+
+**V1 test list (2-player PIE; the client is the spacewalker)**
+- [ ] New mission: both players 100/100/100, Fine, no row while unsuited in good air. Suit on: `AIR 4:00`, dim.
+- [ ] Client cycles out: the row counts down from `AIR 4:00` with `hold vented` then `outside`; host's `Vitals
+  <client>` agrees within 1 %. Back in and cycled in: the tank stops when the hold repressurises.
+- [ ] `SuitAir 5`: the tank empties in about 12 s, then `AIR 0:10` red counts down to `AIR 0` and stays at 0 (log line,
+  no blackout). Back into good air: Air full in 5 s.
+- [ ] Locker: tank 40 %, jets 72 %: "Refill your suit (air 40%, jets 72%)", 4 s, both full; let go at 3 s: nothing.
+  Jets low only: the old prompt, and the F6e-2 headless and PIE locker tests still pass unchanged. Valve: jets fill,
+  air tank does not.
+- [ ] `EventBlowout`, client unsuited in the hold, host unsuited in the cabin with the inner door open: host's row shows
+  `cabin draft` at the 60 s rate; host seals the wheel: Fore goes Good and Air refills. Client ejected with the ring:
+  `outside` at 30 s; ring rescue back inside: refills. Passengers: nothing changes (hood, ring, tug as built).
+- [ ] Unsuited client walks out of an open rear door without a ring: 10 s rate, `outside, no suit`.
+- [ ] Hole in `CargoHold` (debug), unsuited in the hold: `hull hole` at the 3 min rate (the hold is one zone, so one hole at most there). Two holes fore (two of Nose, CabinPort, CabinStarboard), unsuited in the cabin: `2 hull holes` at double. Plate or tape
+  on it: Good. Suited in the holed hold: the tank is used, Air stays full.
+- [ ] No drain with the rear door open while Docked, on Earth (Taxi, climb) and in Shore Leave.
+- [ ] F6c: client unclips and drifts; the beacon, tug pickup and fees are unchanged; the tank keeps draining until the
+  pickup sets them down in good air.
+- [ ] Pilot line shows the air time for an outside crew member (Should).
+- [ ] Late join mid-flight: full vitals. `MissionStart` mid-EVA: everyone full, suits back.
+- [ ] Owner-only: the host's values do not appear on the client (reviewer reads the replication conditions; editor-
+  operator checks the client's `Vitals` with no player name shows only its own).
+- [ ] Lag 100 ms / 2 %: the countdown is smooth, never jumps more than 1 s.
+- [ ] Regression: F6e headless jets, lag and valve tests; stage 11 blowout tests (pull, ring, tug); F6c tug and tow
+  tests. All unchanged: V1 adds no death.
+- [ ] Perf: vitals tick for 4 players under 0.05 ms on the server.
+
+**V1 as built (gameplay-coder, 24 Dec 2026)**
+- Files: `Source/ToTheMoon/Vitals/` `CrewVitalsTypes.h` (EVitalState, the air space and condition enums,
+  `FTTMAirReading`, `FCrewVitalsTuning`, the owner-only `FCrewVitalsOwnerNet`), `ShipAir.h/.cpp` (`TTMShipAir::Read`,
+  `CauseText`, `AirShow`), `CrewVitalsComponent.h/.cpp` (default subobject `CrewVitals` on `AToTheMoonCharacter`),
+  `VitalsTest.cpp` (`ttm.VitalsTest`, `Tools/Tests/vitals/vitals_headless.sh`).
+- Replication: `OwnerNet` (COND_OwnerOnly: the four values in 0.5 steps, their rates in 0.01/s, the packed air reading,
+  gated and suited flags, the server time of the sample; resent on any rate, air or suit change and at least once a
+  second), `State` (everyone), `OutsideTankStep` (everyone, one byte: an outside spacewalker's tank time / 10 s, 255 =
+  not outside). The owner's row counts the sample forward on `GetServerWorldTimeSeconds` (at most 5 s).
+- The tank is read "low" for the locker under 99 % (see below), so any use of the tank brings up "Refill your suit
+  (air N%, jets M%)"; jets only: the old "Refill your Gibby Jets (72%)". With infinite jets: "Refill your suit (air N%)".
+  One locker hold fills both; the ding plays once. [Claude, 24 Dec 2026]
+- The row's suited time is the tank's time at the nominal 4 min rate (`AIR 3:50` dim in good air with a 96 % tank).
+  Draining Air (tank empty or unsuited in bad air) shows the seconds to 0 at the current rate, red, blinking under 30.
+  Unsuited with Air not full and nothing draining: `AIR 64`. The seated pilot sees the row only when it isn't dim.
+  [Claude, 24 Dec 2026]
+- **The economy hood only comes with a blowout ejection** [Claude, 24 Dec 2026, the coordinator's call after review]:
+  stage 11 gives every unsuited person adrift the float ring (`bFloatRing`), including crew who walk out of an open
+  rear door. The vitals use the ring's slower rates (30 s Air, 45 s Warmth) only when the outside cause is a blowout
+  ejection (Event, Consequence, Lever, Interlock; `TTMShipAir::HasEconomyHood`); out on your own (Self) is the bare
+  `outside, no suit` rate (10 s, 30 s). The physical float ring is unchanged.
+- Low stays on while the tank is your air: suited in bad air with drains on and the tank under 25 % or empty (no flicker
+  to Fine when it runs dry). Drafted counts with the rear door open in Flight or Docking (the drain gate's modes).
+  VitalsGod lasts only for the world it was set in. Tank empty in good air: the row shows `AIR 64` coming back, then
+  hides. The locker reads the air tank on the owner's 0.5 steps on both sides, "low" under 99 %.
+- The suit tank fills to 100 on suit-up whatever it was (a suit from the locker is a full one). The gate also stops
+  drains in `VitalsGod`. The HUD debug line is shown with `AirShow` (one switch for both). [Claude, 24 Dec 2026]
+
+### V1 playtest checklist (reviewer-qa, 24 Dec 2026; on top of the V1 test list)
+
+**Solo**
+- [ ] `SuitAir 3` in a vented hold: watch the row and `Vitals` as the tank runs dry (the state should stay Low).
+- [ ] Empty tank, then cycle in: what the row says while Air comes back.
+- [ ] Walk out of an open rear door unsuited: note the rate (the list says 10 s; the code gives the ring's 30 s).
+- [ ] `AirShow`: stand by each hold wall, both doorways and in the pilot seat; the space named is right.
+
+**2 players**
+- [ ] Client is the pilot: the CREW OUTSIDE line with air, jets and a beacon still fits, with three spacewalkers if possible.
+- [ ] The row does not overlap the adrift or ring text, the tool strip or the use prompt, in the seat too.
+- [ ] One refills at the locker while the other is outside; both lockers at once.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Cycle out and in, and open the inner door in a blowout: the row's cause and countdown change within the ping.
+- [ ] Locker with the tank just used: the prompt and hold time match what happens.
+
+**Try to break it**
+- [ ] Take the suit off and on to dodge an empty tank (only possible in good air).
+- [ ] Disconnect while adrift with air draining, then rejoin: fresh vitals, no stuck pilot line.
+- [ ] `MissionStart` during a locker hold and while adrift.
+- [ ] Leave `VitalsGod` on, stop PIE, start again: it stays on until turned off.
+- [ ] Throw the rear door open during the Docking approach: note what the hold reads.
+
+## V2: blackout, revive, death
+
+**Must:** blackout at 0 Air or Warmth (15 s), everything it drops and leaves; revive by good air (to 25), canister
+(Use 2 s, to 50, +50 % tank), tug pickup; wake, 2 s stand, 3 s woozy; death on a blackout timeout or Health 0; the
+limp pawn (no input, carryable inside with Throw like a passenger, floats limp outside and can be towed, cranked or
+tug-picked); the dead keep the body view with "You are deceased."; the canister prop, two on a SPARE AIR rack, reset
+at `MissionStart`; `MissionStart` wakes and returns everyone. Debug `Blackout`, `Kill`, `Revive`, `Hurt`.
+**Should:** the life ring catches a blacked-out floater by itself; a "BLACKED OUT" tag after the name in the pilot line;
+Grab on a limp crewmate drags them by the hand (x0.85).
+**Could:** a heavy crate falling on you hurts (Health).
+**Server/client:** server decides every state change; the owner stops sending input while limp (physics-netcode keeps
+the saved-move rules sane: a limp move carries no input, the server ignores any); the carried crew pawn is placed by
+the server at the carrier's shoulder like a passenger; other machines see `EVitalState` and the carry state.
+**Tests:** a suited client runs out outside and the host cranks them in (woken at 25); unsuited client walks out of an open
+rear door and blacks out; the host goes out suited, tows them and uses the canister (woken at 50); nobody
+helps: death at 15 s, body floats, the tug collects it; carry a blacked-out client through the inner door in a vented
+blowout; a blacked-out pilot leaves the seat and AUTO or nobody flies; blackout during a tow, during the arrival
+reel-in, on the life ring; a blacked-out or dead client leaves: suit returned, no stuck tow or carry; Health 0 via
+`Hurt`: no blackout, dead; lag 100 and 200 ms: blackout and death within the ping on both machines; regression: the
+blowout with passengers only, the tug for a conscious adrift person, the passenger carry.
+
+## V3: spectating, the dead list, the all-dead end
+
+**Must:** the spectator view per "Spectating", Next/Prev, the shoulder toggle, the Hull-O-Vision fallback, the banner;
+the dead list by unique net id (rejoin stays dead, a blacked-out leaver is dead); `MissionStart` respawns the dead in
+the crew quarters; a death that leaves nobody alive jumps to Payout through the hull-0 tow path; the last-leaver rule.
+**Should:** dead players can ping a spot for the living (a small "!" for 3 s) for heckling with purpose.
+**Server/client:** the dead list and the end are server; the camera is the owner's client only.
+**Tests:** client dies and cycles the host and the hull camera; client rejoins: still a spectator; 3 players, two die:
+the third finishes the run; both die (2P) and solo death: Payout at once with TOWED; the last living player leaves:
+the dead respawn and the mission goes on; `MissionStart`: everyone alive in uniform; the dead never see the living's
+vitals row; regression: the hull-0 tow on its own, join in flight.
+
+## V4: money and the results
+
+**Must (economy-designer sets the numbers first):** the death fee and "Body recovered" half, the category label, the
+EXEMPLARY block, the CREW row and cause lines, the revived line, TOTAL LOSS and "Crew: 0 of 3 reported for duty"; a
+balance check that one death costs about one bad late fee.
+**Tests:** one death recovered and one not; all dead (TOTAL LOSS with TOWED); a revive only (line, no fee); the saved
+company bank matches the bill; regression: a clean run still gets EXEMPLARY.
+
+## V5: look and sound
+
+**Must (art-director brief first):** frost (Warmth), narrowing grey (Air) and red flash (Health) screen edges under 30;
+blackout fade and wake; the heartbeat (owner, and others within 3 m from `EVitalState`); the halo over a body; the PA
+line ("Gopher Spacelines regrets to announce a sudden vacancy in the crew."); the crew economy hood in place of the
+passenger bubble helmet; the final canister and rack; tone cheery, corporate, never gory.
+**Tests:** shots of each edge state and the halo on both machines; the heartbeat heard by the near player only; no cue
+replayed for a late joiner; art-director review against `Docs/ArtStyle.md`.
+
+## Owners (summary)
+
+- **gameplay-coder:** V1 all; V2 states, rules, canister, prompts; V3; V4 code; V5 hooks.
+- **physics-netcode:** V2 limp movement, carrying a crew pawn, limp float and tow, ring auto-catch.
+- **economy-designer:** V4 numbers and the balance check; may move `FCrewVitalsTuning` numbers to `Data/` after V1.
+- **art-director / pipeline-artist:** V5 brief and assets; V2 placeholder canister and rack.
+- **editor-operator:** every stage's 2P and lag tests; V2 rack placement.
+- **reviewer-qa:** each stage's review (owner-only replication first), then `Docs/Mechanics.md`.
 
 ## Design calls made (19 Dec 2026, Claude while Jake was away; change any)
 
 1. Three vitals: Air, Warmth, Health. Air and Warmth black you out at 0; Health kills at 0.
-2. A 15 s blackout before death, with three ways to revive (carry to air, reel or tow in, a spare air canister).
+2. A 15 s blackout before death, with ways to revive (carry to air, reel or tow in, a spare air canister).
 3. Suit tank 4 min, crew economy hood 30 s, no hood 10 s; vented holds and holed rooms drain slowly.
 4. Dead players spectate the living crew until the mission ends; rejoining doesn't revive you.
 5. Everyone dead ends the mission at once: towed home, TOTAL LOSS.
-6. Passengers die only from the gig threats (bomb, alien, ray gun) and from being outside with no hood; the lever, the
-   blowout and the tug stay non-lethal for them.
+6. Passengers die only from the gig threats and from being outside with no hood; the lever, the blowout and the tug
+   stay non-lethal for them.
 7. Death costs the team a fee (300 crew, 1,000 plus the fare for a passenger), halved for a recovered crew body.
+
+## Design calls made (24 Dec 2026, Claude while Jake was away; change any)
+
+1. One 4 s locker hold refills the jets and the air tank; the 10 s "Top up your air" is dropped. The valve stays jets
+   only.
+2. Two numbers for breathing: the suit air tank (4 min, used only in bad air) and your Air (10 s once the tank is dry).
+3. AIR gets its own vitals row above the wrist strip; the built wrist strip line is unchanged.
+4. Two air spaces, hold and fore, read from built state; fore is drafted when the hold is open to space and the inner
+   door is not sealed.
+5. Suited people use the tank in any bad air (holed rooms too) and never lose Warmth.
+6. Nothing hurts Health in stage 17 except debug; the hits come with stages 18-20.
+7. Passengers and stowaways get no vitals in stage 17; NPC Health arrives with the bomb, the alien and the ray gun.
+8. You never revive yourself; the canister works only on a blacked-out crewmate.
+9. After waking: 2 s to stand, 3 s woozy with no second blackout.
+10. A blacked-out pilot leaves the seat.
+11. A body brought back aboard or collected by the tug counts as recovered.
+12. A player who leaves while blacked out goes on the dead list; if only the dead are left after a leave, they respawn.
+13. Any crew death blocks EXEMPLARY.
+14. The pilot line shows an outside crew member's tank time (replicated to everyone in 10 s steps).
+
+## Open questions for Jake
+
+1. Should NPCs (passengers, stowaways) die only from the gig threats, as planned, or also from the blowout and the
+   lever? (Kept non-lethal so far: those are built, tested and funny as they are.)
+2. Should the canister also top up a conscious friend (e.g. pass one out to a spacewalker), or stay a revive-only item?
+3. Is 4 min of suit air right, or should a long hull job force one trip in? (Playtest V1 first.)
+4. Is a solo death ending the run right, or should solo get one free tug "rescue" per mission?
