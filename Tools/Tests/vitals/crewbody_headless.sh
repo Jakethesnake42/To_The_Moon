@@ -36,6 +36,7 @@ for lag in $LAGS; do
   grep -aq "CREWWATCH ok repossess" "$clog" 2>/dev/null || cfail="${cfail:-client FAIL} (no repossess check line)"
   verdict="PASS"
   echo "$line" | grep -q "^PASS" || verdict="FAIL (server)"
+  grep -aq "CREWTEST ok ring: reeled" "$slog" 2>/dev/null || verdict="FAIL (no V4 ring reel check line)"
   [ -n "$cfail" ] && verdict="FAIL (${cfail})"
   [ "$verdict" = "PASS" ] || rc=1
   printf "lag %-4s %s: %s [client %s]\n" "$lag" "$verdict" "${line:-NO RESULT (see $slog)}" "${corr:-no watch line}"

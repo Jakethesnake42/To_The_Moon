@@ -22,6 +22,7 @@
 #include "Physics/PassengerPhysics.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "Physics/PeoplePullComponent.h"
+#include "Vitals/CrewVitalsComponent.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -129,6 +130,11 @@ namespace TTMCrewBody
 	bool IsLimp(const ACharacter* Crew)
 	{
 		return GetBodyState(Crew) == EBodyState::Limp;
+	}
+
+	bool IsCrewPawn(const APawn* Pawn)
+	{
+		return Pawn && (UCrewVitalsComponent::Get(Pawn) != nullptr || Pawn->IsPlayerControlled());
 	}
 
 	bool IsInputLocked(const ACharacter* Crew)

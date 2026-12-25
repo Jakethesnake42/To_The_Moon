@@ -5,6 +5,7 @@
 #include "Physics/GrabbableComponent.h"
 #include "Physics/HoseTetherComponent.h"
 #include "Physics/PeoplePullComponent.h"
+#include "Physics/CrewBodyBridge.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "EVA/EvaAirlock.h"
@@ -495,7 +496,9 @@ void ALifeRing::ServerCheckHeldPerson()
 		HeldPerson = nullptr;
 		return;
 	}
-	if (const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this); Pull && !Person->IsPlayerControlled())
+	// A passenger is held through the people pull. Crew by their own move, possessed or not: a crew member who dies on the
+	// ring is unpossessed 2 s later (V3 spectating) and must stay on it to be reeled in (TTMCrewBody::IsCrewPawn)
+	if (const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this); Pull && !TTMCrewBody::IsCrewPawn(Person))
 	{
 		if (!Pull->IsPassengerOutside(Person) || Pull->GetPassengerHolder(Person) != this)
 		{

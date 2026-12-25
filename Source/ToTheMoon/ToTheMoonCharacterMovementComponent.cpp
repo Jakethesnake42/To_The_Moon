@@ -8,6 +8,7 @@
 #include "Physics/ShipInteriorVolume.h"
 #include "Passengers/PassengerCharacter.h"
 #include "Damage/AirLeakComponent.h"
+#include "Physics/CrewBodyBridge.h"
 #include "Physics/RepairPhysicsComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "EVA/EvaMovement.h"
@@ -518,7 +519,8 @@ FVector UToTheMoonCharacterMovementComponent::GetExtinguisherRecoilVelocity() co
 
 bool UToTheMoonCharacterMovementComponent::IsCorkedInHole() const
 {
-	return CharacterOwner && CharacterOwner->IsPlayerControlled() && UAirLeakComponent::IsPawnCorked(CharacterOwner);
+	// Crew, possessed or not: a cork who blacks out or dies stays in the hole (V2), and V3 unpossesses the dead
+	return CharacterOwner && TTMCrewBody::IsCrewPawn(CharacterOwner) && UAirLeakComponent::IsPawnCorked(CharacterOwner);
 }
 
 bool UToTheMoonCharacterMovementComponent::CanAttemptJump() const
@@ -2289,7 +2291,7 @@ void UToTheMoonCharacterMovementComponent::ServerSetLifeRingHold(AActor* Ring)
 
 void UToTheMoonCharacterMovementComponent::SetNpcOutsideDrift(bool bOn, const FVector& InVelocity, float SpinDegS)
 {
-	if (!CharacterOwner || !CharacterOwner->HasAuthority() || CharacterOwner->IsPlayerControlled())
+	if (!CharacterOwner || !CharacterOwner->HasAuthority() || TTMCrewBody::IsCrewPawn(CharacterOwner))
 	{
 		return;
 	}
