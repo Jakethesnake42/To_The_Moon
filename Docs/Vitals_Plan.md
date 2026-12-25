@@ -1422,3 +1422,10 @@ Try to break it:
    second one ends the run with TOTAL LOSS. The alternative is the strict rule: one solo death ends the run.
 5. Should a second blackout in the same mission be shorter (15 s, then 10, then 5), so the same person can't keep
    being saved? V2 gives the full 15 s every time.
+
+### V5 polish leftovers (25 Dec 2026, from the editor rounds)
+- When the body goes to sleep, its limbs drop from 80-200 cm/s to 0 in one step, so it can look like a small freeze (physics-netcode).
+- A blackout at a run takes 1.2-1.5 s to settle, against a target of about 1 s. Standing deaths settle in about 1 s.
+- The dizzy stars (7 cm) and the EMPTY tag (7 cm) are specks from 2-3 m away (pipeline-artist). The economy hood's band crosses the face at eye level.
+- The stars' height inside NS_DizzyStars is now z 8 (the brief said 22), with a 14 cm code offset above the head bone.
+- One of six 100 ms crewbody runs gave two corrections of up to 69 cm on re-possess. It did not happen again; watch for it.
