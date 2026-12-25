@@ -88,6 +88,10 @@ public:
 	 *  Payout calls it in case the ship never docked). Safe to call repeatedly. */
 	void FreezeBillIfOpen(const TCHAR* Why);
 
+	/** Server, stage 17 V3.8: the all-dead end in flight. TOWED exactly as the hull-0 tow (the stamp, the tow line on the
+	 *  bill), with its own notice. False if already towed, the bill is frozen (docked) or no mission is running. */
+	bool ServerTowForCrewLoss();
+
 	/** Server: the tuning in use this mission (the template's DamageTuning, else the CSV defaults). */
 	const FShipDamageTuning& GetTuning() const { return Tuning; }
 

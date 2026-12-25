@@ -38,6 +38,16 @@
 #include "EVA/OutsideStateComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Passengers/InFlightEventComponent.h"
+#include "Vitals/CrewSpectate.h"
+#include "Damage/ShipDamageComponent.h"
+#include "Flight/ShipNavComponent.h"
+#include "Flight/ShipNavTypes.h"
+#include "Payout/PayoutComponent.h"
+#include "Preflight/LaunchSequenceComponent.h"
+#include "Preflight/PreflightTypes.h"
+#include "Arrival/ArrivalTypes.h"
+#include "ToTheMoonGameMode.h"
+#include "ToTheMoonPlayerState.h"
 
 #if !UE_BUILD_SHIPPING
 
@@ -154,7 +164,8 @@ namespace TTMVitalsTestLocal
 			}
 			APlayerController* PC = W->GetFirstPlayerController();
 			ACharacter* Character = PC ? Cast<ACharacter>(PC->GetPawn()) : nullptr;
-			if (W->GetTimeSeconds() < 5.0 || !Character)
+			// Once the V3 steps run the host may spectate with no pawn (the all-dead end): only the start needs one
+			if (V3Step < 0 && (W->GetTimeSeconds() < 5.0 || !Character))
 			{
 				if (W->GetTimeSeconds() > 60.0)
 				{
@@ -163,8 +174,188 @@ namespace TTMVitalsTestLocal
 				}
 				return true;
 			}
-			Run(W, PC, Character);
-			return Finish();
+			if (V3Step < 0)
+			{
+				Run(W, PC, Character);
+				V3Step = 0;
+				V3NextAt = 0.0;
+				return true;
+			}
+			if (W->GetTimeSeconds() < V3NextAt)
+			{
+				return true;
+			}
+			const float Wait = RunV3Step(W, PC);
+			if (Wait < 0.0f)
+			{
+				return Finish();
+			}
+			V3NextAt = W->GetTimeSeconds() + Wait;
+			return true;
+		}
+
+		// ---- Stage 17 V3 (solo: the Lone Crew Policy, then the all-dead end mid-flight, then MissionStart) ----
+		int32 V3Step = -1;
+		double V3NextAt = 0.0;
+		TWeakObjectPtr<APawn> V3Body;
+
+		/** One V3 step; returns the wait before the next (s), or -1 when done. */
+		float RunV3Step(UWorld* W, APlayerController* PC)
+		{
+			AToTheMoonGameMode* GameMode = W->GetAuthGameMode<AToTheMoonGameMode>();
+			UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(W);
+			UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(W);
+			UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(W);
+			UCrewSpectateComponent* Spectate = UCrewSpectateComponent::Get(PC);
+			const AToTheMoonPlayerState* PS = PC ? PC->GetPlayerState<AToTheMoonPlayerState>() : nullptr;
+			const UShipNavComponent* Nav = UShipNavComponent::Get(W);
+			const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(W);
+			const UShipDamageComponent* Damage = UShipDamageComponent::Get(W);
+			if (!GameMode || !Director || !Loss || !Records || !Spectate || !PS || !Nav || !Launch)
+			{
+				Check(false, FString::Printf(TEXT("V3: pieces (game mode %d, director %d, loss %d, records %d, spectate %d, player state %d, nav %d, launch %d)"),
+					GameMode != nullptr, Director != nullptr, Loss != nullptr, Records != nullptr, Spectate != nullptr, PS != nullptr, Nav != nullptr, Launch != nullptr));
+				return -1.0f;
+			}
+			const int32 Step = V3Step++;
+			if (Step == 0)
+			{
+				UCrewVitalsComponent::SetGodMode(W, true);
+				Check(GameMode->StartMission(EMissionRunType::Cargo), TEXT("V3: MissionStart Cargo"));
+				V3Body = PC->GetPawn();
+				Check(!Director->IsCrewLost() && !Records->IsLoneCrewPolicyUsed() && Records->GetCrewCount() >= 1,
+					FString::Printf(TEXT("V3: fresh mission: no crew lost, policy unused, crew %d"), Records->GetCrewCount()));
+				Check(Director->JumpToPhase(EMissionPhase::Cruise), TEXT("V3: jump to Cruise (lift-off)"));
+				return 3.0f;
+			}
+			UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(V3Body.Get());
+			if (!Vitals)
+			{
+				Check(false, TEXT("V3: the host's body has no vitals"));
+				return -1.0f;
+			}
+			if (Step == 1)
+			{
+				Check(ULaunchSequenceComponent::IsShipInFlight(W) && Nav->GetNavMode() != EShipNavMode::Parked && Director->GetCurrentPhase() == EMissionPhase::Cruise,
+					FString::Printf(TEXT("V3: in flight (nav mode %d, phase %s)"), static_cast<int32>(Nav->GetNavMode()),
+						*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString()));
+				// First solo death: Gibby's Lone Crew Policy
+				Vitals->ServerApplyHit(1000.0f, FName(TEXT("Debug")));
+				int32 Connected = 0;
+				Check(Vitals->GetVitalState() == EVitalState::Dead && Records->IsLoneCrewPolicyUsed() && Loss->CountAliveCrew(nullptr, &Connected) == 0 && Connected == 1,
+					FString::Printf(TEXT("V3: solo death 1: dead, policy taken (%s)"), *Loss->Describe()));
+				Loss->TestFlushPending();
+				FCrewVitalsView View;
+				Vitals->GetView(View);
+				const AActor* Quarters = ULaunchSequenceComponent::FindCrewQuarters(W);
+				const float QuartersGap = Quarters ? FVector::Dist2D(Quarters->GetActorLocation(), V3Body->GetActorLocation()) : -1.0f;
+				Check(PC->GetPawn() == V3Body.Get() && !Vitals->IsDown() && FMath::IsNearlyEqual(View.Air, Vitals->Tuning.LoneCrewAir, 0.5f)
+					&& FMath::IsNearlyEqual(View.Health, Vitals->Tuning.LoneCrewHealth, 0.5f) && Vitals->GetWakePhase() == ECrewWakePhase::Woozy
+					&& !Spectate->IsSpectating() && !PS->IsCrewDead(),
+					FString::Printf(TEXT("V3: Lone Crew Policy: up, Air %.0f, Warmth %.0f, Health %.0f, woozy (%s)"), View.Air, View.Warmth, View.Health, *Vitals->DescribeForDebug()));
+				Check(QuartersGap >= 0.0f && QuartersGap < 400.0f, FString::Printf(TEXT("V3: Lone Crew Policy: in the crew quarters (%.0f cm off)"), QuartersGap));
+				Check(Records->GetDeaths().Num() == 1 && Records->GetDeaths()[0].bLoneCrewPolicy && !Records->IsDeadThisMission(Records->GetDeaths()[0].NetId, Records->GetDeaths()[0].Name),
+					TEXT("V3: Lone Crew Policy: record flagged, not on the dead list"));
+				return 0.5f;
+			}
+			if (Step == 2)
+			{
+				// Review V3 (blocker, recount): dead and still in the body (inside the spectate delay), the all-dead wait running:
+				// a debug Revive resets that body, and the end of the wait recounts and cancels
+				Vitals->ServerApplyHit(1000.0f, FName(TEXT("Debug")));
+				Check(Vitals->GetVitalState() == EVitalState::Dead && PC->GetPawn() == V3Body.Get() && Loss->IsCrewLostWaitPending(),
+					FString::Printf(TEXT("V3: solo death 2: in the body, the all-dead wait running (%s)"), *Loss->Describe()));
+				Check(Loss->ServerReviveSpectator(PC, TEXT("test revive in the delay")), TEXT("V3: revive inside the spectate delay"));
+				Check(PC->GetPawn() == V3Body.Get() && Vitals->GetVitalState() == EVitalState::Fine && !Spectate->IsSpectating() && !PS->IsCrewDead()
+					&& !Records->IsDeadThisMission(Records->GetDeaths().Last().NetId, Records->GetDeaths().Last().Name),
+					FString::Printf(TEXT("V3: revive inside the delay: back up in the own body, off the dead list (%s)"), *Vitals->DescribeForDebug()));
+				Loss->TestFlushPending();
+				Check(!Director->IsCrewLost() && Director->GetCurrentPhase() == EMissionPhase::Cruise && !Loss->IsCrewLostWaitPending() && !Spectate->IsSpectating(),
+					FString::Printf(TEXT("V3: the wait's end recounts: someone is alive, no CREW LOST (phase %s)"),
+						*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString()));
+
+				// Third solo death, then the last living crew member "leaves" (review V3 item 4): the all-dead end, mid-flight.
+				// The death's own wait is dropped first, so the leave has to start it.
+				Vitals->ServerApplyHit(1000.0f, FName(TEXT("Debug")));
+				Check(Vitals->GetVitalState() == EVitalState::Dead && Loss->Describe().Contains(TEXT("crew lost in")),
+					FString::Printf(TEXT("V3: solo death 3: the all-dead end pending (%s)"), *Loss->Describe()));
+				Loss->TestCancelCrewLostWait();
+				Loss->ServerNoteLeave(TEXT("TestLeaverKey"), TEXT("Kit"));
+				Check(Loss->IsCrewLostWaitPending() && Records->GetLastLeaverName() == TEXT("Kit"),
+					FString::Printf(TEXT("V3: the last living leaver starts the all-dead wait (%s)"), *Loss->Describe()));
+				Loss->TestFlushPending();
+				TArray<AActor*> List;
+				Spectate->BuildWatchList(List);
+				Check(!PC->GetPawn() && Spectate->IsSpectating() && PS->IsCrewDead() && Spectate->GetRemains() == V3Body.Get() && List.Contains(V3Body.Get()),
+					FString::Printf(TEXT("V3: spectating with no pawn, remains in the list (%d entries), watching %s"), List.Num(), *Spectate->DescribeWatchTarget()));
+				Check(Spectate->GetWatchTarget() != nullptr && (List.Num() < 2 || Spectate->GetWatchTarget() != V3Body.Get()),
+					FString::Printf(TEXT("V3: the first view is a ship camera when nobody is alive (%s)"), *Spectate->DescribeWatchTarget()));
+				const AActor* Before = Spectate->GetWatchTarget();
+				Spectate->ServerStepWatch(1);
+				Check(List.Num() < 2 || Spectate->GetWatchTarget() != Before, FString::Printf(TEXT("V3: step next: %s"), *Spectate->DescribeWatchTarget()));
+				Spectate->ServerStepWatch(-1);
+				Check(Spectate->GetWatchTarget() == Before, TEXT("V3: step back returns"));
+				Check(!Spectate->ServerDoHecklePing(), TEXT("V3: no heckle ping without a crewmate to watch"));
+				// Review V3 item 3: no ServerRestartPlayer out of spectating
+				Check(!GameMode->PlayerCanRestart(PC) && !PC->bPlayerIsWaiting, TEXT("V3: a spectator cannot restart (PlayerCanRestart false, not waiting)"));
+				Check(Director->IsCrewLost() && Director->GetCurrentPhase() == EMissionPhase::Payout
+					&& Director->GetPhaseState().CrewLostWhere == static_cast<uint8>(ECrewLostWhere::Towed) && Damage && Damage->IsTowed(),
+					FString::Printf(TEXT("V3: CREW LOST in flight: Payout, towed (phase %s, where %d)"),
+						*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString(), Director->GetPhaseState().CrewLostWhere));
+				return 2.0f;
+			}
+			if (Step == 3)
+			{
+				const UPayoutComponent* Payout = UPayoutComponent::Get(W);
+				const FRunSummary* Summary = Payout ? &Payout->GetRunSummary() : nullptr;
+				FString CrewLine;
+				TArray<FString> DeathLines;
+				Records->BuildResultsLines(CrewLine, DeathLines);
+				Check(Summary && Summary->bBuilt && Summary->bCrewLost && Summary->bTowed && Summary->Rating == ECrewRating::SeeMe,
+					TEXT("V3: results: built, TOTAL LOSS, TOWED, SEE ME"));
+				// Deaths: the Lone Crew Policy one, the revived one, the last one; then the last leaver's line
+				Check(Summary && Summary->CrewLine == TEXT("Crew: 0 of 2 reported for duty") && Summary->CrewDeathLines.Num() == 4
+					&& Summary->CrewDeathLines[0].Contains(TEXT("Lone Crew Policy")) && Summary->CrewDeathLines[2].Contains(TEXT("deleted by management"))
+					&& Summary->CrewDeathLines[2].Contains(TEXT("Body"))
+					&& Summary->CrewDeathLines[3] == TEXT("Kit: the last one out didn't turn off the lights."),
+					FString::Printf(TEXT("V3: CREW row \"%s\" | %s"), Summary ? *Summary->CrewLine : TEXT(""),
+						Summary ? *FString::Join(Summary->CrewDeathLines, TEXT(" | ")) : TEXT("")));
+				Check(Summary && Summary->CrewLine == CrewLine && Summary->CrewDeathLines == DeathLines, TEXT("V3: the CREW row builds the same text again"));
+				// Review V3 nit: the name whenever the id misses (a rejoin with another id)
+				const FCrewDeathRecord& LastDeath = Records->GetDeaths().Last();
+				Check(Records->IsDeadThisMission(TEXT("some-other-net-id"), LastDeath.Name) && !Records->IsDeadThisMission(TEXT("some-other-net-id"), TEXT("Nobody Here")),
+					FString::Printf(TEXT("V3: dead-list lookup falls back to the name (%s)"), *LastDeath.Name));
+				// Review V3 item 4: a join during the all-dead end's Payout spectates (the host stands in for the joiner)
+				Check(Loss->ServerHandleJoin(PC) && !PC->GetPawn() && Spectate->IsSpectating() && !GameMode->PlayerCanRestart(PC),
+					TEXT("V3: a join during the all-dead end's Payout spectates"));
+				FCrewDeathRecord Nap;
+				Nap.Name = TEXT("Zib");
+				Nap.bLeftWhileDown = true;
+				Nap.MissionSeconds = 252.0;
+				Check(UCrewVitalsRecords::BuildDeathLine(Nap) == TEXT("Zib: left mid-nap. Presumed deceased. 4:12 into the flight. Body not recovered."),
+					FString::Printf(TEXT("V3: left-while-down line \"%s\""), *UCrewVitalsRecords::BuildDeathLine(Nap)));
+				// The riskiest join: MissionStart after an all-dead Payout in mid-flight
+				Check(GameMode->StartMission(EMissionRunType::Cargo), TEXT("V3: MissionStart after the all-dead Payout"));
+				return 2.0f;
+			}
+			if (Step == 4)
+			{
+				Check(PC->GetPawn() == V3Body.Get() && !Spectate->IsSpectating() && !PS->IsCrewDead() && Vitals->GetVitalState() == EVitalState::Fine
+					&& !TTMCrewBody::IsLimp(Cast<ACharacter>(V3Body.Get())),
+					FString::Printf(TEXT("V3: MissionStart: back in the own body, Fine, not limp (%s)"), *Vitals->DescribeForDebug()));
+				Check(!Director->IsCrewLost() && Director->GetCurrentPhase() != EMissionPhase::Payout && Records->GetDeaths().Num() == 0 && !Records->IsLoneCrewPolicyUsed(),
+					FString::Printf(TEXT("V3: MissionStart: crew lost, records and policy cleared (phase %s)"),
+						*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString()));
+				Check(!ULaunchSequenceComponent::IsShipInFlight(W) && !Launch->HasLiftedOff() && Launch->GetExterior() == EShipExterior::HomeDock,
+					FString::Printf(TEXT("V3: MissionStart: the ship is home (exterior %d)"), static_cast<int32>(Launch->GetExterior())));
+				Check(Nav->GetNavMode() == EShipNavMode::Parked && FMath::IsNearlyZero(Nav->GetRouteDistanceM(), 1.0f),
+					FString::Printf(TEXT("V3: MissionStart: the nav is parked at home (mode %d, distance %.1f m)"), static_cast<int32>(Nav->GetNavMode()),
+						Nav->GetRouteDistanceM()));
+				Check(Damage && !Damage->IsTowed(), TEXT("V3: MissionStart: not towed"));
+				UCrewVitalsComponent::SetGodMode(W, false);
+				return -1.0f;
+			}
+			return -1.0f;
 		}
 
 		/** Stage 17 V2.7: a held canister on a blacked-out second crew body, through the use calls the controller makes. */

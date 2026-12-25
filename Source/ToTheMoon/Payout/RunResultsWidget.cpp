@@ -49,6 +49,9 @@ namespace TTMResultsStyle
 	constexpr float ResultsContinueCooldownSeconds = 2.0f;
 	/** R1: the card grows by this much while the company ledger strip has its own row above the footer. */
 	constexpr float ResultsLedgerStripHeight = 78.0f;
+	/** Stage 17 V3: the front card's CREW row: death lines shown before "+N more", and the height each line adds. */
+	constexpr int32 ResultsCrewFrontLines = 2;
+	constexpr float ResultsCrewLineHeight = 22.0f;
 
 	/** "+2,500" / "-4,000". */
 	FText ResultsSignedMoney(int32 Amount)
@@ -356,21 +359,44 @@ void URunResultsWidget::BuildLayout()
 	UVerticalBoxSlot* BestSlot = NetBox->AddChildToVerticalBox(BestText);
 	BestSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 
+	// The side stamps (TOWED or BERTH REFUSED, then TOTAL LOSS) stack in one column between the net and Gibby's stamp,
+	// so any mix of them is never wider than the widest one and the net keeps its room (V3 editor round: side by side,
+	// BERTH REFUSED + TOTAL LOSS + SEE ME squeezed the net box and the stamps drew over "-3,200")
+	UVerticalBox* SideStamps = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("SideStamps"));
+	UHorizontalBoxSlot* SideStampsSlot = Hero->AddChildToHorizontalBox(SideStamps);
+	SideStampsSlot->SetVerticalAlignment(VAlign_Center);
+	SideStampsSlot->SetPadding(FMargin(16.0f, 0.0f, 0.0f, 0.0f));
+
 	// TOWED (F3): a red stamp tilted the other way, shown only when the Gopher Recovery Tug brought the ship in
 	TowedStamp = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("TowedStamp"));
 	TowedStamp->SetPadding(FMargin(4.0f));
 	TowedStamp->SetBrushColor(ResultsRed());
 	TowedStamp->SetRenderTransformAngle(6.0f);
 	TowedStamp->SetVisibility(ESlateVisibility::Collapsed);
-	UHorizontalBoxSlot* TowedSlot = Hero->AddChildToHorizontalBox(TowedStamp);
-	TowedSlot->SetVerticalAlignment(VAlign_Center);
-	TowedSlot->SetPadding(FMargin(24.0f, 0.0f, 0.0f, 0.0f));
+	UVerticalBoxSlot* TowedSlot = SideStamps->AddChildToVerticalBox(TowedStamp);
+	TowedSlot->SetHorizontalAlignment(HAlign_Center);
+	TowedSlot->SetPadding(FMargin(0.0f, 2.0f));
 	UBorder* TowedInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	TowedInner->SetBrushColor(ResultsCream());
-	TowedInner->SetPadding(FMargin(16.0f, 6.0f));
+	TowedInner->SetPadding(FMargin(12.0f, 4.0f));
 	TowedStamp->SetContent(TowedInner);
-	TowedStampText = MakeText(LOCTEXT("TowedStamp", "TOWED"), TEXT("Black"), 30, ResultsRed());
+	TowedStampText = MakeText(LOCTEXT("TowedStamp", "TOWED"), TEXT("Black"), 24, ResultsRed());
 	TowedInner->SetContent(TowedStampText);
+
+	// TOTAL LOSS (stage 17 V3.8): the TOWED stamp's style, shown only after the all-dead end
+	TotalLossStamp = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("TotalLossStamp"));
+	TotalLossStamp->SetPadding(FMargin(4.0f));
+	TotalLossStamp->SetBrushColor(ResultsRed());
+	TotalLossStamp->SetRenderTransformAngle(-4.0f);
+	TotalLossStamp->SetVisibility(ESlateVisibility::Collapsed);
+	UVerticalBoxSlot* TotalLossSlot = SideStamps->AddChildToVerticalBox(TotalLossStamp);
+	TotalLossSlot->SetHorizontalAlignment(HAlign_Center);
+	TotalLossSlot->SetPadding(FMargin(0.0f, 2.0f));
+	UBorder* TotalLossInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	TotalLossInner->SetBrushColor(ResultsCream());
+	TotalLossInner->SetPadding(FMargin(12.0f, 4.0f));
+	TotalLossStamp->SetContent(TotalLossInner);
+	TotalLossInner->SetContent(MakeText(LOCTEXT("TotalLossStamp", "TOTAL LOSS"), TEXT("Black"), 24, ResultsRed()));
 
 	// Gibby's stamp: a coloured frame round a cream box, tilted, slammed down last
 	StampOuter = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Stamp"));
@@ -380,7 +406,7 @@ void URunResultsWidget::BuildLayout()
 	UHorizontalBoxSlot* StampSlot = Hero->AddChildToHorizontalBox(StampOuter);
 	StampSlot->SetVerticalAlignment(VAlign_Center);
 	// Room for the tilt: a rotated stamp draws outside its layout box (about 12 px each side at -9 degrees)
-	StampSlot->SetPadding(FMargin(44.0f, 0.0f, 16.0f, 0.0f));
+	StampSlot->SetPadding(FMargin(32.0f, 0.0f, 16.0f, 0.0f));
 
 	UBorder* StampInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	StampInner->SetBrushColor(ResultsCream());
@@ -394,6 +420,13 @@ void URunResultsWidget::BuildLayout()
 	GibbyText->SetAutoWrapText(true);
 	UVerticalBoxSlot* GibbySlot = SummaryBox->AddChildToVerticalBox(GibbyText);
 	GibbySlot->SetPadding(FMargin(0.0f, 12.0f, 0.0f, 0.0f));
+
+	// Stage 17 V3: the CREW row (collapsed when the run has none)
+	CrewSummaryText = MakeText(FText::GetEmpty(), TEXT("Regular"), 15, ResultsInk());
+	CrewSummaryText->SetAutoWrapText(true);
+	CrewSummaryText->SetVisibility(ESlateVisibility::Collapsed);
+	UVerticalBoxSlot* CrewSummarySlot = SummaryBox->AddChildToVerticalBox(CrewSummaryText);
+	CrewSummarySlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
 
 	// Tally tiles (rebuilt on each refresh: which tiles show depends on the run)
 	TallyBox = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Tallies"));
@@ -571,6 +604,10 @@ void URunResultsWidget::RefreshContent()
 			TowedStampText->SetText(Summary.bTowed ? LOCTEXT("TowedStamp", "TOWED") : LOCTEXT("BerthRefusedStamp", "BERTH REFUSED"));
 		}
 	}
+	if (TotalLossStamp)
+	{
+		TotalLossStamp->SetVisibility(Summary.bCrewLost ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
 
 	// The stamp slams down again only when it changes (a rebuild with the same rating keeps it in place)
 	if (Summary.Rating != ShownRating)
@@ -661,6 +698,25 @@ void URunResultsWidget::RefreshSummaryPage(const FRunSummary& Summary)
 		GibbyText->SetText(Summary.GibbyLine.IsEmpty() ? FText::GetEmpty()
 			: FText::Format(LOCTEXT("GibbySays", "\"{0}\"  - Gibby"), Summary.GibbyLine));
 		GibbyText->SetVisibility(Summary.GibbyLine.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+
+	// ---- The CREW row: the line, then up to two death lines and "+N more" (all of them on the full statement) ----
+	if (CrewSummaryText)
+	{
+		// Only when someone died (or TOTAL LOSS): a clean run keeps the card as it was
+		const bool bShowCrew = Summary.bCrewLost || Summary.CrewDeathLines.Num() > 0;
+		const FString CrewText = bShowCrew ? UPayoutComponent::BuildCrewSummaryText(Summary, ResultsCrewFrontLines) : FString();
+		CrewSummaryText->SetText(FText::FromString(CrewText));
+		CrewSummaryText->SetColorAndOpacity(FSlateColor(Summary.bCrewLost ? ResultsRed() : ResultsInk()));
+		CrewSummaryText->SetFont(FCoreStyle::GetDefaultFontStyle(Summary.bCrewLost ? TEXT("Bold") : TEXT("Regular"), 15));
+		CrewSummaryText->SetVisibility(CrewText.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		// The card grows by a line height per CREW line, so the money line never drops off the bottom
+		int32 Newlines = 0;
+		for (const TCHAR Char : CrewText)
+		{
+			Newlines += Char == TEXT('\n') ? 1 : 0;
+		}
+		ShownCrewFrontLines = CrewText.IsEmpty() ? 0 : Newlines + 1;
 	}
 
 	// ---- Tally tiles: only the ones this run has ----
@@ -1045,6 +1101,27 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 		}, FMargin(0.0f, 1.0f));
 	}
 
+	// Stage 17 V3.5: the crew ("Crew: 2 of 3 reported for duty") and one line per death
+	if (!Summary.CrewLine.IsEmpty())
+	{
+		UTextBlock* CrewText = MakeText(FText::FromString(Summary.CrewLine), Summary.bCrewLost ? TEXT("Bold") : TEXT("Regular"), 15,
+			Summary.bCrewLost ? ResultsRed() : ResultsInk());
+		CrewText->SetAutoWrapText(true);
+		AddRow({
+			{ MakeText(LOCTEXT("CrewLabel", "CREW"), TEXT("Bold"), 15, ResultsInk()), 0.16f },
+			{ CrewText, 0.84f }
+		}, FMargin(0.0f, 1.0f));
+		for (const FString& DeathLine : Summary.CrewDeathLines)
+		{
+			UTextBlock* DeathText = MakeText(FText::FromString(DeathLine), TEXT("Italic"), 15, ResultsInk());
+			DeathText->SetAutoWrapText(true);
+			AddRow({
+				{ MakeText(FText::GetEmpty(), TEXT("Bold"), 15, ResultsInk()), 0.16f },
+				{ DeathText, 0.84f }
+			}, FMargin(0.0f, 1.0f));
+		}
+	}
+
 	// Fees, grouped
 	AddSectionHeading(LOCTEXT("FeesHeading", "FEES"));
 	if (Summary.Fees.Num() == 0)
@@ -1089,7 +1166,8 @@ void URunResultsWidget::RefreshLedgerStrip()
 	// The card keeps one height while the run is banked, whichever page shows
 	if (USizeBox* PaperSizeBox = WidgetTree ? Cast<USizeBox>(WidgetTree->FindWidget(TEXT("PaperSize"))) : nullptr)
 	{
-		PaperSizeBox->SetHeightOverride(ResultsPaperHeight + (Ledger ? ResultsLedgerStripHeight : 0.0f));
+		PaperSizeBox->SetHeightOverride(ResultsPaperHeight + (Ledger ? ResultsLedgerStripHeight : 0.0f)
+			+ (ShownCrewFrontLines > 0 ? 8.0f + ShownCrewFrontLines * ResultsCrewLineHeight : 0.0f));
 	}
 	LedgerStrip->SetVisibility((Ledger && !bDetailsShown) ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (!Ledger)

@@ -13,6 +13,7 @@
 #include "Cargo/LaunchReadyButton.h"
 #include "Cargo/CargoManifestComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
+#include "Vitals/CrewSpectate.h"
 #include "EngineUtils.h"
 #include "TimerManager.h"
 #include "GameFramework/PlayerController.h"
@@ -57,12 +58,52 @@ void AToTheMoonGameMode::PostLogin(APlayerController* NewPlayer)
 
 void AToTheMoonGameMode::Logout(AController* Exiting)
 {
+	// Who left, taken now: the player state is gone by the next tick
+	FString LeaverKey;
+	FString LeaverName;
+	if (Exiting && Exiting->PlayerState)
+	{
+		LeaverKey = UCrewLossSubsystem::GetPlayerKey(Exiting->PlayerState);
+		LeaverName = Exiting->PlayerState->GetPlayerName();
+	}
 	Super::Logout(Exiting);
 	// The leaving player's state leaves the player array after Logout: count next tick (no world during teardown)
 	if (GetWorld())
 	{
 		GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::RescaleBoardingTimerForCrew);
+		GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &AToTheMoonGameMode::NoteCrewLeaveNextTick,
+			LeaverKey, LeaverName));
 	}
+}
+
+void AToTheMoonGameMode::NoteCrewLeaveNextTick(FString LeaverKey, FString LeaverName)
+{
+	if (UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(this))
+	{
+		Loss->ServerNoteLeave(LeaverKey, LeaverName);
+	}
+}
+
+bool AToTheMoonGameMode::PlayerCanRestart_Implementation(APlayerController* Player)
+{
+	// Stage 17 V3 (review): a spectator or anyone on the dead list stays dead until MissionStart (no ServerRestartPlayer
+	// from a rejoined client). MissionStart and a debug Revive call RestartPlayer directly, past this check.
+	if (const UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(this); Loss && Loss->IsBarredFromRestart(Player))
+	{
+		return false;
+	}
+	return Super::PlayerCanRestart_Implementation(Player);
+}
+
+void AToTheMoonGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
+{
+	UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(this);
+	if (Loss && Loss->ServerHandleJoin(NewPlayer))
+	{
+		// Dead this mission: spectating with no pawn (no RestartPlayer)
+		return;
+	}
+	Super::HandleStartingNewPlayer_Implementation(NewPlayer);
 }
 
 void AToTheMoonGameMode::RescaleBoardingTimerForCrew()
@@ -200,7 +241,11 @@ AActor* AToTheMoonGameMode::ChoosePlayerStart_Implementation(AController* Player
 		{
 			if (!bAlreadyLogged)
 			{
-				UE_LOG(LogPreflight, Log, TEXT("%s joins after lift-off: starting at crew quarters (%s)."), *GetNameSafe(Player), *CrewQuarters->GetName());
+				// The same spot serves a join after lift-off and a dead player's new pawn at MissionStart (stage 17 V3)
+				const UMissionDirectorComponent* Director = GetMissionDirector();
+				const bool bMissionStartRespawn = Director && Director->IsMissionActive() && Director->GetCurrentPhase() == EMissionPhase::Boarding;
+				UE_LOG(LogPreflight, Log, TEXT("%s %s: starting at crew quarters (%s)."), *GetNameSafe(Player),
+					bMissionStartRespawn ? TEXT("respawns at MissionStart") : TEXT("joins after lift-off"), *CrewQuarters->GetName());
 			}
 			return CrewQuarters;
 		}

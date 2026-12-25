@@ -5,6 +5,10 @@
 #include "Cargo/HoldVolume.h"
 #include "Physics/GrabbableComponent.h"
 #include "Physics/CargoPhysicsLog.h"
+#include "Physics/CrewBodyBridge.h"
+#include "ToTheMoonCharacterMovementComponent.h"
+#include "GameFramework/Character.h"
+#include "EngineUtils.h"
 #include "Physics/ShipRumbleCameraShake.h"
 #include "Flight/ShipNavComponent.h"
 #include "EVA/EvaGameplayAccess.h"
@@ -2231,6 +2235,11 @@ void AShipInteriorVolume::PlayCameraJolt(float Strength)
 	{
 		return;
 	}
+	if (IsShipCalm())
+	{
+		++CalmDroppedJolts;
+		return;
+	}
 	++NetState.JoltCount;
 	NetState.LastJoltCameraScale = Strength;
 	ForceNetUpdate();
@@ -2240,6 +2249,11 @@ void AShipInteriorVolume::BroadcastMotionImpulse(EShipMotionImpulseKind Kind, co
 {
 	if (!HasAuthority())
 	{
+		return;
+	}
+	if (IsShipCalm())
+	{
+		++CalmDroppedImpulses;	// V3 calm: no shove for limp crew, passengers or anyone listening
 		return;
 	}
 	FVector Horizontal = Direction;
@@ -2271,6 +2285,11 @@ void AShipInteriorVolume::KickAllLooseInternal(const FVector& DeltaVelocityCmS, 
 
 	if (!HasAuthority())
 	{
+		return;
+	}
+	if (IsShipCalm())
+	{
+		++CalmDroppedKicks;	// V3 calm: the ship has stopped; nothing is kicked
 		return;
 	}
 
@@ -2419,7 +2438,133 @@ FVector AShipInteriorVolume::GetActiveNavFeltPush() const
 	}
 	const UWorld* World = GetWorld();
 	const float Gravity = World ? FMath::Abs(World->GetGravityZ()) : 980.f;
-	return NavFeltPush.Size() >= NavFeltTuning.CalmG * Gravity ? NavFeltPush : FVector::ZeroVector;
+	FVector Push = NavFeltPush;
+	if (IsShipCalm())
+	{
+		// V3 calm: the push fades out (a crate sliding on the bank eases off instead of stopping dead or being let go)
+		const double Into = GetMotionTime() - CalmStartTime;
+		const float Keep = CalmFadeSeconds > KINDA_SMALL_NUMBER ? 1.f - FMath::Clamp(static_cast<float>(Into / CalmFadeSeconds), 0.f, 1.f) : 0.f;
+		Push *= Keep;
+	}
+	return Push.Size() >= NavFeltTuning.CalmG * Gravity ? Push : FVector::ZeroVector;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Stage 17 V3: the ship comes to rest (server)
+
+bool AShipInteriorVolume::IsShipCalm() const
+{
+	return HasAuthority() && CalmUntilTime > 0.0 && GetMotionTime() < CalmUntilTime;
+}
+
+void AShipInteriorVolume::BeginShipCalm(float Seconds, FName Why)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	const double Now = GetMotionTime();
+	const float Length = Seconds > 0.f ? Seconds : CalmSeconds;
+	if (!IsShipCalm())
+	{
+		CalmStartTime = Now;
+		CalmDroppedKicks = CalmDroppedImpulses = CalmDroppedJolts = CalmEasedBodies = 0;
+		CalmFastestCmS = 0.f;
+	}
+	CalmUntilTime = FMath::Max(CalmUntilTime, Now + Length);
+	CalmWhy = Why;
+	const bool bWasShaking = NetState.bShaking;
+	if (bWasShaking)
+	{
+		StopShake();
+	}
+	KickImpactUntilTime = -1.0;
+	ActiveKickImpactScale = 1.f;
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Calm (%s) for %.1f s: no kicks, jolts or motion impulses; felt push fades over %.1f s; bodies over %.0f cm/s eased down%s."),
+		*Why.ToString(), CalmUntilTime - Now, CalmFadeSeconds, CalmMaxSpeedCmS, bWasShaking ? TEXT("; the shake stopped") : TEXT(""));
+}
+
+void AShipInteriorVolume::ServerTickCalm(float DeltaSeconds, double Now)
+{
+	if (CalmUntilTime <= 0.0)
+	{
+		return;
+	}
+	if (Now >= CalmUntilTime)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Calm (%s) over after %.1f s: dropped %d kick(s), %d motion impulse(s), %d camera jolt(s); eased %d bod%s (fastest %.0f cm/s)."),
+			*CalmWhy.ToString(), Now - CalmStartTime, CalmDroppedKicks, CalmDroppedImpulses, CalmDroppedJolts, CalmEasedBodies,
+			CalmEasedBodies == 1 ? TEXT("y") : TEXT("ies"), CalmFastestCmS);
+		CalmUntilTime = -1.0;
+		return;
+	}
+	if (DeltaSeconds <= 0.f || (CalmMaxSpeedCmS <= 0.f && CalmMaxSpinDegS <= 0.f))
+	{
+		return;
+	}
+	// The part over the cap halves every CalmEaseSeconds: a firm, smooth stop, never a snap or a push
+	const float Keep = FMath::Pow(0.5f, DeltaSeconds / FMath::Max(CalmEaseSeconds, 0.02f));
+	auto EaseDown = [Keep](const FVector& V, float Cap) -> FVector
+	{
+		const float Speed = static_cast<float>(V.Size());
+		return (Cap > 0.f && Speed > Cap) ? V * ((Cap + (Speed - Cap) * Keep) / Speed) : V;
+	};
+
+	TArray<UPrimitiveComponent*> Bodies;
+	GatherLooseBodies(Bodies);
+	if (Bodies.Num() > MaxPushedBodies)
+	{
+		Bodies.SetNum(MaxPushedBodies);
+	}
+	for (UPrimitiveComponent* Body : Bodies)
+	{
+		if (!Body || !Body->IsSimulatingPhysics() || !Body->IsAnyRigidBodyAwake())
+		{
+			continue;
+		}
+		const FVector V = Body->GetPhysicsLinearVelocity();
+		const FVector W = Body->GetPhysicsAngularVelocityInDegrees();
+		const FVector NewV = EaseDown(V, CalmMaxSpeedCmS);
+		const FVector NewW = EaseDown(W, CalmMaxSpinDegS);
+		if (NewV != V || NewW != W)
+		{
+			CalmFastestCmS = FMath::Max(CalmFastestCmS, static_cast<float>(V.Size()));
+			++CalmEasedBodies;
+			if (NewV != V)
+			{
+				Body->SetPhysicsLinearVelocity(NewV);
+			}
+			if (NewW != W)
+			{
+				Body->SetPhysicsAngularVelocityInDegrees(NewW);
+			}
+		}
+	}
+
+	// Limp crew bodies (characters: the volume never pushes them, so their own movement carries a shove). Only the ones the
+	// server moves itself (no controller, or the host's own): a remote owner's pawn would just be corrected
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<ACharacter> It(World); It; ++It)
+		{
+			ACharacter* Crew = *It;
+			UToTheMoonCharacterMovementComponent* Move = Crew ? Cast<UToTheMoonCharacterMovementComponent>(Crew->GetCharacterMovement()) : nullptr;
+			if (!Move || !TTMCrewBody::IsLimp(Crew) || TTMCrewBody::IsBeingCarried(Crew) || !ContainsPoint(Crew->GetActorLocation())
+				|| (Crew->GetController() && !Crew->IsLocallyControlled()))
+			{
+				continue;
+			}
+			const FVector Flat(Move->Velocity.X, Move->Velocity.Y, 0.f);
+			const FVector NewFlat = EaseDown(Flat, CalmMaxSpeedCmS);
+			if (NewFlat != Flat)
+			{
+				CalmFastestCmS = FMath::Max(CalmFastestCmS, static_cast<float>(Flat.Size()));
+				++CalmEasedBodies;
+				Move->Velocity.X = NewFlat.X;
+				Move->Velocity.Y = NewFlat.Y;
+			}
+		}
+	}
 }
 
 float AShipInteriorVolume::GetNavFeltSlideFactor() const
@@ -2519,6 +2664,9 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 
 	// Stability net: bodies stuck in or fallen through the hull go back (always on, a few looks a second)
 	TickLooseBodyGuard(Now);
+
+	// V3: the ship coming to rest (the all-dead end, any jump out of flight)
+	ServerTickCalm(DeltaSeconds, Now);
 
 	// The shake ends by itself
 	if (NetState.bShaking && Now - NetState.ShakeStartServerTime >= NetState.Shake.DurationSeconds)

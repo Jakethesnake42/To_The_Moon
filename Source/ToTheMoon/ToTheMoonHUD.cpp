@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "ToTheMoonHUD.h"
+#include "Vitals/CrewSpectate.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Cargo/CargoManifestComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
@@ -669,10 +670,26 @@ void AToTheMoonHUD::DrawHUD()
 	Super::DrawHUD();
 
 	DebugLinesTop = 24.0f;
-	// Stage 17 V2.5: dead, the owner sees the deceased cam and the banner only
-	if (Canvas && GEngine && TTMVitalsView::IsOwnerDeceased(GetOwningPlayerController()))
+	// Stage 17 V2.5: dead, the owner sees the deceased cam and the banner. V3.3: once spectating (no pawn), also the
+	// shared HUD (Next step, Gibby's PA, notices), the watching line and the heckle markers; never the private HUD
+	const bool bSpectator = TTMCrewSpectate::IsLocalSpectator(GetOwningPlayerController());
+	if (Canvas && GEngine && (bSpectator || TTMVitalsView::IsOwnerDeceased(GetOwningPlayerController())))
 	{
 		TTMVitalsView::DrawDeceasedBanner(Canvas, GetTextScale());
+		if (bSpectator)
+		{
+			const float Gap = 0.012f * Canvas->ClipY;
+			const float NextStepBottom = bShowNextStep ? DrawNextStep() : 0.0f;
+			const float SubtitleTop = NextStepBottom > 0.0f ? NextStepBottom + Gap : 0.02f * Canvas->ClipY;
+			const float SubtitleBottom = DrawPASubtitle(SubtitleTop);
+			DrawNotice(FMath::Max(SubtitleBottom, 0.2f * Canvas->ClipY) + Gap, 0.7f);
+			TTMCrewSpectate::DrawHeckleMarkers(this, Canvas, GetTextScale());
+			if (const UCrewSpectateComponent* Spectate = UCrewSpectateComponent::Get(GetOwningPlayerController()))
+			{
+				Spectate->DrawSpectatorHud(Canvas, GetTextScale());
+			}
+		}
+		TTMCrewSpectate::DrawCrewLostCard(this, Canvas, GetTextScale());
 		return;
 	}
 	if (Canvas && GEngine)
@@ -860,8 +877,14 @@ void AToTheMoonHUD::DrawHUD()
 		}
 		DebugLinesTop = FMath::Max(DebugLinesTop, StackBottom + 8.0f);
 
+		// Stage 17 V3.4: the heckle markers ("Kit says: look!") for everyone
+		TTMCrewSpectate::DrawHeckleMarkers(this, Canvas, GetTextScale());
+
 		// Stage 17 V2.3: the owner's dark screen while blacked out, or the label on an aimed limp crewmate (drawn last)
 		TTMVitalsView::DrawVitalsOverlay(GetOwningPlayerController(), Canvas, GetTextScale());
+
+		// Stage 17 V3.8: the CREW LOST card (a late joiner sees it too)
+		TTMCrewSpectate::DrawCrewLostCard(this, Canvas, GetTextScale());
 	}
 
 #if !UE_BUILD_SHIPPING

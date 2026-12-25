@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Payout/PayoutComponent.h"
+#include "Vitals/CrewSpectate.h"
+#include "Vitals/CrewVitalsRecords.h"
 #include "Payout/RunResultsWidget.h"
 #include "Arrival/CargoDeliveryComponent.h"
 #include "Damage/ShipDamageComponent.h"
@@ -24,6 +26,7 @@
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "Misc/ScopeExit.h"
 
 DEFINE_LOG_CATEGORY(LogPayout);
 
@@ -568,6 +571,37 @@ void UPayoutComponent::FinaliseRun()
 // ---------------------------------------------------------------------------------------------------------------
 // Server: the summary
 
+FString UPayoutComponent::BuildCrewSummaryText(const FRunSummary& Summary, int32 MaxDeathLines)
+{
+	if (Summary.CrewLine.IsEmpty())
+	{
+		return FString();
+	}
+	TArray<FString> Lines;
+	Lines.Add(Summary.CrewLine);
+	const int32 Shown = FMath::Min(Summary.CrewDeathLines.Num(), FMath::Max(0, MaxDeathLines));
+	for (int32 Index = 0; Index < Shown; ++Index)
+	{
+		Lines.Add(Summary.CrewDeathLines[Index]);
+	}
+	if (Summary.CrewDeathLines.Num() > Shown)
+	{
+		Lines.Add(FString::Printf(TEXT("+%d more"), Summary.CrewDeathLines.Num() - Shown));
+	}
+	return FString::Join(Lines, TEXT("\n"));
+}
+
+void UPayoutComponent::ServerRebuildSummary(const TCHAR* Why, bool bRefreshCrewLines)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	bRefreshCrewLinesNext |= bRefreshCrewLines;
+	UE_LOG(LogPayout, Log, TEXT("Payout: rebuild asked (%s)."), Why ? Why : TEXT(""));
+	HandleSourceChanged();
+}
+
 void UPayoutComponent::BuildSummary()
 {
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
@@ -575,6 +609,7 @@ void UPayoutComponent::BuildSummary()
 	{
 		return;
 	}
+	ON_SCOPE_EXIT { bRefreshCrewLinesNext = false; };
 
 	const UMissionTemplate* FoundTemplate = FindCurrentTemplate();
 	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(FoundTemplate);
@@ -601,9 +636,25 @@ void UPayoutComponent::BuildSummary()
 		Summary.RunTimeSeconds = RunSummary.RunTimeSeconds;
 		Summary.CrewNames = RunSummary.CrewNames;
 		Summary.HostName = RunSummary.HostName;
+		Summary.CrewLine = RunSummary.CrewLine;
+		Summary.CrewDeathLines = RunSummary.CrewDeathLines;
+		// Stage 17 V3 (review): the all-dead end reached during Payout (a last leaver) takes the CREW row once more
+		if (bRefreshCrewLinesNext)
+		{
+			if (const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+			{
+				Records->BuildResultsLines(Summary.CrewLine, Summary.CrewDeathLines);
+			}
+		}
 	}
 	else
 	{
+		// Stage 17 V3.5: the CREW row from the death records, kept from here on (a body carried in during Payout must
+		// not change the lines)
+		if (const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+		{
+			Records->BuildResultsLines(Summary.CrewLine, Summary.CrewDeathLines);
+		}
 		Summary.RunTimeSeconds = RunStartServerTime >= 0.0 ? static_cast<float>(FMath::Max(0.0, GetServerNow() - RunStartServerTime)) : 0.0f;
 		if (const UWorld* World = GetWorld())
 		{
@@ -633,7 +684,10 @@ void UPayoutComponent::BuildSummary()
 	int32 BestPay = 0;
 	// F7D.5b: a refused berth pays no contract pay and refunds every fare (TOWED wins: the tug docks it)
 	const UShipDamageComponent* DamageForRefusal = UShipDamageComponent::Get(this);
-	const bool bNoContractPay = UDockingControlComponent::IsBerthRefused(this) && !(DamageForRefusal && DamageForRefusal->IsTowed());
+	// Stage 17 V3.8 until V4: the all-dead end pays as a refused berth (and the tow, if towed, is on the bill)
+	Summary.bCrewLost = Director->IsCrewLost();
+	const bool bNoContractPay = (UDockingControlComponent::IsBerthRefused(this) && !(DamageForRefusal && DamageForRefusal->IsTowed()))
+		|| Summary.bCrewLost;
 	auto AddCrateLine = [&](FName ManifestId, UCargoCrateType* CrateType, EDeliveryOutcome Outcome, ECargoCondition Condition, int32 DentCount, bool bLate)
 	{
 		FRunCrateLine& Line = Summary.Crates.AddDefaulted_GetRef();
@@ -978,7 +1032,7 @@ void UPayoutComponent::BuildSummary()
 	Summary.BestPossibleNet = Summary.BestPossiblePay - Summary.BestPossibleFuelBill;
 	Summary.RatingRatio = Summary.BestPossibleNet > 0 ? static_cast<float>(Summary.NetProfit) / static_cast<float>(Summary.BestPossibleNet) : 0.0f;
 
-	if (Summary.NetProfit < 0 || Summary.bBerthRefused)	// F7D.5b: a refused berth is always SEE ME
+	if (Summary.NetProfit < 0 || Summary.bBerthRefused || Summary.bCrewLost)	// F7D.5b: a refused berth is always SEE ME; V3.8 TOTAL LOSS too
 	{
 		Summary.Rating = ECrewRating::SeeMe;
 	}
@@ -1043,6 +1097,11 @@ bool UPayoutComponent::ShouldShowRunResults(const UObject* WorldContextObject)
 		return false;
 	}
 	const EMissionPhase Phase = Director->GetCurrentPhase();
+	// Stage 17 V3.8: the CREW LOST card shows first
+	if (TTMCrewSpectate::IsCrewLostCardShowing(WorldContextObject))
+	{
+		return false;
+	}
 	return Phase == EMissionPhase::Payout || Phase == EMissionPhase::Complete;
 }
 
@@ -1158,6 +1217,16 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 		*UMissionDirectorComponent::GetRunTypeDisplayName(Summary.RunType).ToString(), *Summary.DestinationName.ToString(),
 		*FormatRunTime(Summary.RunTimeSeconds), *FString::Join(Summary.CrewNames, TEXT(", ")),
 		Summary.HostName.IsEmpty() ? TEXT("-") : *Summary.HostName));
+
+	// Stage 17 V3: the CREW row, every death line
+	if (!Summary.CrewLine.IsEmpty())
+	{
+		OutLines.Add(FString::Printf(TEXT("CREW%s: %s"), Summary.bCrewLost ? TEXT(" (TOTAL LOSS)") : TEXT(""), *Summary.CrewLine));
+		for (const FString& DeathLine : Summary.CrewDeathLines)
+		{
+			OutLines.Add(FString::Printf(TEXT("  %s"), *DeathLine));
+		}
+	}
 
 	OutLines.Add(FString::Printf(TEXT("Crates (%d delivered, %d lost/forfeited/undelivered):"), Summary.CratesDelivered, Summary.CratesLost));
 	for (const FRunCrateLine& Line : Summary.Crates)

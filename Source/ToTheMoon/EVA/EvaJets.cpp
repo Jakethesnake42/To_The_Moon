@@ -12,6 +12,7 @@
 // usual position check. The shudder and the VFX never touch the body.
 
 #include "EVA/EvaMovement.h"
+#include "Physics/CargoPhysicsLog.h"
 #include "EVA/EvaTypes.h"
 #include "EVA/EvaPhysicsTypes.h"
 #include "EVA/EvaTetherComponent.h"
@@ -418,6 +419,14 @@ void UToTheMoonCharacterMovementComponent::ClientHandleMoveResponse(const FChara
 	if (Response.IsCorrection() && UpdatedComponent)
 	{
 		ClientCorrectionMaxCm = FMath::Max(ClientCorrectionMaxCm, static_cast<float>(FVector::Dist(Before, UpdatedComponent->GetComponentLocation())));
+		const UWorld* World = GetWorld();
+		if (World && World->GetTimeSeconds() - CrewControlChangedAt < 4.0)
+		{
+			// V3: corrections right after a re-possess, in detail
+			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: correction %.1f cm, %.2f s after the control change (stamp %.3f, now at %s, mode %d, vel %s)."),
+				*GetNameSafe(CharacterOwner), FVector::Dist(Before, UpdatedComponent->GetComponentLocation()), World->GetTimeSeconds() - CrewControlChangedAt,
+				Response.ClientAdjustment.TimeStamp, *UpdatedComponent->GetComponentLocation().ToCompactString(), static_cast<int32>(MovementMode), *Velocity.ToCompactString());
+		}
 	}
 }
 

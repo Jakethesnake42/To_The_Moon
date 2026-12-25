@@ -79,6 +79,13 @@ public:
 	 *  player, else 1). Shore leave's own clock reads it once when the Turnaround starts. */
 	float GetSoloTimerScaleNow() const { return GetTimerScaleForPhaseStart(); }
 
+	/** Stage 17 V3.8, server: the all-dead end. Sets bCrewLost (replicated with the phase state) once per mission; the
+	 *  caller tows the ship and jumps to Payout. Where: ECrewLostWhere as a byte. False if already set or no mission. */
+	bool ServerSetCrewLost(uint8 Where);
+
+	/** Any side: the all-dead end happened this mission. */
+	bool IsCrewLost() const { return PhaseState.bCrewLost; }
+
 	/** Runs out the current phase's timer now (debug). Fails on untimed or already expired phases. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
 	bool ForceExpireTimer();

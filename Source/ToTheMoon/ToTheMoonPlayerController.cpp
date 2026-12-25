@@ -2,6 +2,7 @@
 
 
 #include "ToTheMoonPlayerController.h"
+#include "Vitals/CrewSpectate.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
 #include "InputMappingContext.h"
@@ -106,6 +107,8 @@ AToTheMoonPlayerController::AToTheMoonPlayerController()
 {
 	// set the player camera manager class
 	PlayerCameraManagerClass = AToTheMoonCameraManager::StaticClass();
+	// Stage 17 V3: a dead player's spectating (watch list, view target, the spectate keys)
+	CreateDefaultSubobject<UCrewSpectateComponent>(TEXT("CrewSpectate"));
 }
 
 void AToTheMoonPlayerController::BeginPlay()
@@ -2699,7 +2702,8 @@ void AToTheMoonPlayerController::ClientMessage_Implementation(const FString& S, 
 	Super::ClientMessage_Implementation(S, Type, MsgLifeTime);
 
 	// Player notices (refusals, "you were shuttled aboard", command replies) also show on screen for a few seconds
-	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]"), TEXT("[Depot]"), TEXT("[Cabin]"), TEXT("[Company]") };
+	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]"), TEXT("[Depot]"), TEXT("[Cabin]"), TEXT("[Company]"),
+		TEXT("[Gibby]") };
 	for (const TCHAR* Prefix : NoticePrefixes)
 	{
 		if (S.StartsWith(Prefix))
@@ -3370,6 +3374,27 @@ void AToTheMoonPlayerController::BodyUnpossess(const FString& PlayerName)
 {
 #if !UE_BUILD_SHIPPING
 	ServerVitalsCommand(TEXT("BodyUnpossess"), PlayerName);
+#endif
+}
+
+void AToTheMoonPlayerController::DeadList()
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("DeadList"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::CrewLostNow()
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("CrewLostNow"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::Spectate(const FString& What)
+{
+#if !UE_BUILD_SHIPPING
+	ServerVitalsCommand(TEXT("Spectate"), What);
 #endif
 }
 

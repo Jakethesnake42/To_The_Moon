@@ -16,7 +16,9 @@
 //   setdown   carry again, EndCrewCarry(SetDown): off the shoulder, in front, inside, not stuck in anything
 //   toss      carry again, EndCrewCarry(Toss): it flies off (speed > 150 cm/s)
 //   woozy     Waking (stands up, still no input), then Normal x0.5: walks at about half the speed of Normal x1
-//   nocontrol the body's controller unpossesses it: limp, it falls, it can be carried and set down; then repossessed
+//   nocontrol the body's controller unpossesses it: limp, it falls, it can be carried and set down
+//   repossess V3's MissionStart: the body is reset (limp off, moved to a fresh spot) and its controller possesses it again
+//             in the same frame; the owner then walks (holding W) with no burst of corrections (client check)
 // One line: CREWTEST PASS|FAIL <results> [| fails: ...]. The client logs CREWWATCH corrections <n> when it quits.
 // Run it through Tools/Tests/vitals/crewbody_headless.sh (the editor closed).
 
@@ -46,7 +48,7 @@ namespace CrewBodyTestLocal
 	enum class ECrewBodyTestStep : uint8
 	{
 		WaitClient, Place, Limp, CarryStart, CarryWalk, SetDownStart, SetDown, TossStart, Toss, Waking, WoozyHalf, WoozyFull,
-		NoControl, NoControlCarry, Finish
+		NoControl, NoControlCarry, Repossess, Finish
 	};
 
 	/** The body may drift this far (cm) while limp with its owner holding W (after a half second for the news to arrive). */
@@ -62,6 +64,11 @@ namespace CrewBodyTestLocal
 	 *  2.5 s after a carry ends (the drop, the toss). */
 	constexpr float CrewBodyTestBlackoutCorrectionCm = 30.0f;
 	constexpr float CrewBodyTestCarryEndCorrectionCm = 60.0f;
+	/** V3 re-possess: in the CrewBodyTestRepossessSeconds after the owner gets its body back (walking from rest), at most
+	 *  this many corrections, none bigger than CrewBodyTestRepossessCorrectionCm. */
+	constexpr int32 CrewBodyTestRepossessCorrections = 1;
+	constexpr float CrewBodyTestRepossessCorrectionCm = 30.0f;
+	constexpr double CrewBodyTestRepossessSeconds = 2.5;
 	/** The toss comes to rest this far from the carrier (cm): the plan's "about 1.5 m". */
 	constexpr float CrewBodyTestTossRestMinCm = 110.0f;
 	constexpr float CrewBodyTestTossRestMaxCm = 190.0f;
@@ -170,6 +177,11 @@ namespace CrewBodyTestLocal
 		double ClientCarryStartAt = 0.0;
 		float ClientHeadStepAt = 0.0f;
 		int32 ClientFails = 0;
+		// V3 re-possess (client): the pawn went away (unpossessed) and came back
+		bool bClientHadPawn = false;
+		bool bClientLostPawn = false;
+		double ClientRepossessAt = -1.0;
+		int32 ClientRepossessCorrections0 = 0;
 
 		bool Once(uint32 Bit)
 		{
@@ -416,7 +428,37 @@ namespace CrewBodyTestLocal
 			if (!bServer)
 			{
 				// The body's owner: hold W the whole time (a limp move must ignore it), quit after the run
-				if (ACharacter* Me = Local())
+				ACharacter* Mine = Local();
+				bClientLostPawn |= bClientHadPawn && !Mine;
+				if (Mine && bClientLostPawn)
+				{
+					// Got the body back (V3 MissionStart): count the corrections from here
+					bClientLostPawn = false;
+					ClientRepossessAt = Now;
+					UToTheMoonCharacterMovementComponent* Move = MoveOf(Mine);
+					ClientRepossessCorrections0 = Move ? Move->GetClientCorrectionCount() : 0;
+					if (Move)
+					{
+						Move->ResetClientCorrectionMax();
+					}
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWWATCH repossessed at %s"), *Mine->GetActorLocation().ToCompactString());
+				}
+				bClientHadPawn |= Mine != nullptr;
+				if (Mine && ClientRepossessAt >= 0.0 && Now - ClientRepossessAt > CrewBodyTestRepossessSeconds)
+				{
+					UToTheMoonCharacterMovementComponent* Move = MoveOf(Mine);
+					const UCameraComponent* Camera = Mine->FindComponentByClass<UCameraComponent>();
+					const int32 Corrections = Move ? Move->GetClientCorrectionCount() - ClientRepossessCorrections0 : 99;
+					const float Biggest = Move ? Move->GetClientCorrectionMaxCm() : 999.0f;
+					const bool bStanding = Move && !Mine->bIsCrouched && !TTMCrewBody::IsLimp(Mine);
+					const bool bCameraHome = Camera && Camera->GetAttachParent() != Mine->GetCapsuleComponent();
+					ClientCheck(Corrections <= CrewBodyTestRepossessCorrections && Biggest < CrewBodyTestRepossessCorrectionCm && bStanding && bCameraHome,
+						FString::Printf(TEXT("repossess on the owner: %d corrections in %.1f s (want <= %d), biggest %.0f cm (want < %.0f); %s, camera %s; walked to %.0f cm/s"),
+							Corrections, CrewBodyTestRepossessSeconds, CrewBodyTestRepossessCorrections, Biggest, CrewBodyTestRepossessCorrectionCm,
+							bStanding ? TEXT("standing") : TEXT("NOT standing"), bCameraHome ? TEXT("on its socket") : TEXT("STILL ON THE CAPSULE"), FlatSpeed(Mine)));
+					ClientRepossessAt = -1.0;
+				}
+				if (ACharacter* Me = Mine)
 				{
 					Me->AddMovementInput(FRotator(0.0f, Me->GetControlRotation().Yaw, 0.0f).Vector(), 1.0f);
 					if (Now - LastWatchLog >= 1.0)
@@ -790,11 +832,31 @@ namespace CrewBodyTestLocal
 				if (In > 3.0)
 				{
 					Check(BM->IsMovingOnGround() && !TTMCrewBody::IsBeingCarried(B), TEXT("nocontrol: on the floor after the set-down"));
-					TTMCrewBody::SetLimp(B, false, TEXT("CrewBodyTest end"));
+					// V3 MissionStart, as UCrewLossSubsystem::ServerRepossessBody does it: reset the body (limp off, a fresh
+					// spot), then possess, in one frame. The host steps aside so the owner can walk in
+					TTMCrewBody::SetLimp(B, false, TEXT("CrewBodyTest repossess"));
+					Place(*H, HostSpot + FVector::CrossProduct(FVector::UpVector, In2D) * 150.0f + FVector(0.0f, 0.0f, StandHalfHeight - HalfHeightOf(H)), In2D);
+					Place(*B, BodySpot + FVector(0.0f, 0.0f, 20.0f), In2D);
 					if (APlayerController* PC = BodyPC.Get())
 					{
 						PC->Possess(B);
+						PC->SetControlRotation(In2D.Rotation());
+						PC->ClientSetRotation(In2D.Rotation(), true);
 					}
+					Next(ECrewBodyTestStep::Repossess, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::Repossess:
+				if (In > 1.0 && Once(1))
+				{
+					Check(B->GetController() == BodyPC.Get() && BodyPC.IsValid(), TEXT("repossess: the controller has its body back"));
+					Check(!BM->bRunPhysicsWithNoController && !B->bIsCrouched && !TTMCrewBody::IsLimp(B),
+						FString::Printf(TEXT("repossess: standing, normal, no-controller physics off (%d, crouched %d)"), BM->bRunPhysicsWithNoController ? 1 : 0, B->bIsCrouched ? 1 : 0));
+				}
+				if (In > CrewBodyTestRepossessSeconds + 1.0)
+				{
+					Results.Add(FString::Printf(TEXT("repossess walked to %.0fcm/s"), FlatSpeed(B)));
 					Next(ECrewBodyTestStep::Finish, Now);
 				}
 				break;

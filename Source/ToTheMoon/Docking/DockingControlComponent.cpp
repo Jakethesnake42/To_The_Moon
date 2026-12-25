@@ -841,31 +841,18 @@ void UDockingControlComponent::BeginRefusal(const TCHAR* Why)
 	PlayStateEvents();
 }
 
-void UDockingControlComponent::FinishRefusal()
+int32 UDockingControlComponent::ServerBillReturnedToSender(const FText& Why)
 {
-	NetState.RefusalEndServerTime = 0.0;
-	ReplicateNow();
 	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
-	if (!Director || !Director->IsMissionActive())
+	if (!GetOwner() || !GetOwner()->HasAuthority() || !Director || !Director->IsMissionActive())
 	{
-		return;
+		return 0;
 	}
-
-	// Everything aboard is returned to sender with its existing fine (economy-designer, rule D5b). Crates: the skipped
-	// unload freezes the receipt with every crate Undelivered (UCargoDeliveryComponent). Bags and passengers: here.
 	const UWorld* World = GetWorld();
 	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
 	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(Director->GetPhaseState().RunType) : nullptr);
 	int32 Billed = 0;
-	// TOWED during the 6 s wins (F7D.5b): the tug brings everyone in, so nothing is returned to sender here (the tow
-	// line is on the repair bill; Payout shows TOWED, not BERTH REFUSED)
-	const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
-	const bool bTowedNow = Damage && Damage->IsTowed();
-	if (bTowedNow)
-	{
-		UE_LOG(LogDocking, Log, TEXT("Docking: the ship went TOWED during the refusal: no returned-to-sender fees."));
-	}
-	const UCargoManifestComponent* Cargo = bTowedNow ? nullptr : UCargoManifestComponent::Get(this);
+	const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(this);
 	if (Cargo)
 	{
 		for (const FCargoManifestEntry& Entry : Cargo->GetManifest().Entries)
@@ -878,13 +865,13 @@ void UDockingControlComponent::FinishRefusal()
 			if (Fee > 0)
 			{
 				Director->RecordFee(EMissionPhase::Arrival,
-					FText::Format(LOCTEXT("RefusedBag", "Returned to sender: {0} (berth refused)"), FText::FromString(UCargoManifestComponent::GetEntryLabel(Entry))),
+					FText::Format(LOCTEXT("RefusedBag", "Returned to sender: {0} ({1})"), FText::FromString(UCargoManifestComponent::GetEntryLabel(Entry)), Why),
 					Fee, EMissionFeeCategory::Passengers);
 				Billed += Fee;
 			}
 		}
 	}
-	if (const UPassengerManifestComponent* Passengers = bTowedNow ? nullptr : UPassengerManifestComponent::Get(this))
+	if (const UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
 	{
 		const int32 Fee = Template->PassengerTuning.LeftAtGateFee;
 		for (const FPassengerManifestEntry& Entry : Passengers->GetManifest().Entries)
@@ -894,11 +881,43 @@ void UDockingControlComponent::FinishRefusal()
 				continue;
 			}
 			Director->RecordFee(EMissionPhase::Arrival,
-				FText::Format(LOCTEXT("RefusedPassenger", "Returned to sender: {0} {1} (berth refused)"), FText::FromName(Entry.PassengerId), FText::FromString(Entry.DisplayName)),
+				FText::Format(LOCTEXT("RefusedPassenger", "Returned to sender: {0} {1} ({2})"), FText::FromName(Entry.PassengerId), FText::FromString(Entry.DisplayName), Why),
 				Fee, EMissionFeeCategory::Passengers);
 			Billed += Fee;
 		}
 	}
+	return Billed;
+}
+
+void UDockingControlComponent::FinishRefusal()
+{
+	NetState.RefusalEndServerTime = 0.0;
+	ReplicateNow();
+	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (!Director || !Director->IsMissionActive())
+	{
+		return;
+	}
+	// Stage 17 V3 (review): something else left Arrival during the 6 s (the all-dead end jumps to Payout and bills
+	// returned-to-sender itself): no second bill, no second jump
+	if (!IsInArrival())
+	{
+		UE_LOG(LogDocking, Log, TEXT("Docking: the refusal ended after the run left Arrival (%s): nothing more to bill."),
+			*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString());
+		return;
+	}
+
+	// Everything aboard is returned to sender with its existing fine (economy-designer, rule D5b). Crates: the skipped
+	// unload freezes the receipt with every crate Undelivered (UCargoDeliveryComponent). Bags and passengers: here.
+	// TOWED during the 6 s wins (F7D.5b): the tug brings everyone in, so nothing is returned to sender here (the tow
+	// line is on the repair bill; Payout shows TOWED, not BERTH REFUSED)
+	const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
+	const bool bTowedNow = Damage && Damage->IsTowed();
+	if (bTowedNow)
+	{
+		UE_LOG(LogDocking, Log, TEXT("Docking: the ship went TOWED during the refusal: no returned-to-sender fees."));
+	}
+	const int32 Billed = bTowedNow ? 0 : ServerBillReturnedToSender(LOCTEXT("RefusedWhy", "berth refused"));
 	UE_LOG(LogDocking, Log, TEXT("Docking: berth refused, straight to Payout (bags and passengers returned to sender: %d)."), Billed);
 
 	// Cargo Unload, shore leave and the refuel are skipped

@@ -363,6 +363,17 @@ void UShipNavComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase
 	case EMissionPhase::Complete:
 		if (Sim.Mode != EShipNavMode::Docked)
 		{
+			// V3 (physics-netcode): a jump here out of flight (the all-dead end, the F7D.5b berth refusal, a debug jump)
+			// ends the flight at once. The cabin must not feel that: no kick, jolt or motion impulse, the felt push fades and
+			// anything still sliding eases to a stop (AShipInteriorVolume::BeginShipCalm)
+			if (Sim.Mode != EShipNavMode::Parked && HasServerAuthority())
+			{
+				if (AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this))
+				{
+					Volume->BeginShipCalm(0.0f, FName(*FString::Printf(TEXT("flight ended from %s"), TTMShipNavLocal::NavModeName(Sim.Mode))));
+				}
+				StopScriptedRoll(TEXT("flight ended"));
+			}
 			DockAtOnce(TEXT("docked phase"));
 		}
 		break;

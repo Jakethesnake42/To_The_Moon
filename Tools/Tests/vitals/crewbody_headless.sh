@@ -2,7 +2,7 @@
 # Headless V2 limp body and crew carry test, physics-netcode: a -game -nullrhi listen server on Lvl_CargoRun (the host is
 # the carrier) plus one client process (the body, holding W the whole run) with emulated lag. The server runs
 # ttm.CrewBodyTest server (Source/ToTheMoon/Physics/CrewBodyTest.cpp): limp, carry to the rear door plane, set down,
-# toss, waking, woozy x0.5, and the body with no controller; the client checks its own view (the blackout without a
+# toss, waking, woozy x0.5, the body with no controller, and (V3) its re-possess; the client checks its own view (the blackout without a
 # correction or a camera under the floor, a smooth lift, no big snap after a carry ends). Real time (t.MaxFPS 60). The editor must be CLOSED.
 #   LAGS="0 100 200"   client -PktLag (ms) runs, each with -PktLoss 2 (0 for the 0 ms run)
 #   OUT=<dir>          absolute log folder (default Saved/CrewBody)
@@ -33,6 +33,7 @@ for lag in $LAGS; do
   cfail=""
   grep -aq "CREWWATCH FAIL" "$clog" 2>/dev/null && cfail="client FAIL"
   grep -aq "CREWWATCH ok blackout" "$clog" 2>/dev/null || cfail="${cfail:-client FAIL} (no blackout check line)"
+  grep -aq "CREWWATCH ok repossess" "$clog" 2>/dev/null || cfail="${cfail:-client FAIL} (no repossess check line)"
   verdict="PASS"
   echo "$line" | grep -q "^PASS" || verdict="FAIL (server)"
   [ -n "$cfail" ] && verdict="FAIL (${cfail})"

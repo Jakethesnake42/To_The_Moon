@@ -39,6 +39,41 @@ public:
 	void AddLeftWhileDown(const FString& NetIdOrName, EVitalState StateWhenLeft);
 
 	const TArray<FCrewDeathRecord>& GetDeaths() const { return Deaths; }
+
+	// ---- Stage 17 V3 (Docs/Vitals_Plan.md V3.5, V3.6, V3.8) ----
+
+	/** Server, V3.5: is this player on the dead list (a death this mission, not brought back)? NetId first, then the name
+	 *  whenever the id misses. */
+	bool IsDeadThisMission(const FString& NetId, const FString& Name) const;
+
+	/** Server: the record index of this player's last death still on the dead list, or INDEX_NONE. */
+	int32 FindStillDead(const FString& NetId, const FString& Name) const;
+
+	/** Server: the record at Index is off the dead list (a debug Revive, a re-possess at MissionStart). The record stays for the results. */
+	void SetRevived(int32 Index);
+	void SetLoneCrewPolicy(int32 Index);
+
+	/** Server, V3.8: the crew this mission (aboard at MissionStart or joined later; "Crew: 2 of 3"). Once per key. */
+	void NoteCrewMember(const FString& NetIdOrName);
+	int32 GetCrewCount() const { return CrewSeen.Num(); }
+
+	/** Server, V3.8: Gibby's Lone Crew Policy was used this mission. */
+	bool IsLoneCrewPolicyUsed() const { return bLoneCrewPolicyUsed; }
+	void SetLoneCrewPolicyUsed() { bLoneCrewPolicyUsed = true; }
+
+	/** Server, V3.5: the results' CREW row, the same text however often it is built: "Crew: 2 of 3 reported for duty",
+	 *  then one line per death in record order ("Kit: forgot that the hold is the airlock. 4:12 into the flight. Body
+	 *  recovered."). */
+	void BuildResultsLines(FString& OutCrewLine, TArray<FString>& OutDeathLines) const;
+
+	/** Server (review V3): the last living crew member left with dead crew still here and started the all-dead end. The
+	 *  results add "Kit: the last one out didn't turn off the lights." and count them as not reporting for duty. */
+	void NoteLastLeaver(const FString& NetIdOrName, const FString& Name);
+	const FString& GetLastLeaverName() const { return LastLeaverName; }
+	static FString BuildLastLeaverLine(const FString& Name);
+
+	/** One death's results line. */
+	static FString BuildDeathLine(const FCrewDeathRecord& Record);
 	const TArray<FString>& GetLeftWhileDown() const { return LeftWhileDown; }
 
 	/** "Deaths 1: Zib (Air, 4:12, outside, not recovered) | left while down: Kit" (debug). */
@@ -49,4 +84,8 @@ private:
 	TArray<FCrewDeathRecord> Deaths;
 	TArray<FString> LeftWhileDown;
 	double MissionStartTime = -1.0;
+	TArray<FString> CrewSeen;
+	bool bLoneCrewPolicyUsed = false;
+	FString LastLeaverKey;
+	FString LastLeaverName;
 };

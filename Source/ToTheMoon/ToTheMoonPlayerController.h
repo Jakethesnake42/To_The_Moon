@@ -804,6 +804,20 @@ public:
 	UFUNCTION(Exec)
 	void BodyUnpossess(const FString& PlayerName);
 
+	// ---- Stage 17 V3 (Docs/Vitals_Plan.md V3; server, nothing in Shipping) ----
+
+	/** DeadList: the death records, the dead list, the CREW row and lines, who is alive, spectators and what they watch. */
+	UFUNCTION(Exec)
+	void DeadList();
+
+	/** CrewLostNow: the all-dead end now (no delay, no check): CREW LOST, the tow in flight, Payout. */
+	UFUNCTION(Exec)
+	void CrewLostNow();
+
+	/** Spectate [next|back|ping|list]: a spectator steps the watch list or pings (the same as LMB / RMB / E). */
+	UFUNCTION(Exec)
+	void Spectate(const FString& What);
+
 protected:
 
 	/** Server: one packet of the seated pilot's controls (unreliable; a lost one is replaced by the next ~33 ms later). */

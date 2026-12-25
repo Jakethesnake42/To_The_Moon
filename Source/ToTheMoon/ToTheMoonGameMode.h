@@ -26,6 +26,12 @@ public:
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 	virtual void Logout(AController* Exiting) override;
 
+	/** Stage 17 V3.6: a player on this mission's dead list spectates at once with no pawn; everyone else as usual. */
+	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
+
+	/** Stage 17 V3: spectators and the dead list never restart through ServerRestartPlayer (UCrewLossSubsystem). */
+	virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
+
 	/** Server: starts a mission of this run type with its template (or the built-in fallback). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
 	bool StartMission(EMissionRunType RunType);
@@ -77,6 +83,10 @@ private:
 	 *  crate, bag or passenger is aboard, the boarding timer follows the new crew size (solo x1.25), keeping the time
 	 *  already elapsed. Once loading has started the timer stays as it is. */
 	void RescaleBoardingTimerForCrew();
+
+	/** Server, the tick after a leave: the last living crew member leaving starts the all-dead end
+	 *  (UCrewLossSubsystem::ServerNoteLeave). */
+	void NoteCrewLeaveNextTick(FString LeaverKey, FString LeaverName);
 	FTimerHandle AutoStartTimer;
 	double AutoStartBeganTime = 0.0;
 	static constexpr double AutoStartTimeoutSeconds = 10.0;

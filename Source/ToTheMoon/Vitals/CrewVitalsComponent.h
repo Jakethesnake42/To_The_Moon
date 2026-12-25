@@ -115,6 +115,9 @@ public:
 	 *  (limp off, carry and woozy cleared), moved to the crew quarters if bMoveIfDown and they were down. */
 	void ServerResetToFull(const TCHAR* Why, bool bMoveIfDown = false);
 
+	/** Server: Character to its own spot in the crew quarters (60 cm apart by crew pawn index). False with no quarters. */
+	static bool ServerMoveToCrewQuarters(ACharacter* Character);
+
 	/** V2: black out now (the debug Blackout; also the step's own rule). False when already down. */
 	bool ServerBlackOut(ECrewDeathCause Cause, const TCHAR* Why);
 
@@ -123,6 +126,13 @@ public:
 
 	/** V2 debug Revive: Air and Warmth 100, Health at least 25, up at once (no woozy). False when not down. */
 	bool ServerRevive(const TCHAR* Why);
+
+	/** V3.8, Gibby's Lone Crew Policy (UCrewLossSubsystem, solo, once per mission): the death record flagged, the suit
+	 *  off, back up in the crew quarters at LoneCrewAir / Warmth / Health, woozy for LoneCrewWoozySeconds. */
+	void ServerApplyLoneCrewPolicy(const TCHAR* Why);
+
+	/** Server, V3: this body's death record on UCrewVitalsRecords, INDEX_NONE when not dead. */
+	int32 GetDeathRecordIndex() const { return DeathRecordIndex; }
 
 	/** V2.4: the Gopher Recovery Tug set this person down (UOutsideStateComponent::ServerTugPickup calls it, the immediate
 	 *  tug too): a blacked-out person's Air and Warmth to at least TugWakeFloor. */
