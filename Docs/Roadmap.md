@@ -74,6 +74,16 @@ Milestones and what's next. The main session keeps this current with Jake.
    `Docs/Pillbox_Plan.md` (full spec and art, 18 Dec 2026; the short version is `Docs/ShipLayout_Plan.md` section 11).
    Its roof mount is built (capped) in the 4F layout pass. In the shop: 7,500 credits, unlocked after 3 runs through an
    asteroid field (`Docs/RewardLoop_Plan.md` section 6).
+   **Order from 25 Dec 2026 [Claude]: R3 (built), then the switch-on stage, then the pillbox P1-P3, then R4 and R5.**
+   - **5S. Switch-on (`Docs/SwitchOn_Plan.md`, spec 25 Dec 2026):** an audit found built features a normal Play never
+     reaches. S1 turns asteroid fields on in real runs (none on a company's maiden run, a light field for the next
+     two field runs, off in `-unattended` tests), clears the field at the Cruise limit, turns popped tie-downs on in
+     `Lvl_PassengerRun`, and starts Play and packaged builds in `Lvl_PassengerRun` instead of the empty template
+     level. S2 hooks the imported sounds nothing plays. S3 adds the Gibby Dispatch Console in the Hangar (the host
+     picks FREIGHT, PASSENGERS or COMBO; FREIGHT first, the others unlock after runs 1 and 2) and makes
+     `Lvl_PassengerRun` the one shipped level. S1 and S2 merge without S3.
+   - **Pillbox P1-P3:** build spec in `Docs/RewardLoop_Plan.md`, "Pillbox build spec" (25 Dec 2026). It needs S1's
+     fields in real runs.
 6. **Feel and polish (low priority, Jake 18 Dec 2026)** — not started, slots in whenever an owner is free:
    - **Motion illusion out of the windows:** the ship never moves, so add things that pass close by: space dust streaks,
      Gopher Spacelines lane beacons on the lane walls, roadside billboards, the planet you left shrinking behind, the sun

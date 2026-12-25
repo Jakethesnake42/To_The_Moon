@@ -210,7 +210,7 @@ money rules, not by what they save.
 
 > Not part of R3 any more: the pillbox is its own stage, P1 -> P2 -> P3, after R3 ("R3 build spec", 25 Dec 2026).
 > **Build spec: "Pillbox build spec" in section 12 (25 Dec 2026), which wins over this section.** Two things below are
-> out of date: as built **no run has a field** (P3 turns the starter field on), and there are **no vouchers** (no
+> out of date: as built **no run has a field** (the switch-on stage S1 turns it on, `Docs/SwitchOn_Plan.md`), and there are **no vouchers** (no
 > source since R2). The template flag `bHasPillbox` is dropped: the pillbox reads `IsOwned(UPG_Pillbox)` from P1.
 
 Everything about how it plays stays in `Docs/ShipLayout_Plan.md` section 11 (P1 dome and seat, P2 shots, heat, split
@@ -355,7 +355,7 @@ prop that wobbles with felt motion (it may fall off; it costs nothing and goes b
 | **R1. Company save and bank** | `UTTMCompanySave` (3 slots), `UCompanyComponent` (replicated bank, record, owned ids), Payout writes the net, Easy Credit and the floor, the ledger strip, the company menu (or a debug default company) | gameplay-coder | 2 players: run, ledger matches the statement; quit at results and reload, bank kept; force a -4,000 run: Easy Credit line, floor, CREDIT HOLD |
 | **R2. The Hangar and the Wish Book** | The Hangar hold on the Gate 3 deck (`bInHangar`, the gate lever, crates locked, debug skips), `DT_Catalogue` with an `InShop` column, the Wish Book with the lava lamp and the bobblehead, requisition, countersign, cancel, returns, CREDIT HOLD refusal, decor sockets. No vouchers (25 Dec 2026). Full spec: "R2 build spec" below | economy-designer (CSV), art-director (brief), gameplay-coder, pipeline-artist (import, placeholders), editor-operator (placement, tests) | See "R2 build spec", test list |
 | **R3. The first three upgrades** | Quick-Ratchet, Long-Reach Hose, Padded Seats; `IsOwned`; the book's SHIP tab. **The pillbox moved to its own stage P1 -> P2 -> P3 after R3** (25 Dec 2026). Full spec: "R3 build spec" below | economy-designer (rows, copy, sims), gameplay-coder, physics-netcode (the set-down mark for the self-latch, 18 m hose check), pipeline-artist, editor-operator | See "R3 build spec", test list |
-| **P1-P3. The Rock-Buster Pillbox** | P1 the bubble (a lookout seat, M1-M7 measured), P2 the gun (shots, heat, busts, splits, SAVES), P3 the shop and fields in real runs. Full spec: "Pillbox build spec" below | gameplay-coder, physics-netcode, pipeline-artist, editor-operator; economy-designer and art-director in P3 | See "Pillbox build spec", test list |
+| **P1-P3. The Rock-Buster Pillbox** | P1 the bubble (a lookout seat, M1-M7 measured), P2 the gun (shots, heat, busts, splits, SAVES), P3 the shop (fields in real runs moved to the switch-on stage S1, before P1). Full spec: "Pillbox build spec" below | gameplay-coder, physics-netcode, pipeline-artist, editor-operator; economy-designer and art-director in P3 | See "Pillbox build spec", test list |
 | **R4. Personal cosmetics and the allowance** | Allowance at Payout, the YOU tab, the locker mirror, equipped ids replicated, suit colour at the mirror, jumpsuit collar and cuffs, the colour rules in the materials | gameplay-coder; pipeline-artist the items | 3 players: each sees the others' hats and colours; a joiner with a taken colour gets the next free one; GB saved per machine |
 | **R5. Ship cosmetics and commendations** | Paint booth and liveries, decor sockets, the five commendations | gameplay-coder; editor-operator; pipeline-artist | Paint seen by a late joiner; Welcome Aboard after run 1 |
 
@@ -1243,7 +1243,8 @@ Everything else (rope ladder, the whole bubble turning, heat not ammo, mediums s
    - **A field has to be in most runs.** As built, **no run has a field**: `FAsteroidFieldSpec::bEnabled` is false by
      default, `DA_Mission_Passenger` and `DA_Mission_Mixed` don't turn it on, and cargo runs have no template asset.
      Fields only happen with `NavField on`. Section 6's "every run has a field" and the sims' "a field on every run"
-     are therefore not true in the game. **P3 turns the starter field on in real runs** (see "Fields in real runs").
+     are therefore not true in the game. **The switch-on stage S1 turns the starter field on in real runs**, before P1
+     (`Docs/SwitchOn_Plan.md`; moved out of P3 on 25 Dec 2026).
    - **The save has to show.** A bust of a rock that would have hit the ship is a **SAVE**: a cue on every screen, a
      bark, and a results line "Rocks busted: 7 (2 saves)". Without it, a crew can't tell a useful bust from shooting
      at scenery (80 of the 88 rocks are drifters that never hit AUTO).
@@ -1254,7 +1255,7 @@ Everything else (rope ladder, the whole bubble turning, heat not ammo, mediums s
 
 | Built thing | The conflict | Call |
 | --- | --- | --- |
-| **No field in any real run** | The pillbox would be felt in zero runs, and its unlock (3 field runs) can never be met: `FieldRunsCompleted` only counts runs with hazard pay | P3 turns the starter field on in every run type. **Jake question 1** |
+| **No field in any real run** | The pillbox would be felt in zero runs, and its unlock (3 field runs) can never be met: `FieldRunsCompleted` only counts runs with hazard pay | **Fixed before P1** by the switch-on stage S1 (`Docs/SwitchOn_Plan.md`). Jake's question on it moved there |
 | **Earth launch (E1-E5)** | The plan arms the gun "in Launch", but Launch now includes the taxi and the takeoff roll at Gibby Field | **Armed only in space:** after the E5 white-out (the exterior is Space) and in a flight phase, until the docking clamp. SAFE on the ground, in the Hangar and docked |
 | **Where the gunner's body is** | A pawn up in the dome would be outside the cabin's interior and air volumes. It would be shuttled to CrewQuarters with the 100 fee at off-block, drain Air (vitals V1), show on CREW OUTSIDE and the Hull-O-Vision AUTO pick, and meet the pawn wall | **The pawn stays in the cabin.** While seated, its capsule shrinks to fit the hatch well (about HF Z 260 to 340), inside the cabin volumes. Only the camera (at `GunnerEye`, HF Z 430) and the seated pose go up. This also gives the dangling boots for free. P1 checks it with `AirShow`, `EvaStatus` and an off-block |
 | **The 86 cm aisle** (section 19, not the plan's 100 cm) | A held capsule under the hatch would block passengers walking to rows 2 and 3 | The shrunk capsule sits above head height and blocks no NavMesh walker. The rope ladder has no collision. On drop-out the gunner lands under the hatch, 60 cm along the aisle if someone stands there; a standing passenger there is nudged (stage 12 rule) |
@@ -1427,7 +1428,7 @@ P1 still merges as a lookout seat.
 **Could ship without (drop these first if P2 runs long):** the large-rock nudge (Should), "Mark it!" (Could), junk
 busting (Should; junk still lands on the glass as today), the ZAP shove on crew outside (Could).
 
-#### P3: in the shop, and fields in real runs
+#### P3: in the shop
 
 **What the player sees:**
 - After 3 field runs the ledger says "NEW IN THE CATALOGUE: the Rock-Buster Pillbox! (Gibby noticed the dents.)".
@@ -1436,16 +1437,9 @@ busting (Should; junk still lands on the glass as today), the ZAP shove on crew 
   the cord hangs in the cabin.
 - From then on, every field has a gunner seat.
 
-**Fields in real runs** (part of P3, because it is what makes the pillbox felt; it can go earlier on its own if Jake
-wants):
-- The starter field is on in every run type: `AsteroidField.bEnabled` on `DA_Mission_Passenger` and
-  `DA_Mission_Mixed`, and on a new `DA_Mission_Cargo`, which the game mode uses for cargo auto-starts.
-  - Cargo runs have no template asset today. gameplay-coder adds the slot if the game mode has none.
-  - The class default stays off, so headless tests that pass no template keep the 45 s Cruise.
-- This is what the sims and section 6 already assume: cargo Cruise 90 s, hazard pay 100 a field leg, the late arrival
-  fee. economy-designer re-runs to confirm (question 1).
-- FreeFlight N4 (off-centre fields, waiting on Jake) needs nothing from the pillbox: the gun reads rocks through
-  `EvaluateRock`, wherever they are.
+**Fields in real runs moved out of P3** (25 Dec 2026): the switch-on stage S1 (`Docs/SwitchOn_Plan.md`), which comes
+before P1, turns the starter field on in every run type, with no field on a company's maiden run and a light field
+until 2 field runs are banked. P3 relies on it: the unlock (3 field runs) is run 4 at the earliest.
 
 **Shop rows** (economy-designer):
 - `UPG_Pillbox`: `InShop` 1, 7,500, `FieldRunsCompleted` 3.
@@ -1456,11 +1450,11 @@ wants):
 - Section 6's "Vouchers apply" is out of date (there is no voucher source since R2). Ignore it.
 
 **Code and content (P3):**
-- gameplay-coder: the `InShop` flip, the ledger line on unlock and the game-mode template slot.
+- gameplay-coder: the `InShop` flip and the ledger line on unlock.
 - art-director: brief additions in `Docs/Art/RewardLoop_Brief.md`: the Wish Book page `T_WB_Item_Pillbox`, and the
   Hull Status Board's roof circle (Could).
 - pipeline-artist: the page art.
-- editor-operator: `DA_Mission_Cargo`, the field flags, the regression runs.
+- editor-operator: the regression runs.
 
 #### When it takes effect
 
@@ -1487,7 +1481,6 @@ wants):
 | **EVA** | The barrels shove a spacewalker; the tether snags on the dome | Jet round the bubble while it turns; clip on, walk the crown line past it |
 | **Asteroid field** | Busts desync between machines; fragment ids clash with `NavRock` debug ids; a late joiner sees busted rocks | The P2 tests below; `NavFieldStatus` on host and client match |
 | **Payout and record** | Saves or busts counted twice on a replay or a restart | The results line matches `PillboxStatus`; the record goes up once a run |
-| **Fields on in real runs** (P3) | Every headless test that times a 45 s cargo Cruise | The suites run with `NavField off` where they time Cruise (Gotcha); the F4 and refuel regressions with the field on |
 | **Performance** | 5 bolts a second plus 88 rocks plus the scope | `stat unit` in a field with the gun firing at 4 players |
 
 #### Test list
@@ -1521,6 +1514,8 @@ wants):
 
 #### Build order and owners
 
+0. **Before P1: the switch-on stage S1** (`Docs/SwitchOn_Plan.md`): fields in real runs, the run levels. P1's
+   measurements M1-M7 use the full field (`NavField template` or a company past its light fields).
 1. **P1** (one PR):
    - pipeline-artist imports `--set Pillbox`;
    - gameplay-coder writes the turret, seat, cord, repeater and fit;
@@ -1535,11 +1530,11 @@ wants):
    - editor-operator runs the 2P lag tests and 10 human fields (for economy-designer);
    - reviewer-qa reviews it.
 3. **P3** (one PR):
-   - economy-designer re-runs the sims with the human hit share and fields on, and writes the rows and copy;
+   - economy-designer re-runs the sims with the human hit share, and writes the rows and copy;
    - art-director writes the page brief;
    - pipeline-artist makes the page art;
    - gameplay-coder does the shop flip, ledger line and template slot;
-   - editor-operator makes `DA_Mission_Cargo`, sets the field flags and runs the regressions;
+   - editor-operator runs the regressions;
    - reviewer-qa reviews it and updates `Docs/Mechanics.md`.
 
 P1-P3 touch the field and nav (physics-netcode) and a new turret actor (gameplay-coder), so they can run alongside R4
@@ -1563,14 +1558,11 @@ short:
 - [ ] Is overheating a fun limit or a chore? Does the steam into the cabin get a laugh?
 - [ ] Ride the takeoff in the bubble. Is it the best seat in the house?
 - [ ] Solo: AUTO plus the gun through a field while a fire starts below. Fair, or too much?
-- [ ] Without the pillbox, on a fresh save: fields on every run, still fun and still paying (the base game changed).
 
 #### For economy-designer
 
-1. **Fields on in every run.** The sims already assume it, but the game never had it. Confirm:
-   - that cargo Cruise at 90 s on every run and the solo numbers still pass the M and W rules ("solo sloppy passenger runs
-     may lose money in up to 33-40 % of runs", item 28, is now real);
-   - whether some runs should have no field (a chance per contract), for variety and solo relief.
+1. **Fields on in every run** moved to the switch-on stage (`Docs/SwitchOn_Plan.md` section 7). For P3, only: the
+   pillbox's numbers on the full field, not the light one.
 2. **The hit share from humans, not the bot.** Use editor-operator's 10 human fields from P2, not `PillboxBot`, for
    `Pillbox.TargetHitShareBusyGunner`. Keep the rule that **a decent pilot alone beats AUTO plus a gunner**, and that
    a field is never free.
@@ -1598,15 +1590,14 @@ short:
 6. **EVA:** barrels with no pawn collision; the tether wrap round the collar and dome; a spacewalker standing on the
    dome while it turns.
 
-#### Open questions for Jake (only these three)
+#### Open questions for Jake (only these two)
 
-1. **Should every run have an asteroid field?** The game has never turned one on outside debug, but the sims, the
-   hazard pay and the pillbox all assume it. Default: yes, on every run type, from P3. The alternative is a field on
-   most runs (for example 3 in 4) and quiet runs in between.
-2. **The pillbox is a toy, not a saver:** 7,500 that pays back in 200+ runs on the starter field, bought because it's
+The "every run has a field" question moved to `Docs/SwitchOn_Plan.md` (question 1).
+
+1. **The pillbox is a toy, not a saver:** 7,500 that pays back in 200+ runs on the starter field, bought because it's
    fun. Is that what you want from the first big upgrade, or should it earn its keep (for example, Gibby's "pest
    control" pay per save, which Pillbox_Plan question 2 already asks)?
-3. **The rope ladder and the dangling boots** (Pillbox_Plan question 1): keep the joke, or a plain fold-down ladder?
+2. **The rope ladder and the dangling boots** (Pillbox_Plan question 1): keep the joke, or a plain fold-down ladder?
    Nothing in the build depends on the answer until the art pass.
 
 ## 13. Numbers and the sim
@@ -1738,7 +1729,8 @@ The catalogue must grow faster than a clean crew's bank, or money stops meaning 
 15. Padded Seats are x0.6 on seated mood losses (was x0.8); the tufted seat ships; the port's ring lamp is its own mesh
     with dark / green / red 2 Hz / two green winks; a TOTAL LOSS counts towards the Long Hose's 2 runs.
 16. The pillbox is three stages after R3: P1 the bubble as a lookout seat (with M1-M7 measured in the built game before
-    any gun number is trusted), P2 the gun, P3 the shop and the starter field on in real runs (none has one as built).
+    any gun number is trusted), P2 the gun, P3 the shop. (The starter field in real runs moved to the switch-on stage,
+    `Docs/SwitchOn_Plan.md`, before P1.)
 17. The pillbox reads `IsOwned(UPG_Pillbox)` from P1 (forced by `ttm.Upgrade.Force pillbox on`); no `bHasPillbox`
     template flag.
 18. The gunner's pawn stays in the cabin, its capsule shrunk into the hatch well; only the camera and pose go up, so
