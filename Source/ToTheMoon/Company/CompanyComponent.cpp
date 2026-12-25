@@ -16,6 +16,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
 #include "Net/UnrealNetwork.h"
 #include "Misc/ScopeExit.h"
 #include "TimerManager.h"
@@ -59,6 +60,11 @@ namespace TTMCompanyLocal
 		OutCredits = static_cast<int32>(FMath::Clamp<int64>(Value, -100000000, 100000000));
 		return true;
 	}
+
+	/** Stage 17 V4 [Claude, 2026-12-25]: stopping PIE mid-flight is routine in testing, so the abandoned-flight record
+	 *  is only written there (and in commandlets and -nullrhi test runs) when this is 1. */
+	TAutoConsoleVariable<int32> CVarCompanyAbandonedFlightInEditor(TEXT("ttm.Company.AbandonedFlightInEditor"), 0,
+		TEXT("1: PIE, editor worlds, commandlets and -nullrhi runs also write the abandoned-flight record (a packaged or standalone game always does)."));
 
 	FString CompanyMoney(int32 Amount)
 	{
@@ -296,6 +302,21 @@ FCompanyPendingFlight UCompanyComponent::BuildPendingFlight(const UObject* World
 	return Pending;
 }
 
+bool UCompanyComponent::IsAbandonedFlightBilled(const UObject* WorldContextObject)
+{
+	if (TTMCompanyLocal::CVarCompanyAbandonedFlightInEditor.GetValueOnGameThread() != 0)
+	{
+		return true;
+	}
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	if (!World || World->IsPlayInEditor() || World->WorldType == EWorldType::Editor || World->WorldType == EWorldType::EditorPreview)
+	{
+		return false;
+	}
+	// Headless test runs: commandlets, and -game -nullrhi processes
+	return !IsRunningCommandlet() && FApp::CanEverRender();
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Server: the run into the bank
 
@@ -332,7 +353,8 @@ void UCompanyComponent::UpdatePendingFlight(const TCHAR* Why)
 	{
 		return;
 	}
-	const FCompanyPendingFlight Pending = BuildPendingFlight(this);
+	// Not billed here (PIE, editor, test runs): no record, and one left over from the cvar is cleared
+	const FCompanyPendingFlight Pending = IsAbandonedFlightBilled(this) ? BuildPendingFlight(this) : FCompanyPendingFlight();
 	const FCompanyPendingFlight& Old = NetState.Company.PendingFlight;
 	if (Pending.bValid == Old.bValid && (!Pending.bValid || (Pending.Amount == Old.Amount && Pending.CrewNames == Old.CrewNames
 		&& Pending.ContractName == Old.ContractName && Pending.RunType == Old.RunType)))
@@ -603,7 +625,8 @@ void UCompanyComponent::GetDebugLines(TArray<FString>& OutLines) const
 	OutLines.Add(Pending.bValid
 		? FString::Printf(TEXT("Abandoned-flight bill if the host quits now: %s (%s, crew %s)"), *CompanyMoney(Pending.Amount), *Pending.ContractName,
 			*FString::Join(Pending.CrewNames, TEXT(", ")))
-		: FString(TEXT("Abandoned-flight bill: none (not in flight)")));
+		: (IsAbandonedFlightBilled(this) ? FString(TEXT("Abandoned-flight bill: none (not in flight)"))
+			: FString(TEXT("Abandoned-flight bill: off in PIE, editor and test worlds (ttm.Company.AbandonedFlightInEditor 1 turns it on)"))));
 #endif
 }
 

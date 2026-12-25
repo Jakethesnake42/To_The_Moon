@@ -1255,7 +1255,10 @@ company bank matches the bill; regression: a clean run still gets EXEMPLARY.
   flight: <contract> billed <n>. SEE ME. Bank <n>." Amount (`ComputeAbandonedFlightBill`): the ledger so far, the 4,500
   tow if in flight and not docked (not twice if already towed), `EstimateReturnedToSender`, and 400 a connected crew
   member. `CompanyStatus` prints it. [Claude, 25 Dec 2026] The statement is a notice and the bank change, not a results
-  card (there is no run to show one for).
+  card (there is no run to show one for). [Claude, 25 Dec 2026] Not in PIE, editor worlds, commandlets or -nullrhi test
+  runs (stopping PIE mid-flight is routine): there the record is not written, and a leftover one is cleared at the next
+  phase change, unless `ttm.Company.AbandonedFlightInEditor 1` (default 0; `ttm.VitalsTest` turns it on only for its
+  Cruise check). A packaged or standalone game always writes it.
 - Headless (`ttm.VitalsTest`, V4 cases, 130 checks pass): the TOTAL LOSS bill in flight (Lone Crew 500, three death
   lines, the last leaver's body line, all under Accidents and recovery; no bonus, hazard pay, pay or top-up); the
   abandoned-flight bill in Cruise (7,100 solo) and none in Boarding; the pending record through a save round trip (in

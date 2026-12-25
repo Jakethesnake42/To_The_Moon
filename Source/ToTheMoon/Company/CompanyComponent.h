@@ -77,6 +77,10 @@ public:
 	/** Server, stage 17 V4: the pending-flight record for this moment (bValid false before lift-off or from Payout on). */
 	static FCompanyPendingFlight BuildPendingFlight(const UObject* WorldContextObject);
 
+	/** Server, stage 17 V4: true when this world writes the pending-flight record. A packaged or standalone game always
+	 *  does; PIE, editor worlds, commandlets and -nullrhi runs only with ttm.Company.AbandonedFlightInEditor 1. */
+	static bool IsAbandonedFlightBilled(const UObject* WorldContextObject);
+
 	/** Lines for CompanyStatus (the company as this machine sees it). */
 	void GetDebugLines(TArray<FString>& OutLines) const;
 
@@ -119,7 +123,7 @@ private:
 	UFUNCTION()
 	void HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase);
 
-	/** Server: PendingFlight from BuildPendingFlight, saved when it changed. */
+	/** Server: PendingFlight from BuildPendingFlight (none where IsAbandonedFlightBilled is false), saved when it changed. */
 	void UpdatePendingFlight(const TCHAR* Why);
 
 	/** The run summary was built or rebuilt (or cleared). */

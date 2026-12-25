@@ -229,6 +229,13 @@ namespace TTMVitalsTestLocal
 				V3Body = PC->GetPawn();
 				Check(!Director->IsCrewLost() && !Records->IsLoneCrewPolicyUsed() && Records->GetCrewCount() >= 1,
 					FString::Printf(TEXT("V3: fresh mission: no crew lost, policy unused, crew %d"), Records->GetCrewCount()));
+				// V4: this -nullrhi run does not write the abandoned-flight record unless the cvar says so; on for the check in step 1
+				if (IConsoleVariable* InEditorVar = IConsoleManager::Get().FindConsoleVariable(TEXT("ttm.Company.AbandonedFlightInEditor")))
+				{
+					InEditorVar->Set(0, ECVF_SetByCode);
+					Check(!UCompanyComponent::IsAbandonedFlightBilled(W), TEXT("V4: no abandoned-flight record in a -nullrhi test world by default"));
+					InEditorVar->Set(1, ECVF_SetByCode);
+				}
 				Check(Director->JumpToPhase(EMissionPhase::Cruise), TEXT("V3: jump to Cruise (lift-off)"));
 				return 3.0f;
 			}
@@ -270,6 +277,11 @@ namespace TTMVitalsTestLocal
 					const UCompanyComponent* Company = UCompanyComponent::Get(W);
 					Check(!Company || Company->GetNetState().Slot == 0 || Company->GetNetState().Company.PendingFlight.bValid,
 						TEXT("V4: the company holds the pending-flight record in Cruise"));
+					// Off again: the next phase change, or Payout, clears the record from the save
+					if (IConsoleVariable* InEditorVar = IConsoleManager::Get().FindConsoleVariable(TEXT("ttm.Company.AbandonedFlightInEditor")))
+					{
+						InEditorVar->Set(0, ECVF_SetByCode);
+					}
 				}
 				return 0.5f;
 			}
@@ -503,6 +515,10 @@ namespace TTMVitalsTestLocal
 					FString::Printf(TEXT("V4: pad: %d crates on the manifest, %d not-delivered lines (%s)"), Summary ? Summary->Crates.Num() : -1, Undelivered, *PadLedger));
 				Check(Lone == 1, FString::Printf(TEXT("V4: the body's Lone Crew Policy line (500) is on this run (%d)"), Lone));
 				Check(GameMode->StartMission(EMissionRunType::Cargo), TEXT("V4: MissionStart after the pad TOTAL LOSS"));
+				if (const UCompanyComponent* EndCompany = UCompanyComponent::Get(W))
+				{
+					Check(!EndCompany->GetNetState().Company.PendingFlight.bValid, TEXT("V4: the test leaves no abandoned-flight record in the company save"));
+				}
 				UCrewVitalsComponent::SetGodMode(W, false);
 				return -1.0f;
 			}
