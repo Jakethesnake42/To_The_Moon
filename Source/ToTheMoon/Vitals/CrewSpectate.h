@@ -176,7 +176,9 @@ private:
 
 /**
  *  Stage 17 V3.4: the heckle ping's "!" marker ("Kit says: look!"), spawned by the server, seen by everyone for
- *  HeckleMarkerSeconds (its life span). Moves nothing. Drawn by the HUD (TTMCrewSpectate::DrawHeckleMarkers).
+ *  HeckleMarkerSeconds (its life span). Moves nothing. Drawn by the HUD (TTMCrewSpectate::DrawHeckleMarkers). V5: a Signal Blue
+ *  diamond (TTMVitalsFx::DrawHeckleDiamond) and SFX_HeckleBoop at it (3D, every machine, only when it is new: a late joiner
+ *  gets no boop).
  */
 UCLASS(NotBlueprintable)
 class TOTHEMOON_API AHecklePingMarker : public AActor
@@ -187,9 +189,17 @@ public:
 
 	AHecklePingMarker();
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void BeginPlay() override;
 
 	UPROPERTY(Replicated)
 	FString Label;
+
+	/** V5: the server time it was spawned and its life span (the diamond's pop-in, bob and fade on every machine). */
+	UPROPERTY(Replicated)
+	double SpawnServerTime = 0.0;
+
+	UPROPERTY(Replicated)
+	float LifeSeconds = 3.0f;
 };
 
 /**

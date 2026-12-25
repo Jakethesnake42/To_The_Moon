@@ -1102,7 +1102,25 @@ bool UCrewVitalsComponent::GetSuitTankPercent(const AActor* Character, float& Ou
 
 bool UCrewVitalsComponent::BuildVitalsRow(const APawn* Pawn, bool bSeatedPilot, FString& OutLine, bool& bOutRed, bool& bOutDim)
 {
+	TArray<FCrewVitalsRowSection> Sections;
+	if (!BuildVitalsRowSections(Pawn, bSeatedPilot, Sections, bOutRed, bOutDim))
+	{
+		return false;
+	}
+	TArray<FString> Texts;
+	for (const FCrewVitalsRowSection& Section : Sections)
+	{
+		Texts.Add(Section.Text);
+	}
+	OutLine = FString::Join(Texts, TEXT("  |  "));
+	return true;
+}
+
+bool UCrewVitalsComponent::BuildVitalsRowSections(const APawn* Pawn, bool bSeatedPilot, TArray<FCrewVitalsRowSection>& OutSections, bool& bOutRed,
+	bool& bOutDim)
+{
 	using namespace TTMCrewVitalsLocal;
+	OutSections.Reset();
 	const UCrewVitalsComponent* Vitals = Get(Pawn);
 	FCrewVitalsView View;
 	// V2: blacked out or dead, the dark screen or the banner instead
@@ -1116,21 +1134,28 @@ bool UCrewVitalsComponent::BuildVitalsRow(const APawn* Pawn, bool bSeatedPilot, 
 	bool bLowRed = false;
 	bool bSolidRed = false;
 	bool bDim = false;
-	TArray<FString> Sections;
+	TArray<FCrewVitalsRowSection>& Sections = OutSections;
+	auto AddSection = [&Sections](const FString& Text, ECrewVitalsRowIcon Icon, bool bAlarm)
+	{
+		FCrewVitalsRowSection& Section = Sections.AddDefaulted_GetRef();
+		Section.Text = Text;
+		Section.Icon = Icon;
+		Section.bAlarm = bAlarm;
+	};
 
 	const FString Cause = TTMShipAir::CauseText(View.Reading, View.bSuited);
 	const bool bBad = View.Reading.IsBad();
 	const bool bAirDraining = View.AirRate < 0.0f;
 	if (View.Air <= 0.0f && bBad)
 	{
-		Sections.Add(Cause.IsEmpty() ? FString(TEXT("AIR 0")) : FString::Printf(TEXT("AIR 0  |  %s"), *Cause));
+		AddSection(Cause.IsEmpty() ? FString(TEXT("AIR 0")) : FString::Printf(TEXT("AIR 0  |  %s"), *Cause), ECrewVitalsRowIcon::Air, true);
 		bSolidRed = true;
 	}
 	else if (bAirDraining)
 	{
 		// Tank empty, or unsuited in bad air: the seconds until Air is 0 at the current rate, red
 		const float Seconds = View.Air / FMath::Max(-View.AirRate, 0.001f);
-		Sections.Add(FString::Printf(TEXT("AIR %s  |  %s"), *CrewVitalsClock(Seconds), *Cause));
+		AddSection(FString::Printf(TEXT("AIR %s  |  %s"), *CrewVitalsClock(Seconds), *Cause), ECrewVitalsRowIcon::Air, true);
 		bSolidRed = View.Air < T.LowVitalBelow ? false : true;
 		bLowRed = View.Air < T.LowVitalBelow;
 	}
@@ -1139,8 +1164,8 @@ bool UCrewVitalsComponent::BuildVitalsRow(const APawn* Pawn, bool bSeatedPilot, 
 		// The tank is empty but you breathe ship air: Air getting back to full, then nothing (the locker prompt says refill)
 		if (View.Air < CrewVitalsFullBelow)
 		{
-			Sections.Add(FString::Printf(TEXT("AIR %d"), FMath::FloorToInt(View.Air)));
 			bLowRed = View.Air < T.LowVitalBelow;
+			AddSection(FString::Printf(TEXT("AIR %d"), FMath::FloorToInt(View.Air)), ECrewVitalsRowIcon::Air, bLowRed);
 		}
 	}
 	else if (View.bSuited)
@@ -1148,35 +1173,39 @@ bool UCrewVitalsComponent::BuildVitalsRow(const APawn* Pawn, bool bSeatedPilot, 
 		// The tank's time left at the nominal rate; counting down with the cause while it feeds you
 		const float Seconds = View.SuitTank / FMath::Max(T.GetSuitTankDrainPerSecond(), 0.001f);
 		const bool bFeeding = View.TankRate < 0.0f;
-		Sections.Add(bFeeding && !Cause.IsEmpty() ? FString::Printf(TEXT("AIR %s  |  %s"), *CrewVitalsClock(Seconds), *Cause)
-			: FString::Printf(TEXT("AIR %s"), *CrewVitalsClock(Seconds)));
 		bLowRed = bFeeding && View.SuitTank < T.LowTankBelowPercent;
+		AddSection(bFeeding && !Cause.IsEmpty() ? FString::Printf(TEXT("AIR %s  |  %s"), *CrewVitalsClock(Seconds), *Cause)
+			: FString::Printf(TEXT("AIR %s"), *CrewVitalsClock(Seconds)), ECrewVitalsRowIcon::Air, bLowRed);
 		bDim = !bFeeding;
 	}
 	else if (View.Air < CrewVitalsFullBelow)
 	{
 		// Unsuited, getting your breath back (or holding it where nothing drains now)
-		Sections.Add(FString::Printf(TEXT("AIR %d"), FMath::FloorToInt(View.Air)));
 		bLowRed = View.Air < T.LowVitalBelow;
+		AddSection(FString::Printf(TEXT("AIR %d"), FMath::FloorToInt(View.Air)), ECrewVitalsRowIcon::Air, bLowRed);
 	}
 	if (View.Warmth < CrewVitalsFullBelow)
 	{
-		Sections.Add(FString::Printf(TEXT("COLD %d"), FMath::FloorToInt(View.Warmth)));
-		bLowRed = bLowRed || View.Warmth < T.LowVitalBelow;
+		const bool bColdAlarm = View.Warmth < T.LowVitalBelow;
+		AddSection(FString::Printf(TEXT("COLD %d"), FMath::FloorToInt(View.Warmth)), ECrewVitalsRowIcon::Cold, bColdAlarm);
+		bLowRed = bLowRed || bColdAlarm;
 		bSolidRed = bSolidRed || View.Warmth <= 0.0f;
 		bDim = false;
 	}
 	if (View.Health < CrewVitalsFullBelow)
 	{
-		Sections.Add(FString::Printf(TEXT("HURT %d"), FMath::FloorToInt(View.Health)));
-		bLowRed = bLowRed || View.Health < T.LowVitalBelow;
+		const bool bHurtAlarm = View.Health < T.LowVitalBelow;
+		AddSection(FString::Printf(TEXT("HURT %d"), FMath::FloorToInt(View.Health)), ECrewVitalsRowIcon::Hurt, bHurtAlarm);
+		bLowRed = bLowRed || bHurtAlarm;
 		bSolidRed = bSolidRed || View.Health <= 0.0f;
 		bDim = false;
 	}
 	// V2.3: WOOZY in front while waking and woozy
 	if (Vitals->GetWakePhase() != ECrewWakePhase::None)
 	{
-		Sections.Insert(TEXT("WOOZY"), 0);
+		FCrewVitalsRowSection Woozy;
+		Woozy.Text = TEXT("WOOZY");
+		Sections.Insert(Woozy, 0);
 		bDim = false;
 	}
 	if (Sections.Num() == 0)
@@ -1186,9 +1215,9 @@ bool UCrewVitalsComponent::BuildVitalsRow(const APawn* Pawn, bool bSeatedPilot, 
 	// The seated pilot: only while something drains or isn't full (a full tank's "AIR 4:00" stays off the pilot's view)
 	if (bSeatedPilot && bDim)
 	{
+		OutSections.Reset();
 		return false;
 	}
-	OutLine = FString::Join(Sections, TEXT("  |  "));
 	bOutRed = bSolidRed || (bLowRed && bBlinkOn);
 	bOutDim = bDim && !bOutRed;
 	return true;

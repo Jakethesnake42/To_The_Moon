@@ -15,6 +15,7 @@
 #include "Physics/PeoplePullTypes.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Vitals/CrewVitalsComponent.h"
+#include "Vitals/ShipAir.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -181,6 +182,9 @@ namespace TTMOutsideStateLocal
 	// (/Game/Art/FirstPlayable/Meshes, cooked), else placeholders: engine basic shapes (/Engine/BasicShapes, cooked) in kit
 	// materials (/Game/Art/FirstPlayable/Materials, cooked).
 	const TCHAR* const OutsideBubbleKitMesh = TEXT("SM_Float_Bubble");
+	/** Stage 17 V5 (Docs/Art/Brief_Stage17V5_Vitals.md 4c): the crew economy hood, shown instead of the bubble for crew
+	 *  with TTMShipAir::HasEconomyHood; passengers keep the bubble. Missing: the crew get the bubble as before. */
+	const TCHAR* const OutsideCrewHoodKitMesh = TEXT("SM_Float_Hood_Crew");
 	const TCHAR* const OutsideRingStageKitMeshes[] = { TEXT("SM_FloatRing_Full"), TEXT("SM_FloatRing_Half"), TEXT("SM_FloatRing_Low"), TEXT("SM_FloatRing_Flat") };
 	const TCHAR* const OutsideWhipKitMesh = TEXT("SM_FloatRing_Whip");
 	const TCHAR* const OutsideBeaconOffKitMesh = TEXT("SM_Suit_Beacon_Off");
@@ -1452,7 +1456,9 @@ void UOutsideStateComponent::UpdateFloatVisuals()
 		const bool bRingSocket = Body && Body->DoesSocketExist(OutsideFloatRingSocket);
 
 		// The bubble (owner-no-see: the wearer's own view stays clear; they do see their ring when they look down)
-		UStaticMesh* BubbleKit = TTMEva::LoadEvaArt(OutsideBubbleKitMesh);
+		const bool bCrewHood = TTMCrewBody::IsCrewPawn(Character) && TTMShipAir::HasEconomyHood(NetState.bFloatRing, GetCause());
+		UStaticMesh* HoodKit = bCrewHood ? TTMEva::LoadEvaArt(OutsideCrewHoodKitMesh) : nullptr;
+		UStaticMesh* BubbleKit = HoodKit ? HoodKit : TTMEva::LoadEvaArt(OutsideBubbleKitMesh);
 		UStaticMesh* Bubble = BubbleKit ? BubbleKit : OutsideLoadIfPresent<UStaticMesh>(OutsideSpherePath);
 		const FTransform BubbleFallback(FRotator::ZeroRotator, FVector(0.0f, 0.0f, HalfHeight - OutsideHelmetBelowTopCm),
 			BubbleKit ? FVector::OneVector : FVector(OutsideHelmetDiameterCm / 100.0f));

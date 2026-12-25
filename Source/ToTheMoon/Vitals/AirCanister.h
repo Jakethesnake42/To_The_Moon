@@ -9,6 +9,7 @@
 #include "AirCanister.generated.h"
 
 class UTextRenderComponent;
+class UAudioComponent;
 class APlayerController;
 
 /**
@@ -61,25 +62,56 @@ public:
 	virtual void OnUseStopped(APlayerController* User, bool bCompleted) override;
 	virtual void OnUseCompleted(APlayerController* User) override;
 
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
 protected:
 
 	virtual void OnChargeChanged() override;
+	virtual void OnToolArtApplied() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
-	/** "EMPTY", shown on an empty canister. */
+	/** "EMPTY", shown on an empty canister (the placeholder's tag; the art's is EmptyTagMesh). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Air Canister")
 	TObjectPtr<UTextRenderComponent> EmptyTag;
 
-	/** The red cap on top (placeholder). */
+	/** The red cap on top (placeholder; hidden with the art). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Air Canister")
 	TObjectPtr<UStaticMeshComponent> Cap;
+
+	/** V5 (Docs/Art/Brief_Stage17V5_Vitals.md 4d): SM_AirCanister_EmptyTag at the art's Tag socket while empty. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Air Canister")
+	TObjectPtr<UStaticMeshComponent> EmptyTagMesh;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Air Canister|Art")
+	TSoftObjectPtr<UStaticMesh> EmptyTagArt;
+
+	/** V5: the 2 s hold is running (server sets it; every machine hears the hiss loop at the canister, 3D). */
+	UPROPERTY(ReplicatedUsing = OnRep_GivingAir)
+	bool bGivingAir = false;
+
+	UFUNCTION()
+	void OnRep_GivingAir();
 
 private:
 
 	/** Why User can't give air to what they aim at now (empty when they can). */
 	FText GetRefusalFor(const APlayerController* User, ACharacter* Crew, AActor* Passenger) const;
 
+	/** Server: the hold starts or stops (the hiss). */
+	void SetGivingAir(bool bOn);
+
+	/** Every machine: the hiss loop on while bGivingAir. */
+	void UpdateHissLoop();
+
 	/** Server: the crewmate the running hold is for. */
 	TWeakObjectPtr<ACharacter> ServerGiveTarget;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> HissAudio;
+
+	/** Every machine: the charge last seen, so only a live full-to-empty pops (a change before BeginPlay is a late
+	 *  joiner's first read and stays quiet). */
+	float LastSeenCharge = 1.0f;
 };
 
 /**

@@ -3,6 +3,7 @@
 
 #include "ToTheMoonCameraManager.h"
 #include "Vitals/CrewSpectate.h"
+#include "Vitals/VitalsFx.h"
 #include "Flight/ShipNavComponent.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "GameFramework/Character.h"
@@ -71,6 +72,13 @@ void AToTheMoonCameraManager::UpdateViewTarget(FTViewTarget& OutVT, float DeltaT
 	if (FMath::Abs(FeltRollDeg) > 0.01f)
 	{
 		OutVT.POV.Rotation.Roll += FeltRollDeg;
+	}
+
+	// Stage 17 V5: the woozy roll, plus or minus 2 deg at 0.5 Hz (local, cosmetic; off under reduced motion)
+	const float WoozyRoll = TTMVitalsFx::GetWoozyRollDeg(PCOwner);
+	if (WoozyRoll != 0.0f)
+	{
+		OutVT.POV.Rotation.Roll += WoozyRoll;
 	}
 
 	// Stage 17 V3: a spectator's EYES / SHOULDER / ship cam / remains view (local)

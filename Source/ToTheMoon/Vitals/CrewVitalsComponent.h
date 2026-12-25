@@ -12,6 +12,23 @@
 class APawn;
 class APlayerController;
 
+/** Stage 17 V5: one section of the vitals row and its glyph (Docs/Art/Brief_Stage17V5_Vitals.md section 3). */
+enum class ECrewVitalsRowIcon : uint8
+{
+	None,
+	Air,
+	Cold,
+	Hurt
+};
+
+struct FCrewVitalsRowSection
+{
+	FString Text;
+	ECrewVitalsRowIcon Icon = ECrewVitalsRowIcon::None;
+	/** Low or at 0 (red; blinking or solid): the row draws a Hazard Red triangle in front (never colour alone). */
+	bool bAlarm = false;
+};
+
 /**
  *  Stage 17 V1 (Docs/Vitals_Plan.md "V1: vitals, air and the HUD row"): a crew member's Air, Warmth, Health and suit air
  *  tank. On AToTheMoonCharacter (crew only, never passengers).
@@ -100,6 +117,9 @@ public:
 	 *  "AIR 2:41  |  hold vented  |  COLD 55  |  HURT 80". False when hidden (unsuited, everything full, good air).
 	 *  bOutRed: low (blinking at 2 Hz) or at 0 (solid); bOutDim: suited and nothing draining. */
 	static bool BuildVitalsRow(const APawn* Pawn, bool bSeatedPilot, FString& OutLine, bool& bOutRed, bool& bOutDim);
+
+	/** V5: the same row by section (joined with "  |  " it is OutLine above), each with its glyph and alarm flag. */
+	static bool BuildVitalsRowSections(const APawn* Pawn, bool bSeatedPilot, TArray<FCrewVitalsRowSection>& OutSections, bool& bOutRed, bool& bOutDim);
 
 	/** "Vitals: Air 64 (-3.3/s, outside, ring) | Warmth 90 | Health 100 | tank 41% | Fine" (debug). */
 	FString DescribeForDebug() const;
