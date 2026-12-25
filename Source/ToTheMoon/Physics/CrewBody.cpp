@@ -27,6 +27,10 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/BodyInstance.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "Engine/SkeletalMesh.h"
+#include "ReferenceSkeleton.h"
+#include "Camera/CameraComponent.h"
 #include "Engine/World.h"
 #include "CollisionQueryParams.h"
 #include "Serialization/Archive.h"
@@ -63,6 +67,32 @@ namespace TTMCrewBodyLocal
 	constexpr float TTMCrewBodyLeashWakeOffsetCm = 8.0f;
 	/** The leash's acceleration cap (cm/s^2): a big jump is a snap, not a launch. */
 	constexpr float TTMCrewBodyLeashMaxAccel = 6000.0f;
+
+	/** A bone's reference-pose transform in component space (identity when the mesh or bone is missing). */
+	FTransform TTMCrewBodyRefBoneCS(const USkeletalMeshComponent* Mesh, FName Bone)
+	{
+		const USkeletalMesh* Asset = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
+		if (!Asset)
+		{
+			return FTransform::Identity;
+		}
+		const FReferenceSkeleton& Ref = Asset->GetRefSkeleton();
+		int32 Index = Ref.FindBoneIndex(Bone);
+		FTransform T = FTransform::Identity;
+		int32 Guard = 0;
+		while (Index != INDEX_NONE && Index < Ref.GetRefBonePose().Num() && ++Guard < 256)
+		{
+			T = T * Ref.GetRefBonePose()[Index];
+			Index = Ref.GetParentIndex(Index);
+		}
+		return T;
+	}
+
+	float TTMCrewBodySmoothStep(float X)
+	{
+		X = FMath::Clamp(X, 0.0f, 1.0f);
+		return X * X * (3.0f - 2.0f * X);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -833,9 +863,16 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 			bCrewLeashTargetValid = false;
 			bCrewLeashResting = false;
 			CrewLeashStillSeconds = 0.0f;
+			CrewLeashTargetStillSeconds = 0.0f;
+			bCrewCarryPose = false;
+			CrewLiftBlendLeft = 0.0f;
+			bCrewCarryLimbsLoose = false;
 			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on (%d bodies)."), *GetNameSafe(CharacterOwner), Mesh->Bodies.Num());
 		}
-		Mesh->SetAllBodiesPhysicsBlendWeight(1.0f);
+		if (!bCrewCarryPose)
+		{
+			Mesh->SetAllBodiesPhysicsBlendWeight(1.0f);
+		}
 		bCrewRagdollOn = true;
 		CrewRagdollBlendOut = 0.0f;
 	}
@@ -853,6 +890,7 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	{
 		return;
 	}
+	float CameraWeight = 1.0f;
 	if (CrewRagdollBlendOut > 0.0f)
 	{
 		CrewRagdollBlendOut -= DeltaTime;
@@ -871,10 +909,29 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 			Mesh->SetRelativeTransform(CrewSavedMeshRelative, false, nullptr, ETeleportType::TeleportPhysics);
 			bCrewRagdollOn = false;
 			CrewRagdollBlendOut = 0.0f;
+			bCrewCarryPose = false;
+			CrewLiftBlendLeft = 0.0f;
+			bCrewCarryLimbsLoose = false;
+			ReleaseCrewCamera();
 			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll off."), *GetNameSafe(CharacterOwner));
 			return;
 		}
-		Mesh->SetAllBodiesPhysicsBlendWeight(Weight);
+		if (bCrewCarryPose)
+		{
+			// Waking on a shoulder: only the dangling limbs blend back
+			for (const FName& Limb : CrewCarryLimbBones)
+			{
+				if (Mesh->GetBodyInstance(Limb))
+				{
+					Mesh->SetAllBodiesBelowPhysicsBlendWeight(Limb, Weight);
+				}
+			}
+		}
+		else
+		{
+			Mesh->SetAllBodiesPhysicsBlendWeight(Weight);
+		}
+		CameraWeight = Weight;
 	}
 
 	// Zero-g outside: no gravity on the limbs
@@ -885,7 +942,22 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 		Mesh->SetEnableGravity(bGravity);
 	}
 
-	// The leash: the pelvis follows the capsule (lying: near its bottom; carried or floating: its centre)
+	// The owner's camera: off the head bone, inside the capsule
+	UpdateCrewCamera(CameraWeight);
+
+	// Carried: posed over the shoulder, the limbs dangling (no leash). Not switched while blending out (waking)
+	const bool bCarried = GetCrewCarrier() != nullptr;
+	if (bCarried != bCrewCarryPose && CrewRagdollBlendOut <= 0.0f)
+	{
+		SetCrewCarryPose(bCarried);
+	}
+	if (bCrewCarryPose)
+	{
+		TickCrewCarryPose(DeltaTime);
+		return;
+	}
+
+	// The leash: the pelvis follows the capsule (lying: near its bottom; floating: its centre)
 	FBodyInstance* Pelvis = Mesh->GetBodyInstance(RagdollLeashBone);
 	if (!Pelvis || !Pelvis->IsInstanceSimulatingPhysics())
 	{
@@ -906,6 +978,7 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	// or the pelvis knocked off its rest spot wakes it.
 	using namespace TTMCrewBodyLocal;
 	const bool bTargetStill = TargetVelocity.SizeSquared() < FMath::Square(TTMCrewBodyLeashStillTargetCmS);
+	CrewLeashTargetStillSeconds = bTargetStill ? CrewLeashTargetStillSeconds + DeltaTime : 0.0f;
 	if (bCrewLeashResting)
 	{
 		if (bTargetStill && FVector::DistSquared(Offset, CrewLeashRestOffset) < FMath::Square(TTMCrewBodyLeashWakeOffsetCm))
@@ -931,6 +1004,28 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	{
 		CrewLeashStillSeconds = 0.0f;
 	}
+	if (CrewLeashTargetStillSeconds >= RagdollForceSleepSeconds)
+	{
+		// Lying against something (luggage, a wall) the pelvis may never come to rest on the leash: the capsule has been
+		// still long enough, so if no bone is flying about, sleep anyway (it stays asleep until the capsule moves)
+		float MaxBoneSpeed = 0.0f;
+		for (const FBodyInstance* Body : Mesh->Bodies)
+		{
+			if (Body && Body->IsValidBodyInstance() && Body->IsInstanceSimulatingPhysics())
+			{
+				MaxBoneSpeed = FMath::Max(MaxBoneSpeed, static_cast<float>(Body->GetUnrealWorldVelocity().Size()));
+			}
+		}
+		if (MaxBoneSpeed <= RagdollForceSleepMaxBoneCmS)
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll forced to sleep (capsule still %.1f s, fastest bone %.0f cm/s, pelvis %.0f cm off its spot)."),
+				*GetNameSafe(CharacterOwner), CrewLeashTargetStillSeconds, MaxBoneSpeed, Offset.Size());
+			bCrewLeashResting = true;
+			CrewLeashRestOffset = Offset;
+			Mesh->PutAllRigidBodiesToSleep();
+			return;
+		}
+	}
 
 	if (Offset.SizeSquared() > FMath::Square(RagdollSnapDistanceCm))
 	{
@@ -951,4 +1046,196 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	const float C = 2.0f * RagdollLeashDampingRatio * FMath::Sqrt(K);
 	const FVector Accel = (Offset * K + (TargetVelocity - Pelvis->GetUnrealWorldVelocity()) * C).GetClampedToMaxSize(TTMCrewBodyLocal::TTMCrewBodyLeashMaxAccel);
 	Pelvis->AddForce(Accel, true, true);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Every machine: the carried pose, and the owner's camera while limp
+
+void UToTheMoonCharacterMovementComponent::SetCrewCarryPose(bool bOn)
+{
+	using namespace TTMCrewBodyLocal;
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	if (!Mesh || bOn == bCrewCarryPose)
+	{
+		return;
+	}
+	bCrewCarryPose = bOn;
+	bCrewLeashTargetValid = false;
+	bCrewLeashResting = false;
+	CrewLeashStillSeconds = 0.0f;
+	CrewLeashTargetStillSeconds = 0.0f;
+	if (bOn)
+	{
+		// The lift: the mesh goes to the shoulder pose (the pelvis at the carried capsule's centre) at once, and the bones
+		// blend from where the ragdoll lies to that pose over CrewLiftBlendSeconds (the physics blend weight 1 -> 0)
+		const FTransform PelvisCS = TTMCrewBodyRefBoneCS(Mesh, RagdollLeashBone);
+		const FQuat Rot = CrewSavedMeshRelative.GetRotation();
+		const FVector Scale = CrewSavedMeshRelative.GetScale3D();
+		CrewCarryMeshRelative = FTransform(Rot, CrewCarryPoseOffset - Rot.RotateVector(Scale * PelvisCS.GetLocation()), Scale);
+		Mesh->bBlendPhysics = false;
+		Mesh->SetRelativeTransform(CrewCarryMeshRelative, false, nullptr, ETeleportType::TeleportPhysics);
+		CrewLiftBlendLeft = FMath::Max(CrewLiftBlendSeconds, 0.0f);
+		bCrewCarryLimbsLoose = false;
+		if (CrewLiftBlendLeft <= 0.0f)
+		{
+			Mesh->SetAllBodiesSimulatePhysics(false);
+			Mesh->SetAllBodiesPhysicsBlendWeight(0.0f);
+		}
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s carried pose on (lift blend %.2f s)."), *GetNameSafe(CharacterOwner), CrewLiftBlendLeft);
+	}
+	else
+	{
+		// Off the shoulder, still limp: the whole ragdoll again, from the pose it is in (it drops to where the capsule is)
+		Mesh->SetAllBodiesSimulatePhysics(true);
+		Mesh->bBlendPhysics = true;
+		Mesh->SetAllBodiesPhysicsBlendWeight(1.0f);
+		Mesh->SetEnableGravity(bCrewRagdollGravity);
+		Mesh->WakeAllRigidBodies();
+		Mesh->SetAllPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(600.0f));
+		Mesh->SetRelativeTransform(CrewSavedMeshRelative, false, nullptr, ETeleportType::None);
+		CrewLiftBlendLeft = 0.0f;
+		bCrewCarryLimbsLoose = false;
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s carried pose off."), *GetNameSafe(CharacterOwner));
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::TickCrewCarryPose(float DeltaTime)
+{
+	using namespace TTMCrewBodyLocal;
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	// The crouch's mesh offset (uncrouching on the shoulder, bIsCrouched on other machines) must not move the pose
+	if (!Mesh->GetRelativeTransform().Equals(CrewCarryMeshRelative, 0.1f))
+	{
+		Mesh->SetRelativeTransform(CrewCarryMeshRelative, false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	if (CrewLiftBlendLeft > 0.0f)
+	{
+		CrewLiftBlendLeft -= DeltaTime;
+		if (CrewLiftBlendLeft > 0.0f)
+		{
+			Mesh->SetAllBodiesPhysicsBlendWeight(TTMCrewBodySmoothStep(CrewLiftBlendLeft / FMath::Max(CrewLiftBlendSeconds, 0.01f)));
+			return;
+		}
+		// On the shoulder: every bone follows the pose (kinematic) this frame; the limbs go loose on the next
+		CrewLiftBlendLeft = 0.0f;
+		Mesh->SetAllBodiesSimulatePhysics(false);
+		Mesh->SetAllBodiesPhysicsBlendWeight(0.0f);
+		return;
+	}
+	if (bCrewCarryLimbsLoose)
+	{
+		return;
+	}
+	bCrewCarryLimbsLoose = true;
+	const ACharacter* Carrier = GetCrewCarrier();
+	const FVector CarrierVelocity = Carrier ? Carrier->GetVelocity() : FVector::ZeroVector;
+	int32 Loose = 0;
+	for (const FName& Limb : CrewCarryLimbBones)
+	{
+		if (!Mesh->GetBodyInstance(Limb))
+		{
+			continue;
+		}
+		// Start the limb where the pose has it (its bodies may still be where the ragdoll lay), then let it dangle
+		for (FBodyInstance* Body : Mesh->Bodies)
+		{
+			const FName BoneName = Body && Body->BodySetup.IsValid() ? Body->BodySetup->BoneName : NAME_None;
+			if (BoneName == NAME_None || (BoneName != Limb && !Mesh->BoneIsChildOf(BoneName, Limb)))
+			{
+				continue;
+			}
+			const int32 BoneIndex = Mesh->GetBoneIndex(BoneName);
+			if (BoneIndex != INDEX_NONE && Body->IsValidBodyInstance())
+			{
+				Body->SetBodyTransform(Mesh->GetBoneTransform(BoneIndex), ETeleportType::TeleportPhysics);
+			}
+		}
+		Mesh->SetAllBodiesBelowSimulatePhysics(Limb, true, true);
+		Mesh->SetAllBodiesBelowPhysicsBlendWeight(Limb, 1.0f, false, true);
+		for (FBodyInstance* Body : Mesh->Bodies)
+		{
+			const FName BoneName = Body && Body->BodySetup.IsValid() ? Body->BodySetup->BoneName : NAME_None;
+			if (BoneName != NAME_None && (BoneName == Limb || Mesh->BoneIsChildOf(BoneName, Limb)) && Body->IsInstanceSimulatingPhysics())
+			{
+				Body->SetLinearVelocity(CarrierVelocity, false);
+				++Loose;
+			}
+		}
+	}
+	Mesh->SetEnableGravity(bCrewRagdollGravity);
+	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s on the shoulder, %d limb bodies dangling."), *GetNameSafe(CharacterOwner), Loose);
+}
+
+void UToTheMoonCharacterMovementComponent::UpdateCrewCamera(float RagdollWeight)
+{
+	if (!CharacterOwner || !CharacterOwner->IsLocallyControlled())
+	{
+		ReleaseCrewCamera();
+		return;
+	}
+	UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	UCameraComponent* Camera = CrewCamera.IsValid() ? Cast<UCameraComponent>(CrewCamera.Get()) : CharacterOwner->FindComponentByClass<UCameraComponent>();
+	if (!Capsule || !Camera)
+	{
+		return;
+	}
+	if (!CrewCamera.IsValid())
+	{
+		// Off the head bone (it rides the ragdoll's head into the floor otherwise), onto the capsule
+		CrewCamera = Camera;
+		CrewCameraParent = Camera->GetAttachParent();
+		CrewCameraSocket = Camera->GetAttachSocketName();
+		CrewCameraRelative = Camera->GetRelativeTransform();
+		Camera->AttachToComponent(Capsule, FAttachmentTransformRules::KeepWorldTransform);
+	}
+	// Where it would be on the head now
+	FVector OnHead = Camera->GetComponentLocation();
+	if (const USceneComponent* Parent = CrewCameraParent.Get())
+	{
+		OnHead = (CrewCameraRelative * Parent->GetSocketTransform(CrewCameraSocket)).GetLocation();
+	}
+	// Inside the capsule (its skin less the margin), so never in the floor or a wall the capsule is clear of
+	const FVector Centre = Capsule->GetComponentLocation();
+	const FVector Up = Capsule->GetUpVector();
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	const float Inner = FMath::Max(Radius - LimpCameraCapsuleMarginCm, 1.0f);
+	const float Segment = FMath::Max(HalfHeight - Radius, 0.0f);
+	const float Along = FMath::Clamp(static_cast<float>(FVector::DotProduct(OnHead - Centre, Up)), -Segment, Segment);
+	const FVector AxisPoint = Centre + Up * Along;
+	FVector Held = AxisPoint + (OnHead - AxisPoint).GetClampedToMaxSize(Inner);
+	if (GetCrewCarrier() == nullptr && bCrewRagdollGravity)
+	{
+		// Lying: not lower than this above the capsule bottom (the near plane stays off the floor)
+		const FVector Rise = -GetGravityDirection();
+		const float Bottom = static_cast<float>(FVector::DotProduct(Centre, Rise)) - HalfHeight;
+		const float Lowest = FMath::Min(Bottom + LimpCameraMinHeightCm, Bottom + HalfHeight + Inner);
+		const float Height = static_cast<float>(FVector::DotProduct(Held, Rise));
+		if (Height < Lowest)
+		{
+			Held += Rise * (Lowest - Height);
+		}
+	}
+	Camera->SetWorldLocation(FMath::Lerp(OnHead, Held, FMath::Clamp(RagdollWeight, 0.0f, 1.0f)));
+}
+
+void UToTheMoonCharacterMovementComponent::ReleaseCrewCamera()
+{
+	USceneComponent* Camera = CrewCamera.Get();
+	if (!Camera)
+	{
+		CrewCamera.Reset();
+		return;
+	}
+	if (USceneComponent* Parent = CrewCameraParent.Get())
+	{
+		Camera->AttachToComponent(Parent, FAttachmentTransformRules::KeepRelativeTransform, CrewCameraSocket);
+	}
+	Camera->SetRelativeTransform(CrewCameraRelative);
+	CrewCamera.Reset();
+	CrewCameraParent.Reset();
 }

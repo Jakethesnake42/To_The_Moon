@@ -61,6 +61,8 @@ public:
 	/** Stage 17 V2: TTMCrewMoveBit (input locked, limp) and the woozy factor (1/255, 255 = normal) of the move. */
 	uint8 CrewBits = 0;
 	uint8 CrewWoozyQ = 255;
+	/** V2: how long the body had been limp when the move started (s; the blackout stop window), for replays. */
+	float CrewLimpSeconds = 0.f;
 
 	virtual void Clear() override;
 	virtual void SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
@@ -446,6 +448,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body", meta=(ClampMin="0", ClampMax="1"))
 	float LimpFrictionScale = 0.25f;
 
+	/** The blackout stop: for this long (s) after the move goes limp the body brakes at LimpStopDecelerationCmS2 with full
+	 *  friction (a walker at 600 cm/s stops in about 30 cm), then slides loose. Shove slides (jolts) are not affected. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body", meta=(ClampMin="0"))
+	float LimpStopSeconds = 0.35f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body", meta=(ClampMin="0"))
+	float LimpStopDecelerationCmS2 = 6000.f;
+
 	/** Limp inside: a ship jolt (launch shake, docking brake, clunk, hits) shoves the body at the passengers' standing knock
 	 *  slide x this (UPassengerPhysics::GetSuggestedReactionVelocity), capped at LimpJoltMaxSpeedCmS. 0 = no jolts. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body", meta=(ClampMin="0", ClampMax="3"))
@@ -498,6 +508,37 @@ public:
 	/** The pelvis bone the leash pulls (the Manny skeleton's). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll")
 	FName RagdollLeashBone = TEXT("pelvis");
+
+	/** Lying still against something (luggage, a wall) the leash may never settle: once the capsule has been still this
+	 *  long (s) and no bone moves faster than RagdollForceSleepMaxBoneCmS, the ragdoll is put to sleep anyway. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0.5"))
+	float RagdollForceSleepSeconds = 2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollForceSleepMaxBoneCmS = 100.f;
+
+	/** Carried: the body is posed over the shoulder (the torso and head follow the carried capsule, the pelvis at its centre
+	 *  plus CrewCarryPoseOffset, capsule space cm); only the limbs under these bones dangle as ragdoll. The lift and the
+	 *  set-down blend over CrewLiftBlendSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry")
+	TArray<FName> CrewCarryLimbBones = { TEXT("upperarm_l"), TEXT("upperarm_r"), TEXT("thigh_l"), TEXT("thigh_r") };
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry")
+	FVector CrewCarryPoseOffset = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry", meta=(ClampMin="0"))
+	float CrewLiftBlendSeconds = 0.3f;
+
+	/** The owner's camera while the ragdoll is on: it leaves the head bone and stays inside the capsule (this far in from
+	 *  its skin, cm), at least LimpCameraMinHeightCm above the capsule bottom when lying; back on the head on waking. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float LimpCameraCapsuleMarginCm = 12.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float LimpCameraMinHeightCm = 25.f;
+
+	/** Any side, for tests: the ragdoll's carried pose is on (the torso posed on the shoulder). */
+	bool IsCrewCarryPoseOn() const { return bCrewCarryPose; }
 
 	/** Owner and server: the jets' push now (world cm/s^2, thrust and hold braking) and the thrust spool 0..1. */
 	FVector GetEvaJetPushNow() const { return EvaJetPushNow; }
@@ -641,6 +682,8 @@ public:
 	/** Stage 17 V2: the crew body bits (TTMCrewMoveBit) and woozy factor (1/255) of the move being simulated. */
 	uint8 CrewMoveBits = 0;
 	uint8 CrewMoveWoozyQ = 255;
+	/** The time this move has been limp (s, 0 when not limp): the blackout stop window. Part of the saved move. */
+	float CrewLimpMoveSeconds = 0.f;
 	bool IsCrewMoveLocked() const;
 	float GetCrewMoveWoozy() const { return static_cast<float>(FMath::Max<uint8>(CrewMoveWoozyQ, 1)) / 255.f; }
 
@@ -1251,6 +1294,24 @@ private:
 	float CrewLeashStillSeconds = 0.f;
 	FVector CrewLeashRestOffset = FVector::ZeroVector;
 	bool bCrewRagdollWarned = false;
+	/** The capsule still this long (s): the forced sleep's clock. */
+	float CrewLeashTargetStillSeconds = 0.f;
+	/** Carried pose: on, the lift (or set-down) blend left (s) and the mesh's world transform it blends from, the mesh's
+	 *  relative transform on the carried capsule, and the limbs switched to ragdoll after the lift. */
+	bool bCrewCarryPose = false;
+	float CrewLiftBlendLeft = 0.f;
+	FTransform CrewLiftFromMesh = FTransform::Identity;
+	FTransform CrewCarryMeshRelative = FTransform::Identity;
+	bool bCrewCarryLimbsLoose = false;
+	/** The owner's camera, held off the head bone while the ragdoll is on: where it was attached, to put it back. */
+	TWeakObjectPtr<USceneComponent> CrewCamera;
+	TWeakObjectPtr<USceneComponent> CrewCameraParent;
+	FName CrewCameraSocket = NAME_None;
+	FTransform CrewCameraRelative = FTransform::Identity;
+	void SetCrewCarryPose(bool bOn);
+	void TickCrewCarryPose(float DeltaTime);
+	void UpdateCrewCamera(float RagdollWeight);
+	void ReleaseCrewCamera();
 	/** Last seen (to log transitions once per machine). */
 	uint8 CrewLastSeenState = 0;
 };

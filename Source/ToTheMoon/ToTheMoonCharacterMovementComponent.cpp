@@ -390,9 +390,17 @@ void UToTheMoonCharacterMovementComponent::CalcVelocity(float DeltaTime, float F
 	}
 	else if ((CrewMoveBits & TTMCrewMoveBit::Limp) != 0)
 	{
-		// V2: a limp body slides like a loose body
-		Friction *= LimpFrictionScale;
-		BrakingDeceleration = FMath::Min(BrakingDeceleration, LimpBrakingDecelerationCmS2);
+		if (CrewLimpMoveSeconds < LimpStopSeconds)
+		{
+			// V2: the blackout stops the walker where it dropped
+			BrakingDeceleration = FMath::Max(BrakingDeceleration, LimpStopDecelerationCmS2);
+		}
+		else
+		{
+			// V2: a limp body slides like a loose body
+			Friction *= LimpFrictionScale;
+			BrakingDeceleration = FMath::Min(BrakingDeceleration, LimpBrakingDecelerationCmS2);
+		}
 	}
 	Super::CalcVelocity(DeltaTime, Friction, bFluid, BrakingDeceleration);
 }
@@ -406,7 +414,14 @@ void UToTheMoonCharacterMovementComponent::ApplyVelocityBraking(float DeltaTime,
 	}
 	if ((CrewMoveBits & TTMCrewMoveBit::Limp) != 0)
 	{
-		Super::ApplyVelocityBraking(DeltaTime, Friction * LimpFrictionScale, FMath::Min(BrakingDeceleration, LimpBrakingDecelerationCmS2));
+		if (CrewLimpMoveSeconds < LimpStopSeconds)
+		{
+			Super::ApplyVelocityBraking(DeltaTime, Friction, FMath::Max(BrakingDeceleration, LimpStopDecelerationCmS2));
+		}
+		else
+		{
+			Super::ApplyVelocityBraking(DeltaTime, Friction * LimpFrictionScale, FMath::Min(BrakingDeceleration, LimpBrakingDecelerationCmS2));
+		}
 		return;
 	}
 	Super::ApplyVelocityBraking(DeltaTime, Friction, BrakingDeceleration);
@@ -415,6 +430,8 @@ void UToTheMoonCharacterMovementComponent::ApplyVelocityBraking(float DeltaTime,
 void UToTheMoonCharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
 {
 	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
+	// V2: the limp clock of the move (the blackout stop window), replayed from the saved move
+	CrewLimpMoveSeconds = (CrewMoveBits & TTMCrewMoveBit::Limp) != 0 ? FMath::Min(CrewLimpMoveSeconds + DeltaSeconds, 60.f) : 0.f;
 	if (ShoveSlideRemaining > 0.f)
 	{
 		ShoveSlideRemaining = FMath::Max(0.f, ShoveSlideRemaining - DeltaSeconds);
@@ -1909,6 +1926,7 @@ void FSavedMove_ToTheMoon::Clear()
 	PeopleFlags = 0;
 	CrewBits = 0;
 	CrewWoozyQ = 255;
+	CrewLimpSeconds = 0.f;
 }
 
 void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData)
@@ -1946,6 +1964,7 @@ void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector 
 		PeopleFlags = Movement->PeopleMoveFlags;
 		CrewBits = Movement->CrewMoveBits;
 		CrewWoozyQ = Movement->CrewMoveWoozyQ;
+		CrewLimpSeconds = Movement->CrewLimpMoveSeconds;
 	}
 }
 
@@ -2010,6 +2029,7 @@ void FSavedMove_ToTheMoon::PrepMoveFor(ACharacter* C)
 		// V2: limp and woozy as the move was made
 		Movement->CrewMoveBits = CrewBits;
 		Movement->CrewMoveWoozyQ = CrewWoozyQ;
+		Movement->CrewLimpMoveSeconds = CrewLimpSeconds;
 	}
 }
 
@@ -2039,6 +2059,15 @@ bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharact
 		|| CrewBits != Other->CrewBits || CrewWoozyQ != Other->CrewWoozyQ)
 	{
 		return false;
+	}
+	// V2: nor inside the blackout stop window (the older move's limp clock would be counted twice)
+	if ((CrewBits & TTMCrewMoveBit::Limp) != 0)
+	{
+		const UToTheMoonCharacterMovementComponent* Movement = InCharacter ? Cast<UToTheMoonCharacterMovementComponent>(InCharacter->GetCharacterMovement()) : nullptr;
+		if (!Movement || CrewLimpSeconds <= Movement->LimpStopSeconds)
+		{
+			return false;
+		}
 	}
 	return Super::CanCombineWith(NewMove, InCharacter, MaxDelta);
 }

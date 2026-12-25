@@ -7,8 +7,11 @@
 //
 // The client holds W for the whole run (so a limp body that took input would walk). The server waits for the client's pawn
 // (the body) and runs, with the host's pawn as the carrier, in the hold inside the rear door:
+//   blackout  the body walks toward the door at full speed (its owner holds W) and goes limp: it stops within
+//             CrewBodyTestBlackoutSlideCm of where it started braking
 //   limp      SetLimp: the body lies down (crouch height) and stays put while its owner holds W
-//   carry     BeginCrewCarry; the carrier walks toward the rear door at about x0.5; the body stays on the shoulder;
+//   carry     BeginCrewCarry; the carrier walks toward the rear door at about x0.5; the body stays on the shoulder
+//             (its head bone keeps within CrewBodyTestHeadDriftCm of its place on the carried capsule, no big jumps);
 //             the carry ends at the door plane (DoorPlane) with the body inside it
 //   setdown   carry again, EndCrewCarry(SetDown): off the shoulder, in front, inside, not stuck in anything
 //   toss      carry again, EndCrewCarry(Toss): it flies off (speed > 150 cm/s)
@@ -26,6 +29,8 @@
 #include "Physics/PeoplePullComponent.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Camera/CameraComponent.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
@@ -46,6 +51,14 @@ namespace CrewBodyTestLocal
 
 	/** The body may drift this far (cm) while limp with its owner holding W (after a half second for the news to arrive). */
 	constexpr float CrewBodyTestLimpDriftCm = 25.0f;
+	/** The blackout at walking speed: the slide once braking starts (cm), and the walk speed it must start from (cm/s). */
+	constexpr float CrewBodyTestBlackoutSlideCm = 40.0f;
+	constexpr float CrewBodyTestBlackoutMinSpeed = 500.0f;
+	/** Carried: the head bone stays this close (cm) to where it sat on the carried capsule after the lift, and moves at
+	 *  most CrewBodyTestHeadStepCm in one 60 Hz frame (the lift is blended, not a pop). */
+	constexpr float CrewBodyTestHeadDriftCm = 40.0f;
+	constexpr float CrewBodyTestHeadStepCm = 30.0f;
+	const FName CrewBodyTestHeadBone(TEXT("head"));
 
 	class FCrewBodyTestRun
 	{
@@ -98,6 +111,21 @@ namespace CrewBodyTestLocal
 		int32 CarryEnds = 0;
 		TTMCrewBody::ECarryEnd LastEnd = TTMCrewBody::ECarryEnd::DropInPlace;
 		FDelegateHandle EndHandle;
+		float SlidePeak = 0.0f;
+		bool bSlideStarted = false;
+		bool bSlideEnded = false;
+		FVector SlideMark = FVector::ZeroVector;
+		float SlideCm = -1.0f;
+		bool bHeadMarked = false;
+		FVector HeadRelMark = FVector::ZeroVector;
+		float MaxHeadDrift = 0.0f;
+		float MaxHeadStep = 0.0f;
+		bool bHeadLast = false;
+		FVector HeadLast = FVector::ZeroVector;
+		bool bHeadBone = false;
+		bool bSawCarryPose = false;
+		float ClientMaxHeadGap = 0.0f;
+		float ClientMinCameraRise = 1.0e6f;
 
 		bool Once(uint32 Bit)
 		{
@@ -137,7 +165,8 @@ namespace CrewBodyTestLocal
 			{
 				const ACharacter* Me = Local();
 				const UToTheMoonCharacterMovementComponent* Move = Me ? Cast<UToTheMoonCharacterMovementComponent>(Me->GetCharacterMovement()) : nullptr;
-				UE_LOG(LogCargoPhysics, Display, TEXT("CREWWATCH corrections %d (%s)"), Move ? Move->GetClientCorrectionCount() : -1, Why);
+				UE_LOG(LogCargoPhysics, Display, TEXT("CREWWATCH corrections %d (%s); carried head gap max %.0f cm; limp camera lowest %.0f cm above the capsule bottom"),
+					Move ? Move->GetClientCorrectionCount() : -1, Why, ClientMaxHeadGap, ClientMinCameraRise > 1.0e5f ? -1.0f : ClientMinCameraRise);
 			}
 			else
 			{
@@ -172,6 +201,18 @@ namespace CrewBodyTestLocal
 		static float FlatSpeed(const ACharacter* C)
 		{
 			return C ? static_cast<float>(C->GetVelocity().Size2D()) : 0.0f;
+		}
+
+		/** The head bone, world (false when the mesh has no such bone). */
+		static bool HeadOf(const ACharacter* C, FVector& Out)
+		{
+			const USkeletalMeshComponent* Mesh = C ? C->GetMesh() : nullptr;
+			if (!Mesh || Mesh->GetBoneIndex(CrewBodyTestHeadBone) == INDEX_NONE)
+			{
+				return false;
+			}
+			Out = Mesh->GetSocketLocation(CrewBodyTestHeadBone);
+			return true;
 		}
 
 		float Depth(const FVector& P) const
@@ -224,6 +265,19 @@ namespace CrewBodyTestLocal
 				if (ACharacter* Me = Local())
 				{
 					Me->AddMovementInput(FRotator(0.0f, Me->GetControlRotation().Yaw, 0.0f).Vector(), 1.0f);
+					// While carried: the head bone's distance from the carried capsule's centre; while limp on the floor: the
+					// camera's height above the capsule bottom (the view must stay out of the floor)
+					FVector Head;
+					if (TTMCrewBody::IsBeingCarried(Me) && HeadOf(Me, Head))
+					{
+						ClientMaxHeadGap = FMath::Max(ClientMaxHeadGap, static_cast<float>(FVector::Dist(Head, Me->GetActorLocation())));
+					}
+					const UCameraComponent* Camera = Me->FindComponentByClass<UCameraComponent>();
+					if (TTMCrewBody::IsLimp(Me) && !TTMCrewBody::IsBeingCarried(Me) && Camera && Me->GetCapsuleComponent())
+					{
+						const float Bottom = static_cast<float>(Me->GetActorLocation().Z) - Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+						ClientMinCameraRise = FMath::Min(ClientMinCameraRise, static_cast<float>(Camera->GetComponentLocation().Z) - Bottom);
+					}
 					if (Now - LastWatchLog >= 1.0)
 					{
 						LastWatchLog = Now;
@@ -301,24 +355,49 @@ namespace CrewBodyTestLocal
 			case ECrewBodyTestStep::Place:
 				if (Once(1))
 				{
+					// The blackout: the body walks toward the door (its owner holds W) from deep in the hold; the host waits
+					// just inside the door, out of its way
 					StandHalfHeight = HalfHeightOf(B);
-					Place(*B, BodySpot, In2D);
-					Place(*H, HostSpot, -In2D);
+					Place(*B, DoorCentre - DoorOut * 700.0f, DoorOut);
+					Place(*H, DoorCentre - DoorOut * 60.0f + FVector::CrossProduct(DoorOut, FVector::UpVector) * 80.0f, -DoorOut);
+					SlidePeak = 0.0f;
 				}
-				if (In > 2.0)
+				SlidePeak = FMath::Max(SlidePeak, FlatSpeed(B));
+				if ((In > 0.6 && SlidePeak > CrewBodyTestBlackoutMinSpeed && FlatSpeed(B) > 0.95f * SlidePeak) || In > 3.0)
 				{
 					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest"));
+					bSlideStarted = false;
+					bSlideEnded = false;
+					SlideCm = -1.0f;
 					Next(ECrewBodyTestStep::Limp, Now);
 				}
 				break;
 
 			case ECrewBodyTestStep::Limp:
+			{
+				// The slide: from the first tick the server's body brakes (the owner's limp moves arrive) to a stop
+				const float Speed = FlatSpeed(B);
+				SlidePeak = FMath::Max(SlidePeak, Speed);
+				if (!bSlideStarted && Speed < 0.9f * SlidePeak)
+				{
+					bSlideStarted = true;
+					SlideMark = B->GetActorLocation();
+				}
+				else if (bSlideStarted && !bSlideEnded && Speed < 5.0f)
+				{
+					bSlideEnded = true;
+					SlideCm = static_cast<float>(FVector::Dist2D(SlideMark, B->GetActorLocation()));
+				}
 				if (In > 0.75 && Once(1))
 				{
 					Mark = B->GetActorLocation();
 				}
 				if (In > 3.0)
 				{
+					Check(SlidePeak > CrewBodyTestBlackoutMinSpeed, FString::Printf(TEXT("blackout: walking at %.0f cm/s when it hit (want > %.0f)"), SlidePeak, CrewBodyTestBlackoutMinSpeed));
+					Check(bSlideEnded && SlideCm < CrewBodyTestBlackoutSlideCm,
+						FString::Printf(TEXT("blackout: slid %.1f cm once braking (want < %.0f)%s"), SlideCm, CrewBodyTestBlackoutSlideCm, bSlideEnded ? TEXT("") : TEXT(", never stopped")));
+					Results.Add(FString::Printf(TEXT("blackout at %.0fcm/s slid %.1fcm"), SlidePeak, SlideCm));
 					const float Drift = static_cast<float>(FVector::Dist2D(Mark, B->GetActorLocation()));
 					const float HalfHeight = HalfHeightOf(B);
 					Check(Drift <= CrewBodyTestLimpDriftCm, FString::Printf(TEXT("limp: drifted %.1f cm in 2.25 s with W held (want <= %.0f)"), Drift, CrewBodyTestLimpDriftCm));
@@ -328,6 +407,7 @@ namespace CrewBodyTestLocal
 					Next(ECrewBodyTestStep::CarryStart, Now);
 				}
 				break;
+			}
 
 			case ECrewBodyTestStep::CarryStart:
 				if (Once(1))
@@ -349,6 +429,12 @@ namespace CrewBodyTestLocal
 					MaxCarrySpeed = 0.0f;
 					MaxShoulderGap = 0.0f;
 					CarryEnds = 0;
+					bHeadMarked = false;
+					bHeadLast = false;
+					MaxHeadDrift = 0.0f;
+					MaxHeadStep = 0.0f;
+					bHeadBone = false;
+					bSawCarryPose = false;
 					Next(ECrewBodyTestStep::CarryWalk, Now);
 				}
 				break;
@@ -363,6 +449,29 @@ namespace CrewBodyTestLocal
 						MaxCarrySpeed = FMath::Max(MaxCarrySpeed, FlatSpeed(H));
 					}
 					MaxShoulderGap = FMath::Max(MaxShoulderGap, static_cast<float>(FVector::Dist(B->GetActorLocation(), H->GetActorLocation())));
+					// The head on the shoulder: its place on the carried capsule after the lift blend, and no frame-to-frame pop
+					bSawCarryPose |= BM->IsCrewCarryPoseOn();
+					FVector Head;
+					if (HeadOf(B, Head))
+					{
+						bHeadBone = true;
+						const FVector Rel = B->GetActorTransform().InverseTransformPosition(Head);
+						if (In > 0.6 && !bHeadMarked)
+						{
+							bHeadMarked = true;
+							HeadRelMark = Rel;
+						}
+						else if (bHeadMarked)
+						{
+							MaxHeadDrift = FMath::Max(MaxHeadDrift, static_cast<float>(FVector::Dist(Rel, HeadRelMark)));
+						}
+						if (bHeadLast)
+						{
+							MaxHeadStep = FMath::Max(MaxHeadStep, static_cast<float>(FVector::Dist(Head, HeadLast)));
+						}
+						bHeadLast = true;
+						HeadLast = Head;
+					}
 				}
 				if (!TTMCrewBody::IsBeingCarried(B) || In > 6.0)
 				{
@@ -370,6 +479,17 @@ namespace CrewBodyTestLocal
 					Check(MaxCarrySpeed > 0.3f * WalkMax && MaxCarrySpeed < 0.6f * WalkMax,
 						FString::Printf(TEXT("carry: walking %.0f cm/s (walk max %.0f, want about x0.5)"), MaxCarrySpeed, WalkMax));
 					Check(MaxShoulderGap < 120.0f, FString::Printf(TEXT("carry: on the shoulder (max %.0f cm from the carrier)"), MaxShoulderGap));
+					if (bHeadBone)
+					{
+						Check(MaxHeadDrift < CrewBodyTestHeadDriftCm, FString::Printf(TEXT("carry: the head stays on the shoulder (drifted %.0f cm, want < %.0f)"), MaxHeadDrift, CrewBodyTestHeadDriftCm));
+						Check(MaxHeadStep < CrewBodyTestHeadStepCm, FString::Printf(TEXT("carry: no pop (head moved at most %.0f cm in a frame, want < %.0f)"), MaxHeadStep, CrewBodyTestHeadStepCm));
+						Check(bSawCarryPose, TEXT("carry: the carried pose came on"));
+						Results.Add(FString::Printf(TEXT("carried head drift %.0fcm, step max %.0fcm"), MaxHeadDrift, MaxHeadStep));
+					}
+					else
+					{
+						Results.Add(TEXT("carried head not checked (no head bone)"));
+					}
 					Check(CarryEnds == 1 && LastEnd == TTMCrewBody::ECarryEnd::DoorPlane,
 						FString::Printf(TEXT("carry: ended at the door plane (%d ends, last %s)"), CarryEnds, TTMCrewBody::CarryEndName(LastEnd)));
 					Check(Depth(B->GetActorLocation()) < 0.0f, FString::Printf(TEXT("carry: the body was set down inside (depth %.0f cm)"), Depth(B->GetActorLocation())));
