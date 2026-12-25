@@ -67,3 +67,36 @@ def look_body(who='server', dz=-10.0):
 def gap(tag=''):
     a = P['Sh'].get_actor_location(); b = P['Sc'].get_actor_location()
     _log('GAP %s host-body %.0f cm (body z %.0f)' % (tag, (a - b).length(), b.z))
+def cans(tag=''):
+    for a in unreal.GameplayStatics.get_all_actors_of_class(d.pc('server'), unreal.Actor):
+        if 'AirCanister' in a.get_class().get_name():
+            l = a.get_actor_location()
+            try: e = a.is_empty()
+            except Exception: e = '?'
+            _log('CAN %s %s at (%.0f,%.0f,%.0f) empty %s' % (tag, a.get_name(), l.x, l.y, l.z, e))
+def crew_all(tag=''):
+    for n, c in _crew(d.pc('server')).items():
+        l = c.get_actor_location(); _log('CREW %s %s at (%.0f,%.0f,%.0f) half %.0f' % (tag, n, l.x, l.y, l.z, c.capsule_component.get_scaled_capsule_half_height()))
+def awake(tag=''):
+    out = []
+    for k in ('Sc', 'Cc'):
+        c = P.get(k)
+        if c:
+            m = c.mesh
+            out.append('%s sim %s awake %s' % (k, m.is_simulating_physics(), m.is_any_rigid_body_awake()))
+    _log('AWAKE %s %s' % (tag, ' | '.join(out)))
+def awake_name(name='BP_FirstPersonCharacter_C_1', tag=''):
+    for a in unreal.GameplayStatics.get_all_actors_of_class(d.pc('server'), unreal.Character):
+        if a.get_name() == name:
+            m = a.mesh; l = a.get_actor_location()
+            _log('AWAKE %s %s sim %s awake %s at (%.0f,%.0f,%.0f)' % (tag, name, m.is_simulating_physics(), m.is_any_rigid_body_awake(), l.x, l.y, l.z))
+def pelvis(name='BP_FirstPersonCharacter_C_1', tag=''):
+    for a in unreal.GameplayStatics.get_all_actors_of_class(d.pc('server'), unreal.Character):
+        if a.get_name() == name:
+            m = a.mesh
+            v = m.get_physics_linear_velocity('pelvis'); cv = a.get_velocity()
+            bad = []
+            for b in ('pelvis','spine_03','head','hand_l','hand_r','foot_l','foot_r','lowerarm_l','calf_r'):
+                bv = m.get_physics_linear_velocity(b)
+                bad.append('%s %.1f' % (b, bv.length()))
+            _log('PELVIS %s capsule v %.1f | %s | awake %s' % (tag, cv.length(), ', '.join(bad), m.is_any_rigid_body_awake()))
