@@ -687,6 +687,18 @@ Brief: `Docs/Art/Brief_Stage17V5_Vitals.md`. **[Claude, 25 Dec 2026]**
 - **The canister is a chrome soda siphon** with a Hi-Vis lever (no red cap); the SPARE AIR rack is trustworthy safety kit,
   its only gag an empty "BAY 3: BUDGET CUT" bay. No new palette cells.
 
+### Reward loop: the Hangar and the Wish Book (R2)
+
+Brief: `Docs/Art/RewardLoop_Brief.md`. **[Claude, 25 Dec 2026]**
+- **A 1960s mail-order catalogue:** cream pages, halftone dots, orange starburst price flashes, tiny-print asterisks. SOLD
+  is an Ink stamp; CREDIT HOLD a Hazard Red stamp with a triangle (TOTAL LOSS family); COMING SOON greys the page with a
+  Signal Blue diamond on the progress. ORDER and RETURN are Hi-Vis key caps.
+- **The pneumatic tube is the show-off piece:** chrome, with one glass section where the order capsule zips past.
+- **Decor never reads as a signal:** the lava lamp is orange blobs (never red) in teal on the cockpit's rear wall, away
+  from the instruments; the bobblehead sits at the glare shield's left end, clear of every instrument and bar.
+- **The bobblehead is faceless until Gibby is final:** an orange ball head with the round G badge as its face, a
+  separate mesh for the later swap.
+
 ## Shape language
 
 - **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.
@@ -884,3 +896,8 @@ Brief: `Docs/Art/Brief_Stage17V5_Vitals.md`. **[Claude, 25 Dec 2026]**
     bag with a twist-tie and an ECONOMY band; the canister is a chrome soda siphon; the rack has a "BAY 3: BUDGET CUT"
     gag; the death sting is a muted trombone and CREW LOST a jingle that goes flat. Is a sad-trombone death too silly
     for losing a friend, or exactly the tone? All in `Docs/Art/Brief_Stage17V5_Vitals.md`.
+25. **Reward loop R2 art calls [Claude, 25 Dec 2026] (overrule any).** The Wish Book is a walnut boomerang lectern with
+    a chrome pneumatic tube into the gate canopy; the gate shutter is a roll-up slatted shutter with one mismatched slat;
+    the bobblehead has a G-badge head until Gibby's face is decided; the lava lamp brings its own walnut shelf on the
+    cockpit's rear wall (the cockpit has no shelf); the rejected sound is a bulb-horn honk. All in
+    `Docs/Art/RewardLoop_Brief.md`.
