@@ -340,16 +340,16 @@ point's origin, the same as `SM_Zone_TieDown_Popped`), with +X along the rail.
 
 | Part | Build (cm) | Swatch |
 | --- | --- | --- |
-| Body | A chrome ratchet block, 10 L x 6 W x 5 H, rounded r 1, on the rail at **X +11 to +21** (beside the ring, never over it). Two side cheeks with a 12-tooth gear wheel r 2.4 showing between them | `ChromeTrim` |
+| Body | A chrome ratchet block, 10 L x 6 W x 5 H, rounded r 1, on the rail at **X +11 to +23** (beside the ring, never over it; **as built after Review R3-1, accepted:** the block at +11 to +21 under the top plate, the gear housing at +19 to +23). Two side cheeks with a 12-tooth gear wheel r 2.4 showing between them | `ChromeTrim` |
 | Lever | A short lever, 9 long, r 0.9, lying back along the rail toward the ring, with a Hi-Vis grip 4 long, 1.5x. It is part of the same use point as the ring, so the Hi-Vis says "strap here" twice, side by side | `ChromeTrim`, `HiVisYellow` |
-| Tag | A small orange tab 4 x 2.4 on the body's +Y face: the round G badge r 0.9 and **Q-R** (Righteous, cap 0.9, cream). gameplay-coder yaws the mesh 180 deg on rails where this face would point at the wall (the block then sits at X -11 to -21, still beside the ring). **Review R3-1 adds an orange top plate** (fix R1) | `ShuttleOrange`, `HullCream` |
+| Tag | A small orange tab 4 x 2.4 on the body's +Y face: the round G badge r 0.9 and **Q-R** (Righteous, cap 0.9, cream). gameplay-coder yaws the mesh 180 deg on rails where this face would point at the wall (the ratchet then sits at X -11 to -23, still beside the ring). **Review R3-1 adds an orange top plate** (fix R1) | `ShuttleOrange`, `HullCream` |
 
 - **Height:** at most 7 cm, so it stays below the ring's top (14.5 cm). The ring and its slate block are untouched; the
   strap band still leaves from the ring.
 - **Tris:** 180 each, about 24 in the two levels' holds, so about 4,300 in all. **Collision:** none (crates slide over
   the rail as today).
 - **With `SM_Zone_TieDown_Popped`:** the ratchet at that point hides while popped and shows again with
-  `SM_Zone_TieDown_Bolted`, which leaves room on the rail at X +11 to +21. pipeline-artist checks that the bolted
+  `SM_Zone_TieDown_Bolted`, which leaves room on the rail at X +11 to +23. pipeline-artist checks that the bolted
   splice's bolt at X +16 doesn't poke through. If it does, the ratchet sits 2 mm higher at that one point (a socket
   offset), not moved along the rail.
 - **Read test:** from standing in the aisle at 2 m, the row of chrome blocks with orange tags reads as "new", and every
@@ -363,8 +363,8 @@ surface, +X out).
 | Part | Build (cm) | Swatch |
 | --- | --- | --- |
 | Collar | A chrome flange ring round the mouth: inner r **9.6** (just clear of the Ink mouth r 9), outer r **13.5**, standing **3 cm** proud of the boss (to X 12). 20 segments, smooth bevels. The ring lamp's tube (r 17, inner edge r 15) stays fully visible outside it | `ChromeTrim` |
-| Band | **As built, accepted:** a Shuttle Orange band, 1.4 wide (r 11.25 to 12.65), on the flange's **front face**, because the ring lamp's tube hides the outer face. **LONG-REACH** twice round it in cream (Righteous, cap 0.9, at 12 and 6 o'clock), with the round G badge r 1 at 3 and 9 o'clock | `ShuttleOrange`, `HullCream` |
-| Spring clamp | Two chrome spring clips at 3 and 9 o'clock: a coil r 0.8 x 3 and a jaw 2.5 long reaching over the mouth's edge by **5 mm, no more**. The visible "clamp". The jaws must not enter the seat cone (25 cm, 35 deg) | `ChromeTrim` |
+| Band | **As built, accepted:** a Shuttle Orange band, 2.0 wide (r 11.1 to 13.1, Review R3-1 N1; was 1.4), on the flange's **front face**, because the ring lamp's tube hides the outer face. **LONG-REACH** twice round it in cream (Righteous, cap 0.9, at 12 and 6 o'clock), with the round G badge r 1 at 3 and 9 o'clock | `ShuttleOrange`, `HullCream` |
+| Spring clamp | Two chrome spring clips at 3 and 9 o'clock: a coil r 0.8 x 3 and a jaw 2.5 long reaching over the mouth's edge by **5 mm, no more**. **As built, accepted:** each coil lies round the flange's inner edge and overlaps the band's inner edge by about 2 mm. The visible "clamp". The jaws must not enter the seat cone (25 cm, 35 deg) | `ChromeTrim` |
 | Tag | **As built, accepted:** a tiny orange plate on the boss at 6 o'clock, **below the collar and the ring lamp**, 6 x 2: `CERTIFIED · PLEASE RETURN THE HOSE` (Nunito, cap 0.5). It is a close-up gag | `ShuttleOrange`, `HullCream` |
 
 - **The seat is unchanged:** the nozzle still seats at `DepotSeatPoint`, the mouth's centre, and the collar adds no new

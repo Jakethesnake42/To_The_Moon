@@ -178,7 +178,7 @@ owner-only path as side gig rewards.
 
 ## 5. Ship upgrades
 
-> The effects of the first three are re-stated against the built code in "R3 build spec" (section 12, 25 Dec 2026): Padded Seats cut mood losses while seated (mood has no steady fall), the Long Hose is the depot hose at 18 m plus a clamp that holds every other unbraced surge, "lighter" is dropped.
+> The effects of the first three are re-stated against the built code in "R3 build spec" (section 12, 25 Dec 2026): the Quick-Ratchet self-latches crates set down by hand before lift-off and halves hand strapping, Padded Seats make mood losses x0.6 while seated (mood has no steady fall), the Long Hose is the depot hose at 18 m plus a clamp that holds every other unbraced surge, "lighter" is dropped.
 
 **Rules every upgrade follows [Claude, 18 Dec 2026]:**
 1. **It removes one kind of chaos, never all of it** (Vision). It names the chaos it removes (`Removes` column).
@@ -351,7 +351,7 @@ prop that wobbles with felt motion (it may fall off; it costs nothing and goes b
 | --- | --- | --- | --- |
 | **R1. Company save and bank** | `UTTMCompanySave` (3 slots), `UCompanyComponent` (replicated bank, record, owned ids), Payout writes the net, Easy Credit and the floor, the ledger strip, the company menu (or a debug default company) | gameplay-coder | 2 players: run, ledger matches the statement; quit at results and reload, bank kept; force a -4,000 run: Easy Credit line, floor, CREDIT HOLD |
 | **R2. The Hangar and the Wish Book** | The Hangar hold on the Gate 3 deck (`bInHangar`, the gate lever, crates locked, debug skips), `DT_Catalogue` with an `InShop` column, the Wish Book with the lava lamp and the bobblehead, requisition, countersign, cancel, returns, CREDIT HOLD refusal, decor sockets. No vouchers (25 Dec 2026). Full spec: "R2 build spec" below | economy-designer (CSV), art-director (brief), gameplay-coder, pipeline-artist (import, placeholders), editor-operator (placement, tests) | See "R2 build spec", test list |
-| **R3. The first three upgrades** | Quick-Ratchet, Long-Reach Hose, Padded Seats; `IsOwned`; the book's SHIP tab. **The pillbox moved to its own stage P1 -> P2 -> P3 after R3** (25 Dec 2026). Full spec: "R3 build spec" below | economy-designer (rows, copy, sims), gameplay-coder, physics-netcode (18 m hose check), pipeline-artist, editor-operator | See "R3 build spec", test list |
+| **R3. The first three upgrades** | Quick-Ratchet, Long-Reach Hose, Padded Seats; `IsOwned`; the book's SHIP tab. **The pillbox moved to its own stage P1 -> P2 -> P3 after R3** (25 Dec 2026). Full spec: "R3 build spec" below | economy-designer (rows, copy, sims), gameplay-coder, physics-netcode (the set-down mark for the self-latch, 18 m hose check), pipeline-artist, editor-operator | See "R3 build spec", test list |
 | **R4. Personal cosmetics and the allowance** | Allowance at Payout, the YOU tab, the locker mirror, equipped ids replicated, suit colour at the mirror, jumpsuit collar and cuffs, the colour rules in the materials | gameplay-coder; pipeline-artist the items | 3 players: each sees the others' hats and colours; a joiner with a taken colour gets the next free one; GB saved per machine |
 | **R5. Ship cosmetics and commendations** | Paint booth and liveries, decor sockets, the five commendations | gameplay-coder; editor-operator; pipeline-artist | Paint seen by a late joiner; Welcome Aboard after run 1 |
 
@@ -777,21 +777,77 @@ that stage. This agrees with the coordinator's leaning. Why:
 
 **1. Quick-Ratchet Tie-Downs (`UPG_QuickRatchet`, 1,200, on sale from the start)**
 
+> **Changed after economy-designer's R3 check (Economy.md "R3: the first three ship upgrades").** Halving the holds
+> alone saved about 5 s and 2 credits a run, so nobody would feel it. The coordinator took a narrow self-latch:
+> **before lift-off, a crate that a player carried and set down on a free tie-down spot ratchets itself tight after
+> 0.75 s at rest.** By hand (in flight, or any crate that didn't latch) the holds are halved as first specced.
+> [Claude, 25 Dec 2026]: I agree, with the cues and limits below. See "Co-op check" for why.
+
 | | Without (as built) | With |
 | --- | --- | --- |
-| Strap a crate (`ATieDownPoint::StrapHoldSeconds`) | 1.5 s | **0.75 s** (`QuickRatchetHoldMultiplier` 0.5) |
+| **Before lift-off: a crate carried and set down on a free tie-down spot** | Hold Use 1.5 s to strap | **Latches itself** after **0.75 s at rest** (`QuickRatchetSelfLatch` 1; the time is `StrapHoldSeconds` x `QuickRatchetHoldMultiplier`) |
+| Strap by hand (in flight, or any crate that didn't latch) (`ATieDownPoint::StrapHoldSeconds`) | 1.5 s | **0.75 s** (`QuickRatchetHoldMultiplier` 0.5) |
 | Unstrap (`UnstrapHoldSeconds`) | 1 s | **0.5 s** (same multiplier: at the unload, the same chore) |
 | Everything else (range 1.6 m / in flight 2.5 m, settle speed, break distance, the CARGO STRAPS checklist item, the secure switch) | as built | unchanged |
 
-- **Code:** `ATieDownPoint::GetUseHoldSeconds()` (today `StrappedCrate ? UnstrapHoldSeconds : StrapHoldSeconds`)
-  multiplies by 0.5 when `IsOwned(UPG_QuickRatchet)`. Owner: gameplay-coder. The secure switch and strap physics are
-  untouched (physics-netcode: nothing).
-- **The hold time is fixed when the hold starts** on the server and the client, so a debug change mid-hold doesn't cut a
-  hold short. Both read the same replicated `OwnedIds`, so the client's bar matches the server.
-- **Look:** a chrome ratchet head with a yellow lever on every tie-down D-ring (a mesh on a socket of the tie-down
-  actor, shown from ownership); a faster "zip-zip-clack" strap sound. The prompt reads "Quick-Ratchet: strap".
-- **Chaos it removes:** strapping under the Boarding clock and in a shaking hold (in flight). The crates still slide,
-  topple and need a hand to stop them; you just tie them down quicker.
+**The self-latch rule** (all checked on the server; every line must hold):
+
+| Test | Rule | Why |
+| --- | --- | --- |
+| When | The ship hasn't lifted off this run (off-block, the same moment the tie-downs switch to their in-flight range) | Placing cargo on the ground is the job it eases. In flight, strapping stays a hands-on fight |
+| What | A cargo crate (`ACargoCrate`). **Not bags** (`bIsLuggage`: they go in the rack), not the hold cart, not cups or props | The upgrade is for freight |
+| Carried | The crate's last move came from a player's hands: released with **Drop** (not Throw) by its last holder, a co-lift included | "Placing cargo stays a job for people" |
+| Set down, not dropped | It lands from the release at under **200 cm/s** closing speed (about a 20 cm fall; a gentle set-down when looking at the floor is far under it). Faster is a dropped crate | A crate dropped from chest height bounces, and shouldn't latch |
+| Not shoved or bumped since | Any walk shove (the mass-aware push), throw, kick, launch or docking push, or knock by another crate or a passenger clears the "set down" mark. Only a new carry and set-down gives it back | Shoving crates into place is the clumsy way, and it stays manual |
+| Free spot | It passes the same candidate test as a manual strap (`FindStrapCandidate`: within the strap range of a tie-down point that holds no crate) | One crate per point, as built |
+| At rest | Under the settle speed (`MaxStrapSpeedCmS` 20 cm/s) for **0.75 s in a row**. Any move above it restarts the 0.75 s | Never ties down a crate that is still sliding |
+| Nobody on it | **No holder for the whole 0.75 s**, and no player pushing it (a shove clears the mark, see above). A grab at any moment cancels the latch | The coordinator's hard rule: never latch while anyone holds or pushes it |
+
+- **Standing next to it is fine.** The carrier doesn't have to step back. Only holding or pushing stops it. A player who
+  only stands there doesn't move it, so the rest test passes.
+- **Cues** (so players learn the rule by playing):
+  - **Must:** on latch, the D-ring's ratchet lever drops and `SFX_QuickRatchetStrap` ("zip-zip-clack") plays at the
+    point; the strap band stretches as for a hand strap.
+  - **Should:** while a held crate is within range of a free point, that point's Hi-Vis lever glows faintly, meaning
+    "set it down here and it'll tie itself". It is drawn on each machine from the replicated holder state and ownership,
+    with no new replication.
+  - **Should:** a crate that rests in range but can't latch (shoved, dropped or thrown) shows the normal "Hold Use:
+    Quick-Ratchet: strap" prompt. It is the same prompt as today, so no new HUD line is needed.
+- **After a latch:** the crate is strapped exactly as a hand strap (`StrapCrate(Crate, TEXT("SelfLatch"))`). The CARGO
+  STRAPS item reads it, it unstraps by hand at 0.5 s, and the in-flight break distance applies. Re-placing it means
+  unstrapping (0.5 s), carrying it and setting it down again.
+- **Code:**
+  - **physics-netcode** (cargo and grab are theirs): a server-only "set down by hand" mark on `ACargoCrate`. It is set
+    on a Drop by the last holder, kept only if the first landing is under 200 cm/s, and cleared by a shove, throw,
+    impulse, knock or reset. It is exposed as `bool ACargoCrate::WasSetDownByHand() const`, and nothing new replicates.
+  - **gameplay-coder:** the latch in `ATieDownPoint` (server, from `Tick` while owned and before lift-off: the rest
+    timer per candidate, then `StrapCrate`); `GetUseHoldSeconds()` × 0.5 when owned; the Should cues.
+  - The secure switch and strap physics are untouched.
+- **The hand-strap hold time is fixed when the hold starts** on the server and the client, so a debug change mid-hold
+  doesn't cut a hold short. Both read the same replicated `OwnedIds`, so the client's bar matches the server.
+- **Look:** a chrome ratchet head with a yellow lever on every tie-down D-ring (`SM_TieDown_QuickRatchet`, art brief
+  R3.1, shown from ownership); the "zip-zip-clack" strap sound. The hand prompt reads "Quick-Ratchet: strap".
+- **Chaos it removes:** "we forgot to strap one" at lift-off, for a crew that places its cargo with care. **Chaos it
+  keeps:**
+  - shoved and thrown crates, which still need a hand strap;
+  - the in-flight crate chase: a crate that breaks loose in flight is strapped by hand;
+  - Boarding itself: carrying, co-lifts, the fragile crate.
+
+**Co-op check on the self-latch [Claude, 25 Dec 2026].** I see no blocker, and it is a good upgrade to buy, because it
+rewards the careful way of loading. Things I watched for, and what the rules above do about them:
+1. **It removes the "strapper" job before lift-off.** In 2-4 players one player often strapped while others carried.
+   Now carrying is strapping. That is fine for an upgrade the crew chose to buy:
+   - the freed hands go to the refuel, passengers and the checklist;
+   - loading becomes a craft ("set it down, don't drop it") with a satisfying "clack" reward;
+   - Boarding still needs two people for co-lifts, the cart and fragile crates.
+2. **Hurry still costs.** A crate shoved or thrown into place in a rush doesn't latch. Someone still has to hold Use on
+   it (0.75 s), so a rushing crew keeps the strap job.
+3. **Griefing:** a friend can't latch a crate somewhere silly: it only latches on a free tie-down spot, the same rule
+   as a manual strap. Unstrapping is 0.5 s.
+4. **Solo** gains the most (one pair of hands). It is the right upgrade to make solo cargo runs less of a grind.
+5. **Better, if playtests say it's too automatic** (not built now): the latch could need the carrier to "tap" the
+   lever with Use within 2 s of the set-down. I'd keep the coordinator's version for the first playtest, as the
+   simplest one that people can feel.
 
 **2. Long-Reach Fuel Hose (`UPG_LongHose`, 1,500, unlock: 2 runs completed)**
 
@@ -814,8 +870,21 @@ it and hand over the long hose. (Flavour: "Long-Reach Certified. Please return t
   3rd...) when owned. Owners: gameplay-coder (the rule, the lamp, the copy); **physics-netcode** checks the hose pull at
   18 m (`HoseTetherComponent` pull-back, slip and snap-back thresholds, the cosmetic cable's segment count, and that
   18 m can't reach anywhere silly from the pump, such as through the ship's rear door into the hold).
-- **Look:** a chrome collar with a red "LONG-REACH" band on the ship's fuel port (a mesh on `FuelPortSocket`, shown from
-  ownership); the port's ring lamp blinks green twice when the clamp holds a surge.
+- **Look:** a chrome collar with an orange "LONG-REACH" band and two spring clips on the ship's fuel port
+  (`SM_Fuel_LongReachCollar`, art brief R3.2, shown from ownership).
+- **The port's ring lamp becomes its own mesh, `SM_Fuel_ShipPort_RingLamp`** (pipeline-artist), so the code can switch
+  it. As built, the green ring never switched off. Its states, for everyone (with or without the upgrade; art brief
+  R3.6 and principle 6):
+
+  | State | Lamp |
+  | --- | --- |
+  | No nozzle seated | Dark |
+  | Nozzle seated | Steady Go Green |
+  | Surge warning | **Hazard Red, 2 Hz blink** (was amber; ArtStyle allows only red blinks as an alarm). The pump's pressure lamp does the same |
+  | The clamp held a surge (upgrade only) | **Two green winks:** dark for 0.12 s twice, then steady again, with `SFX_ClampHeld` ("clack-CLACK"). Driven by a change in the replicated `ClampHolds`, seen live (no replay for late joiners) |
+
+  Red blinking means "brace it"; two green winks mean "held". Owner: gameplay-coder for the states, on
+  `AFuelPortSocket` and `AFuelPumpStation`.
 - **Chaos it removes:** the hose fight at the pump (running out of hose, pop-outs while nobody braces). Surges still
   come; half of them still pop.
 - **Gibby Field's fuel truck** ("Hose still plugged", ripped at off-block) is not changed.
@@ -823,16 +892,18 @@ it and hand over the long hose. (Flavour: "Long-Reach Certified. Please return t
 **3. Deluxe Padded Seats (`UPG_PaddedSeats`, 2,000, unlock: 1 passenger run completed)**
 
 The catalogue said "mood falls 20 % slower while seated", but as built **mood has no steady fall**: it moves by events
-(stage 12). So the effect becomes: **while a passenger is in a seat, every mood loss is x0.8**
-(`PaddedSeatMoodLossMultiplier`).
+(stage 12). So the effect becomes: **while a passenger is in a seat, every mood loss is x0.6**
+(`PaddedSeatMoodLossMultiplier` 0.6, "mood losses 40 % smaller while seated"). It was x0.8 in the first draft;
+economy-designer's check found that took 49 runs to pay back for a sloppy pair. At x0.6 it is 24 runs, and the
+cushions visibly work: a passenger moves up a band in 72 % of a sloppy pair's passenger runs [Claude, 25 Dec 2026].
 
 | Mood loss (as built) | Counts with padded seats? |
 | --- | --- |
-| Rough ride at lift-off -10, rough rotation -10 | Yes, if seated at that moment (-8) |
-| Unbelted under the lit sign -3 per 30 s (seated) | Yes (-2.4) |
-| A want ignored -10, the call-button neighbour -2 per 20 s | Yes, if seated (-8, -1.6) |
-| The leak's -1 per 10 s, the blowout witness -5 | Yes, if seated |
-| Own bag lost -25 or dented -8 | Yes, if seated when it happens |
+| Rough ride at lift-off -10, rough rotation -10 | Yes, if seated at that moment (-6) |
+| Unbelted under the lit sign -3 per 30 s (seated) | Yes (-1.8) |
+| A want ignored -10, the call-button neighbour -2 per 20 s | Yes, if seated (-6, -1.2) |
+| The leak's -1 per 10 s, the blowout witness -5 | Yes, if seated (-0.6, -3) |
+| Own bag lost -25 or dented -8 | Yes, if seated when it happens (-15, -4.8) |
 | **Thrown from the seat -20** | **No** (the cushion doesn't help when you leave it) |
 | Knocked down, stumble, carried, seat taken, led out of the wrong seat | No (they are not seated) |
 | Gains (smooth flight +2, want served +15, calmed +10, drinks) | Unchanged (the seats make losses smaller, not gains bigger) |
@@ -843,8 +914,9 @@ The catalogue said "mood falls 20 % slower while seated", but as built **mood ha
   (`APassengerCharacter`'s mood change path), with the "thrown from the seat" delta tagged to skip it. Server only; the
   mood replicates as today. Owner: gameplay-coder.
 - **Look:** the first visible cabin swap: teal tufted cushions and a chrome trim on every passenger seat (ArtStyle refs
-  11-15), shown from ownership by each `APassengerSeat`. R3's Must is a material swap to the teal cushion; the
-  tufted cushion mesh is Should. Crew seats and jump seats don't change.
+  11-15), shown from ownership by each `APassengerSeat`. **The tufted seat ships:** `SM_Cabin_Seat_Tufted` (art
+  brief R3.3, Review R3-1). The code uses `SM_Cabin_Seat_Padded` only as a fallback if the tufted mesh is missing.
+  Crew seats and jump seats don't change.
 - **Chaos it removes:** grumpy passengers on a long cruise. They still want drinks, still march on the cockpit when
   Furious, still get thrown out of their seats.
 - Shows on cargo runs too (the seats are in both levels), with no effect there.
@@ -858,14 +930,15 @@ The catalogue said "mood falls 20 % slower while seated", but as built **mood ha
 | **The gate opens** | The return window ends (R2); the upgrade stays for good. |
 | **A late joiner** (Hangar or mid-run) | Gets `OwnedIds` with the company state on joining: sees the parts and uses the same times. Until that first update arrives (well under a second) their own hold bar may show the old strap time; the server's time is the one that counts. |
 | **A host loads another company** (`CompanyLoad`, Hangar only in practice) | The other company's upgrades show and apply; R1's switch rules stand. |
-| **Debug mid-run** (`CompanyGive`/`CompanyTake`, `ttm.Upgrade.Force`) | Applies from the next use; a running hold keeps its start time; the hose length changes at the next refuel open. |
+| **Debug mid-run** (`CompanyGive`/`CompanyTake`, `ttm.Upgrade.Force`) | Applies from the next use; a running hold keeps its start time; the hose length changes at the next refuel open. Turning the ratchet on before lift-off lets crates set down **from then on** latch; crates already lying set down in range latch too once they pass the 0.75 s rest (their mark is kept on the server whether or not the upgrade is owned). |
+| **Self-latch at off-block** | The latch stops at off-block (lift-off). A crate partway through its 0.75 s doesn't latch; CARGO STRAPS was already read at the snapshot. |
 
 #### Unlock conditions and the InShop rows
 
 | Row | `InShop` after R3 | Unlock as in the CSV | Record counter as built |
 | --- | --- | --- | --- |
 | `UPG_QuickRatchet` | **1** | None | — |
-| `UPG_LongHose` | **1** | `RunsCompleted` 2 | Kept (R1: every banked run, TOTAL LOSS included) |
+| `UPG_LongHose` | **1** | `RunsCompleted` 2 | Kept (R1: every banked run). **A TOTAL LOSS counts** (economy-designer, R3 check: two TOTAL LOSS bills cost far more than the hose, and that crew needs it most) |
 | `UPG_PaddedSeats` | **1** | `PassengerRunsCompleted` 1 | Kept (R1: passenger and mixed runs) |
 | `UPG_Pillbox` | 0 (until P3) | `FieldRunsCompleted` 3 | Kept, but **only counts runs with hazard pay**: since V4 a TOTAL LOSS pays no hazard pay, so a fatal run through a field doesn't count. Acceptable (the crew didn't get through). |
 | `UPG_TurboWelder` | 0 | `PlatesWelded` 5 | **Not kept** (R1 saves 0). Needs a counter before it can go in the shop |
@@ -882,8 +955,10 @@ stages that sell their items.
 | --- | --- | --- |
 | Ownership | Moves `OwnedIds` (R2 shop path) | Read the replicated `OwnedIds` through `IsOwned` |
 | Strap and unstrap time | Decides completion with the time fixed at hold start | Draw the bar from the same rule |
+| Self-latch | The "set down by hand" mark on `ACargoCrate`, the 0.75 s rest timer and the latch, before lift-off only | See `StrappedCrate` replicate (band, lever, sound); the Should "set it here" glow is drawn locally from holder state and ownership |
 | Hose length | Sets `MaxLengthCm` at refuel open | Replicated length; the cosmetic cable follows |
-| Surge clamp | Counts unbraced surges, holds every other one | See the lamp and hear the clack from the replicated refuel state (a new `ClampHolds` counter, like `PopOuts`) |
+| Surge clamp | Counts unbraced surges, holds every other one | See the two green winks and hear the clack from a change in the replicated `ClampHolds` counter (like `PopOuts`) |
+| Port ring lamp (`SM_Fuel_ShipPort_RingLamp`) | Nothing new (seated and surge-warning states already replicate) | Draw dark / steady green / red 2 Hz / two green winks from the refuel state |
 | Seat mood multiplier | Applies it | Mood replicates as today |
 | Parts shown (ratchet heads, port collar, seat cushions) | Nothing spawned | Each actor shows its part from ownership (like `ACompanyDecorSocket`) |
 
@@ -894,38 +969,54 @@ No new saved fields; `SaveVersion` stays as it is.
 | System | Risk | Check |
 | --- | --- | --- |
 | **Tie-downs, CARGO STRAPS** | The client bar and server completion disagree on the time; unstrap at the unload gets too quick for a strap thief | Strap and unstrap with and without the upgrade at 0, 100 and 200 ms; the CARGO STRAPS item still reads every crate; the in-flight strap range |
+| **Self-latch** | It latches a crate that is still held, pushed, sliding, shoved, thrown or dropped; latches a bag; latches after off-block; two crates race for one point; a crate stacked on another latches to a neighbouring point with a stretched band; the client's crate copy is a few cm off when the strap locks it | Every "never" line in the latch table, one by one, in 2-player PIE (physics-netcode's rest-test check); two crates set down by one point at once: one latches, the other gets the hand prompt; a stacked crate in range: report what happens, and physics-netcode decides whether the latch skips crates resting on another crate; the client sees the latched crate settle onto the server's spot (the existing rest snap) |
+| **Fuel port lamp** | The split ring lamp shows on the wrong state, stays lit, or still blinks amber | Seat, unseat, surge, clamp hold, with and without the upgrade, on host and client |
 | **Use system** (`GetUseHoldSecondsFor`) | A hold time that changes mid-hold | `CompanyTake` during a strap hold: the hold finishes at its start time |
 | **Refuel and the depot hose** | 18 m changes the pull and snap-back feel, the cable mesh count, reach into odd places; the clamp counter not reset per refuel; double counting a braced surge | A full refuel with and without; brace every surge (no clamp counts); brace none (pop, hold, pop...); depart with the nozzle seated (400 fee); `HoseTether status` length; the refuel headless test |
 | **Passenger moods** | The multiplier applied on a client, applied to gains, or to the thrown-from-seat; mood bands and fares shift | `PaxMood` tests; rough ride with the gyro off seated and standing; a want ignored seated; the payout bands; the 14c freight passenger's reassure |
-| **Stage 11 blowout** | Witness mood and seat throws | A passenger blowout: thrown passengers -20 (not reduced), seated witnesses -4 |
+| **Stage 11 blowout** | Witness mood and seat throws | A passenger blowout: thrown passengers -20 (not reduced), seated witnesses -3 |
 | **Wish Book** | More pages and the new tabs; unlock progress text | R2's playtest list still passes; the three pages, SOLD, RETURN, COMING SOON 1/2 and 0/1 |
 | **Company and save** | Returns remove an upgrade that is mid-use (Hangar only) | Buy, return, buy again in one Hangar visit: one charge each way, part shows and goes |
-| **Headless suites** | Tests that assume the old times | `wishbook_headless.sh`, the carry test, the refuel and passenger headless tests run with `ttm.Upgrade.Force` off and on |
+| **Headless suites** | Tests that assume the old times, or that teleport crates next to tie-downs (a teleport is not a set-down, so it never self-latches) | `wishbook_headless.sh`, the carry test, the refuel and passenger headless tests run with `ttm.Upgrade.Force` off and on; a new scripted carry-and-set-down latch test |
 
 #### Test list
 
 **Solo**
 - [ ] Fresh company: Quick-Ratchet orderable; Long Hose COMING SOON 0/2; Padded Seats COMING SOON 0/1.
-- [ ] Buy the Quick-Ratchet: ratchet heads on every D-ring with the puff; strap 0.75 s, unstrap 0.5 s; return it before
-  the gate: heads gone, 1.5 s again, bank back.
+- [ ] Buy the Quick-Ratchet: ratchet heads on every D-ring with the puff. At Boarding, carry a crate to a free point
+  and set it down gently: after 0.75 s at rest, "zip-zip-clack", the lever drops, the crate is strapped. Unstrap 0.5 s.
+- [ ] The self-latch says no to each of these: a crate shoved into place by walking; one thrown in; one dropped from
+  chest height; one left in the aisle out of range; a bag set down by a point; a crate still held (stand holding it
+  over the point for 5 s). Each one shows the hand prompt and straps at 0.75 s by hand.
+- [ ] After off-block, a crate set down on a free point does not latch; the hand strap is 0.75 s.
+- [ ] Return the ratchet before the gate: heads gone, 1.5 s by hand again, no latch, bank back.
 - [ ] After two runs, buy the Long Hose: the port collar; at the depot the hose reaches 18 m; let every surge go
   unbraced: held, popped, held, popped; the statement's spill lines match the pop-outs.
-- [ ] After a passenger run, buy the Padded Seats: teal cushions; `PaxStatus` after a rough ride (gyro off): seated -8,
-  standing -10; throw one from the seat: -20.
+- [ ] Watch the port lamp without the upgrade: dark, green when seated, red 2 Hz on a surge warning (no amber).
+- [ ] After a passenger run, buy the Padded Seats: the tufted teal seats; `PaxStatus` after a rough ride (gyro off):
+  seated -6, standing -10; throw one from the seat: -20.
 
 **2 players (listen server + 1 client; the client does the hands-on part)**
-- [ ] The client requisitions the Quick-Ratchet, the host countersigns: both see the heads; the client straps at 0.75 s.
+- [ ] The client requisitions the Quick-Ratchet, the host countersigns: both see the heads; in flight the client
+  straps by hand at 0.75 s.
+- [ ] Co-lift a heavy crate onto a point, both let go: it latches 0.75 s after the last one lets go, never while one
+  still holds it.
+- [ ] The client sets a crate down and the host walks into it within the 0.75 s: no latch (shoved), hand prompt shown.
+- [ ] The host stands right beside a crate the client set down, not touching: it latches.
 - [ ] The client holds the nozzle at the 18 m end while the host pumps: no rubber band beyond the 12 m version.
 - [ ] A late joiner mid-flight on a passenger run sees the cushions and their strap time is the upgraded one.
 - [ ] `CompanyTake UPG_QuickRatchet` while the client holds a strap: the hold ends at 0.75 s, the next one is 1.5 s.
 
 **3-4 players**
 - [ ] Two players strap at once on neighbouring points with the upgrade: both finish, one crate each.
+- [ ] Four players set four crates down on four points within a second: four latches, four clacks, CARGO STRAPS green.
 - [ ] Two players brace different surges: the clamp counter only counts unbraced ones.
 
 **With lag (100 ms / 2 %, then 200 ms / 2 %)**
 - [ ] Strap and unstrap with the upgrade: the bar and the strap land together within the ping; no strap from a bar
   that the server thinks is short.
+- [ ] The client sets a crate down at 200 ms: the latch lands once, on the server's spot; the client's copy settles to
+  it with no visible jump over 15 cm; a client re-grab inside the 0.75 s always wins over the latch.
 - [ ] Refuel at 18 m: the cable and the nozzle pull behave; the clamp lamp shows on the client with the server's held
   surge.
 - [ ] The regression list above.
@@ -933,14 +1024,18 @@ No new saved fields; `SaveVersion` stays as it is.
 #### Build order and owners
 
 1. **economy-designer** (first, small): flip `InShop` for the three rows; fix the copy (the Padded Seats wording, the
-   Long Hose "lighter"); add the new tuning rows (`QuickRatchetHoldMultiplier` 0.5, `LongHoseLengthCm` 1800, the clamp
-   rule, `PaddedSeatMoodLossMultiplier` 0.8); answer the questions below.
-2. **art-director:** brief additions in `Docs/Art/RewardLoop_Brief.md`: the ratchet head, the port collar, the teal
-   cushion (refs 11-15), the clamp lamp.
-3. **gameplay-coder:** `IsOwned` and the debug override; the three effects; the book's tabs; the FITTED line; the
-   shown parts; tests.
-4. **physics-netcode** (small, in parallel): the 18 m hose check and any tuning it needs; nothing else.
-5. **pipeline-artist:** the ratchet head, port collar and cushion meshes and materials; import.
+   Long Hose "lighter", the Quick-Ratchet's self-latch); add the tuning rows (`QuickRatchetSelfLatch` 1,
+   `QuickRatchetHoldMultiplier` 0.5, `LongHoseLengthCm` 1800, `LongHoseClampEvery` 2,
+   `PaddedSeatMoodLossMultiplier` 0.6, per Economy.md "What has to change (R3)"); answer the questions below.
+2. **art-director:** brief additions in `Docs/Art/RewardLoop_Brief.md` (done: R3.1-R3.7): the ratchet head, the port
+   collar, the tufted seat, the ring lamp states.
+3. **gameplay-coder:** `IsOwned` and the debug override; the hand-strap times and the self-latch in `ATieDownPoint`;
+   the clamp and the port and pump lamp states; the seat multiplier; the book's tabs; the FITTED line; the shown parts;
+   tests.
+4. **physics-netcode** (in parallel, first for the latch): the "set down by hand" mark on `ACargoCrate`
+   (`WasSetDownByHand`), the 2-player PIE check that the latch never fires on a held, pushed or sliding crate, the
+   stacked-crate call; the 18 m hose check.
+5. **pipeline-artist:** the ratchet head, port collar, `SM_Fuel_ShipPort_RingLamp` split and the tufted seat; import.
 6. **editor-operator:** sockets or placement for the parts if they are level actors; build; the tests above.
 7. **reviewer-qa:** review and the `Docs/Mechanics.md` entries.
 8. **Then the pillbox stage:** P1, P2 (physics-netcode, gameplay-coder), then P3 (the `UPG_Pillbox` row in the shop,
@@ -948,17 +1043,17 @@ No new saved fields; `SaveVersion` stays as it is.
 
 #### For economy-designer
 
-1. **Do the prices still fit the effects as built?** The effects were re-stated from the code: strap 1.5 s to 0.75 s,
-   unstrap 1 s to 0.5 s; hose 12 m to 18 m and every other unbraced surge held; mood losses x0.8 while seated (losses
-   only, not the throw). Re-run the sims with each as a switch (section 5, rule 5) and check W1, W2 and W5 (no upgrade
-   pays for itself in under 10 runs).
-2. **Quick-Ratchet:** with 4-8 crates a run it saves about 3-6 s of strapping. Does that ever avoid a Boarding late fee
-   in the cargo sim? If it pays back in under 10 runs, cut the effect, not the price.
-3. **Long Hose:** half the pop-outs at litres x 0.4 + 60 each. Check the saving per refuel against 1,500.
-4. **Padded Seats:** how many fare bands it moves on the passenger sim (a Fine to Uneasy edge is 15 % of a fare).
-5. **The unlocks:** is "2 runs" right for the Long Hose now that a TOTAL LOSS also counts as a completed run?
-   (A crew could unlock it by dying twice. Harmless, but say if you want only non-TOTAL-LOSS runs to count.)
-6. **Pillbox (for P3, not R3):** keep 7,500 and 3 field runs until P2's `PillboxBot` numbers exist; note that a TOTAL
+Questions 1-5 were answered in Economy.md "R3: the first three ship upgrades" (25 Dec 2026): prices stay 1,200 / 1,500 /
+2,000; the ratchet became the self-latch; the seats went to x0.6; the Long Hose stays; a TOTAL LOSS counts towards its
+2 runs. Question 6 stands for P3. New:
+
+7. **Re-run the ratchet with the narrow rule?** The sim's `SELF_LATCH` latches any crate that comes to rest in range
+   with nobody holding it. The rule built here is narrower: it only latches crates that were carried and set down, not
+   shoved, thrown or dropped, and only before lift-off. A sloppy crew shoves and throws more, so the 11-13 run payback
+   and the "19 % of runs a forgotten crate saved" may be too high. Should the sim split crate placements into
+   carried / shoved / thrown and re-check W5 (no upgrade pays back in under 10 runs) and U1-U3? My guess is the payback
+   gets longer but stays within a 20-run career; say if it doesn't.
+8. **Pillbox (for P3, not R3):** keep 7,500 and 3 field runs until P2's `PillboxBot` numbers exist; note that a TOTAL
    LOSS run doesn't count as a field run.
 
 ## 13. Numbers and the sim
@@ -1082,3 +1177,10 @@ The catalogue must grow faster than a clean crew's bank, or money stops meaning 
     the time it started with.
 13. Quick-Ratchet halves strap and unstrap; the Long Hose is an 18 m depot hose plus a clamp that holds every other
     unbraced surge ("lighter" dropped); Padded Seats make every mood loss x0.8 while seated, except being thrown out.
+    **Changed by 14 and 15.**
+14. After economy-designer's check, the Quick-Ratchet also self-latches before lift-off: a cargo crate carried and set
+    down gently (under 200 cm/s) on a free tie-down spot straps itself after 0.75 s at rest, with nobody holding it.
+    Shoved, thrown, dropped, bumped crates and bags don't latch. In flight, strapping is by hand at 0.75 s. Agreed with
+    the coordinator; a "tap the lever" version is kept in reserve if playtests find it too automatic.
+15. Padded Seats are x0.6 on seated mood losses (was x0.8); the tufted seat ships; the port's ring lamp is its own mesh
+    with dark / green / red 2 Hz / two green winks; a TOTAL LOSS counts towards the Long Hose's 2 runs.
