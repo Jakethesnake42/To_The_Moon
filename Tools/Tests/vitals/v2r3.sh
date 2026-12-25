@@ -62,3 +62,30 @@ canprompts() {
   py "d.set_view('server',60,90)"; sleep 0.3; rend Server; cap2 v2r3_can_empty_nobody_$TAG >/dev/null
   tail -n +$M $LOG | grep -a "grabbed Air\|starts giving\|Use complete\|woke up\|woozy\." | grep -av "Bridge\|Cmd:" | cut -c12-24,40-170
 }
+
+# Toss and set-down by client 2: the body's path after release (sampled), its rest distance from the carrier and the slide
+tossdown() {
+  echo "== tossdown $TAG"; local how
+  for how in toss setdown; do
+    fresh; py "d.teleport('client',0,-1300,90); d.teleport('client2',-20,-1390,70); d.teleport('server',160,-1150,200)"; sleep 2.5
+    $B "server|Blackout $C"; sleep 2.2; lift client2 "Client 2" || continue; sleep 1; py "d.set_view('client2',0,90)"; sleep 0.4
+    v2py "v2.sample('T4_${how}_$TAG', 4)"; sleep 0.3; local M=$(mark)
+    if [ $how = toss ]; then py "d.key('client2','RightMouseButton',0.7)"; else py "d.key('client2','RightMouseButton',0.15)"; fi
+    sleep 4.2; tail -n +$M $LOG | grep -a "off .*shoulder" | grep -av Bridge | cut -c12-24,40-200 | head -2
+    python /c/Users/Mulli/Projects/To_the_Moon/Tools/Tests/vitals/toss_stats.py /c/Users/Mulli/Projects/To_the_Moon/Saved/Shots/Vitals2/data/T4_${how}_$TAG.csv "$(pyv "'%.1f %.1f' % (lambda l: (l.x, l.y))($C2PY.get_actor_location())")"
+  done
+}
+
+# reach4: like reach, but a fresh blackout for every gap (the 15 s clock runs out over a long sweep)
+reach4() {
+  echo "== reach4 $TAG"; local gap
+  for gap in ${GAPS:-130 140 150 270 300 330}; do
+    fresh; py "d.teleport('client',0,-1000,90); d.teleport('server',0,-1600,90)"; sleep 1.5; $B "server|Blackout $C"; sleep 2.5
+    local cy=$(python -c "print(-1000 - $gap - 68)"); py "d.teleport('server',0,$cy,90)"; sleep 0.8
+    local b=$(pyv "'%.0f,%.0f' % (v2.P['Sc'].get_actor_location().x, v2.P['Sc'].get_actor_location().y)")
+    v2py "v2.look_body('server')"; sleep 0.2; rend Server; cap2 v2r4_reach_${gap}_$TAG >/dev/null
+    local m=$(mark) t; for t in 1 2 3; do v2py "v2.look_body('server')"; sleep 0.2; rend Server; py "d.key('server','RightMouseButton',0.3)"; sleep 0.8; tail -n +$m $LOG | grep -aq "lifts\|can't lift" && break; done
+    echo "gap $gap (body at $b, host y $cy): $(tail -n +$m $LOG | grep -a "lifts\|can't lift" | grep -av Bridge | cut -c60-160 | head -1)"
+    tail -n +$m $LOG | grep -aq "lifts" && { py "d.key('server','RightMouseButton',0.15)"; sleep 1.2; }
+  done
+}
