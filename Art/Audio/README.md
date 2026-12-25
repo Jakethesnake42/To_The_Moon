@@ -194,6 +194,14 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_HaloChime.wav` | A tiny harp glissando up an octave (8 plucks, 40 ms apart) | V5: the halo appears. ATT_SFX_Small | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_HaloChime` |
 | `SFX/SFX_HeckleBoop.wav` | A soft 'boop': a sine gliding 660 to 520 Hz with a quiet 2nd harmonic | V5: a heckle ping, 3D at the marker. ATT_SFX_Small | one-shot (0.25 s) | `/Game/Audio/SFX/SFX_HeckleBoop` |
 | `SFX/SFX_CrewLostSting.wav` | An airline jingle on vibraphone (C5, E5, G5, C6) whose last note sags flat, over a soft organ chord | V5: CrewLostBegin (the CREW LOST card), 2D on every machine | one-shot (2.8 s) | `/Game/Audio/SFX/SFX_CrewLostSting` |
+| `SFX/SFX_TubeThunk.wav` | A pneumatic whoosh (noise through a band-pass sweeping 400 Hz to 3 kHz), then a hollow 110 Hz thunk with a 900 Hz ring | R2: Wish Book ORDER sent, countersign done, a return (the capsule reaching the canopy). 3D ATT_SFX_Small at the lectern | one-shot (0.7 s) | `/Game/Audio/SFX/SFX_TubeThunk` |
+| `SFX/SFX_TillKaChing.wav` | A cash register: two key clacks, a bell ping at E6 with a long tail, the drawer slide-clunk | R2: a purchase paid. 2D for everyone (a UI sound, -3 dB) | one-shot (1.4 s) | `/Game/Audio/SFX/SFX_TillKaChing` |
+| `SFX/SFX_RejectedHonk.wav` | A bulb-horn honk, two notes falling A3 to F3, nasal (square through a 1.5 kHz band-pass) | R2: an order refused (CREDIT HOLD, not enough money) and the CREDIT HOLD stamp slam, 2D for the requester; an order lapsed at -6 dB | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_RejectedHonk` |
+| `SFX/SFX_FitOutClatter.wav` | A toolbox clatter: six metal clinks, a wrench drop (thump and 2.2 kHz ring), a puff pop | R2: a decor item appears (live OwnedIds change only). 3D ATT_SFX_Small at the decor | one-shot (0.9 s) | `/Game/Audio/SFX/SFX_FitOutClatter` |
+| `SFX/SFX_GateLeverClunk.wav` | A heavy railway lever latch: a low clunk with a steel ring | R2: the OPEN THE GATE hold completes. 3D ATT_SFX_Medium at the lever | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_GateLeverClunk` |
+| `SFX/SFX_GateLeverRatchet.wav` | A lever ratchet: a pawl click every 0.125 s (8 Hz) | R2: looping while the lever's 1 s hold runs (stop on release or at the clunk). 3D ATT_SFX_Small | **loop** (0.5 s) | `/Game/Audio/SFX/SFX_GateLeverRatchet` |
+| `SFX/SFX_ShutterRattle.wav` | A roll-up shutter: slat clicks at 25 Hz slowing to 10 Hz over 1.5 s over a spring whir | R2: the GATE CLOSED shutter rolls up (1.5 s). 3D ATT_SFX_Medium at the shutter | one-shot (1.6 s) | `/Game/Audio/SFX/SFX_ShutterRattle` |
+| `SFX/SFX_BookPageFlip.wav` | A paper flip: a 120 ms noise burst band-passed 1.5 to 5 kHz | R2: a Wish Book tab change or page turn, owner 2D; also the Fit-Out sign's paper flap as it falls (3D Small) | one-shot (0.15 s) | `/Game/Audio/SFX/SFX_BookPageFlip` |
 
 ## Setup suggestions
 

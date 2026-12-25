@@ -50,6 +50,24 @@ SURGE_FIRST_S = 6
 SURGE_GAP = (10, 16)
 SPILL_SECONDS = 2
 
+# Ship upgrades (stage R3, Docs/RewardLoop_Plan.md "R3 build spec"; switched by upgrade_sim.py, all off = as built).
+# The Long-Reach Fuel Hose's coupling clamp holds the 1st, 3rd, 5th... unbraced surge of each refuel (the rest pop).
+# The Quick-Ratchet is a change of STRAP_S_PER_CRATE / UNSTRAP_S_PER_CRATE (the 1.5 s / 1 s holds halve).
+# SELF_LATCH is the Quick-Ratchet's self-latch as taken into the R3 spec (RewardLoop_Plan 60efcfb): before off-block,
+# only a crate a player carried and set down (a Drop, landing under 200 cm/s, not shoved or knocked since) on a free
+# tie-down spot latches itself. A crate rushed at Boarding (thrown, shoved, dropped hard) never latches; a careful one
+# latches with the profile's set_down share (GUESSES, no playtest yet: the chance a careful crate lands on a free spot,
+# gently, and is not bumped before it rests) x SET_DOWN_SCALE (for the sensitivity runs). A latched crate needs no strap
+# time and is never left loose by a skipped CARGO STRAPS check; every other crate is strapped by hand as before.
+LONG_HOSE = False
+SELF_LATCH = False
+SET_DOWN_SCALE = 1.0
+
+
+def clamp_holds(unbraced_index):
+    """True when the Long-Reach coupling holds this unbraced surge (0-based count of unbraced surges this refuel)."""
+    return LONG_HOSE and unbraced_index % 2 == 0
+
 
 def n_eff(players):
     """Useful pairs of hands: more players help, with diminishing returns (they get in each other's way)."""
@@ -136,15 +154,15 @@ PROFILES = {
     "clean": dict(speed=1.00, chaos_s=10, skip_check=0.03, loose_if_straps_skipped=0.7, rush=0.10, damage_mult=1.0,
                   forfeit=0.00, undelivered=0.00, fix_in_flight=0.5, brace=0.90, leave_short=0.02, drive_off=0.01,
                   shuttle=0.01, hose_left_out=0.05, door_open_share=0.35, sign_early_if_late=False,
-                  taxi_drive=TAXI_DRIVE["clean"]),
+                  taxi_drive=TAXI_DRIVE["clean"], set_down=0.9),
     "sloppy": dict(speed=0.95, chaos_s=25, skip_check=0.20, loose_if_straps_skipped=0.7, rush=0.40, damage_mult=1.3,
                    forfeit=0.02, undelivered=0.02, fix_in_flight=0.3, brace=0.60, leave_short=0.10, drive_off=0.04,
                    shuttle=0.04, hose_left_out=0.30, door_open_share=0.35, sign_early_if_late=False,
-                   taxi_drive=TAXI_DRIVE["sloppy"]),
+                   taxi_drive=TAXI_DRIVE["sloppy"], set_down=0.7),
     "chaotic": dict(speed=1.15, chaos_s=45, skip_check=0.45, loose_if_straps_skipped=0.8, rush=0.60, damage_mult=2.0,
                     forfeit=0.08, undelivered=0.06, fix_in_flight=0.1, brace=0.30, leave_short=0.25, drive_off=0.12,
                     shuttle=0.10, hose_left_out=0.60, door_open_share=0.35, sign_early_if_late=False,
-                    taxi_drive=TAXI_DRIVE["chaotic"]),
+                    taxi_drive=TAXI_DRIVE["chaotic"], set_down=0.5),
 }
 
 CHECKS = ["hose", "gyro", "cart", "straps", "door"]
@@ -230,6 +248,9 @@ class Outcome:
     pumped_l: float = 0.0
     shortfall_l: float = 0.0
     spills_l: list = field(default_factory=list)
+    clamp_holds: int = 0         # R3: unbraced surges the Long-Reach coupling held
+    latched: int = 0             # R3: crates the Quick-Ratchet latched by itself
+    latch_saved: int = 0         # R3: of those, crates a skipped strap check would have left loose
     drove_off: bool = False
     hose_left_out: bool = False
     quick_turnaround: bool = False
@@ -398,10 +419,17 @@ def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, cra
         loose = [c for c in aboard if rng.random("loose." + c.type) < p["loose_if_straps_skipped"]]
         if not loose and aboard:
             loose = [min(aboard, key=lambda c: rng.random("loose." + c.type))]
+    loose0 = list(loose)
+    latched = []
+    if SELF_LATCH:
+        share = min(1.0, p.get("set_down", 0.0) * SET_DOWN_SCALE)
+        latched = [c for c in aboard if not handling_rushed.get(c.type) and rng.random("latch." + c.type) < share]
+        loose = [c for c in loose if c not in latched]
+    o.latched, o.latch_saved = len(latched), len([c for c in latched if c in loose0])
     strapped = [c for c in aboard if c not in loose]
     for c in loose:
         c.loose = True
-    person_s += STRAP_S_PER_CRATE * len(strapped)
+    person_s += STRAP_S_PER_CRATE * len([c for c in strapped if c not in latched])
     key_s = 1 if not skipped else 3
     o.preflight_work = person_s * p["speed"]
     o.preflight_fixed = key_s + chaos(rng, p, "preflight")
@@ -498,13 +526,17 @@ def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, cra
         target = need - short
     flow = cfg["FullFlowLitresPerSecond"] if (refuel_players or players) >= 2 else cfg["ClippedFlowLitresPerSecond"]
     flow_s = target / flow
-    pops = 0
+    pops = unbraced = 0
     s = SURGE_FIRST_S
     k = 0
     while s < flow_s:
         if rng.random(f"brace.{k}") >= p["brace"]:
-            pops += 1
-            o.spills_l.append(flow * SPILL_SECONDS)
+            unbraced += 1
+            if clamp_holds(unbraced - 1):
+                o.clamp_holds += 1
+            else:
+                pops += 1
+                o.spills_l.append(flow * SPILL_SECONDS)
         s += rng.uniform(f"surge.{k}", *SURGE_GAP)
         k += 1
     o.pumped_l = target

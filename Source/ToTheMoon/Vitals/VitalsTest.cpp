@@ -179,6 +179,11 @@ namespace TTMVitalsTestLocal
 
 		bool Finish()
 		{
+			// The company back as it was before the test (its runs, fees and payouts were never saved)
+			if (UCompanyComponent* SandboxCompany = World.IsValid() ? UCompanyComponent::Get(World.Get()) : nullptr)
+			{
+				SandboxCompany->EndTestSandbox();
+			}
 			const bool bPass = Failures == 0 && Checks > 0;
 			UE_LOG(LogVitals, Display, TEXT("VITALSTEST %s %d checks, %d bad"), bPass ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
 			if (bQuit)
@@ -210,6 +215,11 @@ namespace TTMVitalsTestLocal
 			}
 			if (V3Step < 0)
 			{
+				// Nothing this test does reaches the company save on disk (a crash midway leaves it as it was)
+				if (UCompanyComponent* SandboxCompany = UCompanyComponent::Get(W))
+				{
+					SandboxCompany->BeginTestSandbox(TEXT("ttm.VitalsTest"));
+				}
 				Run(W, PC, Character);
 				V3Step = 0;
 				V3NextAt = 0.0;
@@ -624,7 +634,7 @@ namespace TTMVitalsTestLocal
 					Check(bSaved && Loaded && Loaded->SaveVersion == 2 && P->bValid && P->Amount == 7100 && P->ContractName == TEXT("Depot Run 001")
 						&& P->CrewNames.Num() == 2 && P->CrewNames[1] == TEXT("Kit") && P->RunType == EMissionRunType::Mixed,
 						FString::Printf(TEXT("V4: the pending flight survives a save round trip (%d bytes, version %d)"), Bytes.Num(), Loaded ? Loaded->SaveVersion : -1));
-					// On load it is applied as the statement: 1,000 - 7,100 is below the floor (2 crew: -2,500); cleared after
+					// On load it is applied as the statement: 1,000 - 7,100 is below the floor (2 crew: -2,250); cleared after
 					FCompanyData Data = Loaded ? Loaded->Company : Save->Company;
 					const FCompanyTuning CompanyTuning;
 					const FCompanyRunLedger Ledger = UCompanyComponent::ApplyAbandonedFlight(Data, CompanyTuning);

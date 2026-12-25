@@ -1453,7 +1453,8 @@ void UPayoutComponent::StartQueuedNextRun(EMissionRunType RunType, int32 ForMiss
 
 	UWorld* World = GetWorld();
 	AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
-	if (!GameMode || !GameMode->StartMission(RunType))
+	// R2: CONTINUE (and NextRun) opens the Hangar first, unless ttm.SkipHangar 1
+	if (!GameMode || !GameMode->StartMission(RunType, AToTheMoonGameMode::ShouldUseHangar()))
 	{
 		UE_LOG(LogPayout, Error, TEXT("Next run: StartMission failed (see the mission log)."));
 	}

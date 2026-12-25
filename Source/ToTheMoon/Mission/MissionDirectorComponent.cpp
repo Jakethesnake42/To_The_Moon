@@ -63,7 +63,7 @@ double UMissionDirectorComponent::GetServerWorldTime() const
 // ---------------------------------------------------------------------------------------------------------------
 // Server
 
-bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMissionTemplate* Template)
+bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMissionTemplate* Template, bool bHoldInHangar)
 {
 	if (!HasServerAuthority())
 	{
@@ -145,9 +145,47 @@ bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMis
 		*GetRunTypeDisplayName(RunType).ToString(), ActivePhases.Num(), *SourceName);
 
 	// Per-mission systems reset before the first phase change goes out (OnMissionStarting first: stage 17 V2)
+	bStartingIntoHangar = bHoldInHangar;
 	OnMissionStarting.Broadcast();
 	OnMissionStarted.Broadcast(RunType);
+	bStartingIntoHangar = false;
 
+	if (bHoldInHangar)
+	{
+		// R2: the Hangar: every reset is done; hold with the phase None (IsMissionActive false) until the gate opens
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+			World->GetTimerManager().ClearTimer(AutoAdvanceTimerHandle);
+		}
+		const EMissionPhase OldPhase = PhaseState.Phase;
+		PhaseState.Phase = EMissionPhase::None;
+		PhaseState.PhaseIndex = INDEX_NONE;
+		PhaseState.PhaseStartServerTime = GetServerWorldTime();
+		PhaseState.PhaseDuration = 0.0f;
+		PhaseState.bTimerExpired = false;
+		PhaseState.bAutoAdvanceSuspended = false;
+		PhaseState.bTimerStopped = false;
+		PhaseState.TimerStoppedSecondsLeft = 0.0f;
+		PhaseState.bInHangar = true;
+		++PhaseState.PhaseSerial;
+		UE_LOG(LogMission, Log, TEXT("Hangar: the %s run waits on the Gate 3 deck until the host opens the gate."),
+			*GetRunTypeDisplayName(RunType).ToString());
+		BroadcastPhaseChange(OldPhase);
+		return true;
+	}
+
+	EnterPhaseAtIndex(0);
+	return true;
+}
+
+bool UMissionDirectorComponent::ServerOpenGate(const TCHAR* Why)
+{
+	if (!HasServerAuthority() || !PhaseState.bInHangar || ActivePhases.Num() == 0)
+	{
+		return false;
+	}
+	UE_LOG(LogMission, Log, TEXT("Hangar: the gate opens (%s)."), Why ? Why : TEXT(""));
 	EnterPhaseAtIndex(0);
 	return true;
 }
@@ -417,6 +455,8 @@ void UMissionDirectorComponent::EnterPhaseAtIndex(int32 Index)
 
 	const EMissionPhase OldPhase = PhaseState.Phase;
 	const FMissionPhaseEntry& Entry = ActivePhases[Index];
+	// R2: any phase entry leaves the Hangar (the gate, a debug jump)
+	PhaseState.bInHangar = false;
 
 	PhaseState.Phase = Entry.Phase;
 	PhaseState.PhaseIndex = Index;
@@ -470,6 +510,7 @@ void UMissionDirectorComponent::CompleteMission()
 	const EMissionPhase OldPhase = PhaseState.Phase;
 
 	PhaseState.Phase = EMissionPhase::Complete;
+	PhaseState.bInHangar = false;
 	PhaseState.PhaseIndex = INDEX_NONE;
 	PhaseState.PhaseStartServerTime = GetServerWorldTime();
 	PhaseState.PhaseDuration = 0.0f;

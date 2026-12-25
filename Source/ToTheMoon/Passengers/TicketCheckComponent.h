@@ -101,6 +101,9 @@ public:
 	/** Local: someone else punched Passenger's ticket: the click at their punch (or at the passenger). */
 	void PlayRemotePunchSound(const APassengerCharacter* Passenger, const APawn* Puncher) const;
 
+	/** Server, tests: stowaway rolls since the last MissionStart (one per run with a stowaway count; never two). */
+	int32 GetRunRollsThisMission() const { return RunRollsThisMission; }
+
 private:
 
 	UFUNCTION()
@@ -108,6 +111,9 @@ private:
 
 	UFUNCTION()
 	void HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase);
+
+	/** Server: the roster spawned (UPassengerManifestComponent::OnRosterStarted): the stowaway roll, next tick. */
+	void HandleRosterStarted();
 
 	bool HasServerAuthority() const;
 	void ResetSpots();
@@ -122,6 +128,8 @@ private:
 	bool bFinedThisRun = false;
 	bool bDirectorBound = false;
 	FTimerHandle SpawnTimerHandle;
+	FDelegateHandle RosterStartedHandle;
+	int32 RunRollsThisMission = 0;
 
 	// ---- Local: the pass card ----
 	struct FPassCardView

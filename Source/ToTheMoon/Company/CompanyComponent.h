@@ -101,6 +101,49 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Company")
 	FCompanyStateChangedSignature OnCompanyChanged;
 
+	// ---- R2: Gibby's Wish Book (Docs/RewardLoop_Plan.md "R2 build spec"; Company/CompanyShop.cpp) ----
+
+	/** Any side: the crew for the shop's solo rule (exactly one: no countersign), from the game state's player list. */
+	int32 GetShopCrewCount() const;
+
+	/** Any side: Key (UCrewLossSubsystem::GetPlayerKey) placed the pending order. */
+	bool IsPendingOrderBy(const FString& PlayerKey) const;
+
+	/**
+	 *  Server: a Wish Book action by a player. PlayerKey / PlayerName say who (UCrewLossSubsystem::GetPlayerKey and the
+	 *  name; the test passes made-up ones), bHost the listen-server host. Every rule is checked here (the panel's state
+	 *  is only a hint). OutLine is the reply for that player; bOutMoneyRefusal for CREDIT HOLD and "not enough" (the honk).
+	 *  Lines for everyone go out as [Company] notices. True when it did something.
+	 *  ExpectedRequisitionNo (Countersign, Cancel): the pending order's number when the lectern hold started; a different
+	 *  order now is refused (0 = whatever is pending: the debug commands).
+	 */
+	bool ServerShopAction(EWishBookAction Action, FName ItemId, const FString& PlayerKey, const FString& PlayerName, bool bHost,
+		FString& OutLine, bool& bOutMoneyRefusal, int32 ExpectedRequisitionNo = 0);
+
+	/** Server: ServerShopAction for a player controller (its key, name and host flag); the reply line and the honk go
+	 *  to it (a [Company] notice). */
+	bool ServerShopActionBy(APlayerController* By, EWishBookAction Action, FName ItemId, int32 ExpectedRequisitionNo = 0);
+
+	/** Server: the save set changed (ttm.Company.TestSaves): drops this session's company (an open run statement, the
+	 *  shop visit, a test sandbox) and loads the most recent company of the set now in use, or makes a new one. */
+	void ServerReloadForSaveFiles(const TCHAR* Why);
+
+	/** Any side: the buyer's key of a purchase that can still go back (empty if it can't). */
+	FString GetReturnBuyerKey(FName ItemId) const;
+
+#if !UE_BUILD_SHIPPING
+	/**
+	 *  Tests: the test sandbox. Begin keeps a copy of the company and turns saving off, so a test (or a crash in one)
+	 *  never touches the save on disk; End puts the copy back (nothing written) and saving on. Server.
+	 */
+	void BeginTestSandbox(const TCHAR* Who);
+	void EndTestSandbox();
+#endif
+	bool IsTestSandbox() const { return bTestSandbox; }
+
+	/** Server, tests only: counts this many crew for the solo rule (0 = the real count). */
+	int32 DebugShopCrewOverride = 0;
+
 	// ---- Server only ----
 
 	/**
@@ -160,6 +203,59 @@ private:
 
 	/** Server: CREDIT HOLD from the bank, the serial, the broadcast. */
 	void CommitNetState();
+
+	// ---- R2 shop, server (Company/CompanyShop.cpp) ----
+
+	/** One purchase of this Hangar visit: what it cost (a return gives back exactly this) and who bought it. Not saved. */
+	struct FShopReturn
+	{
+		FName Id;
+		int32 Price = 0;
+		FString BuyerKey;
+	};
+	TArray<FShopReturn> ShopReturns;
+
+	/** "REQUISITION No. 0042": the next number (this session). */
+	int32 NextRequisitionNo = 42;
+
+	FTimerHandle ShopLapseHandle;
+
+	/** A Hangar visit is open (orders and returns allowed until the gate opens). */
+	bool bShopVisitOpen = false;
+
+	/** The Hangar was entered or left (HandlePhaseChanged): a visit opens, or closes (the pending order cancelled, the
+	 *  return list dropped). */
+	void ShopHandleHangarChange();
+
+	/** NetState.ReturnableIds / ReturnableBuyerKeys from ShopReturns (call after any change to it). */
+	void ShopSyncReturnables();
+
+	/** Tests: saving off and the company copy to put back (BeginTestSandbox). */
+	bool bTestSandbox = false;
+	FCompanyData TestSandboxCompany;
+	int32 TestSandboxSlot = 0;
+	FString TestSandboxWho;
+
+	/** Drops the pending order and this visit's returns (a new mission, a company switch). bCommit commits NetState. */
+	void ShopResetVisit(const TCHAR* Why, bool bCommit);
+
+	/** Pays for Id (bank, OwnedIds, the return list, the save, the till) and clears the pending order. */
+	void ShopPay(FName Id, int32 Price, const FString& BuyerKey, const FString& BuyerName, const FString& SignerName);
+
+	/** The pending order's window closed. */
+	void ShopLapse(int32 RequisitionNo);
+
+	/** A [Company] notice to every player (and the log). */
+	void ShopTellAll(const FString& Line) const;
+
+	/** The rejected honk for one player (by key), at Volume. */
+	void ShopHonk(const FString& PlayerKey, float Volume) const;
+
+	/** The requester left: their order is cancelled. */
+	void ShopHandleLeave(AController* Exiting);
+
+	/** The R2 debug commands (WishBook*, HangarOpen, Give, Take). True when Command was one of them. */
+	bool RunShopDebugCommand(const FString& Command, const FString& Args, APlayerController* By, TArray<FString>& OutLines);
 
 	bool bDirectorBound = false;
 	bool bPayoutBound = false;

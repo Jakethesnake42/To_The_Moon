@@ -21,6 +21,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
+#include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
 #include "Sound/SoundBase.h"
@@ -30,6 +31,15 @@
 
 namespace TTMTicketCheckLocal
 {
+#if !UE_BUILD_SHIPPING
+	/** Tests: -1 rolls as usual, 1 always puts the run's stowaway aboard, 0 never does. */
+	TAutoConsoleVariable<int32> CVarStowawayForceRoll(TEXT("ttm.Stowaway.ForceRoll"), -1,
+		TEXT("Stowaway run roll: -1 normal, 1 always aboard, 0 never (not in Shipping)."), ECVF_Cheat);
+	int32 StowawayForcedRoll() { return CVarStowawayForceRoll.GetValueOnGameThread(); }
+#else
+	int32 StowawayForcedRoll() { return -1; }
+#endif
+
 	/** The pass card (Docs/Art/Brief_Stage8_Stowaway.md 4a): px at 1080p, the card's top left is 0,0. */
 	constexpr float TicketCardWidth = 480.0f;
 	constexpr float TicketCardHeight = 200.0f;
@@ -218,6 +228,15 @@ void UTicketCheckComponent::BeginPlay()
 	{
 		UE_LOG(LogPassengers, Error, TEXT("[Tickets] No mission director on %s: no stowaways."), *GetNameSafe(GetOwner()));
 	}
+	// The stowaway roll waits for the roster (R2 review: on a Hangar run it spawns when the gate opens)
+	if (UPassengerManifestComponent* Manifest = GetOwner()->FindComponentByClass<UPassengerManifestComponent>())
+	{
+		RosterStartedHandle = Manifest->OnRosterStarted.AddUObject(this, &UTicketCheckComponent::HandleRosterStarted);
+	}
+	else
+	{
+		UE_LOG(LogPassengers, Error, TEXT("[Tickets] No passenger manifest on %s: no stowaways."), *GetNameSafe(GetOwner()));
+	}
 }
 
 void UTicketCheckComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -232,6 +251,11 @@ void UTicketCheckComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		Director->OnPhaseChanged.RemoveDynamic(this, &UTicketCheckComponent::HandlePhaseChanged);
 	}
 	bDirectorBound = false;
+	if (UPassengerManifestComponent* Manifest = (RosterStartedHandle.IsValid() && GetOwner()) ? GetOwner()->FindComponentByClass<UPassengerManifestComponent>() : nullptr)
+	{
+		Manifest->OnRosterStarted.Remove(RosterStartedHandle);
+	}
+	RosterStartedHandle.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -241,9 +265,16 @@ void UTicketCheckComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void UTicketCheckComponent::HandleMissionStarted(EMissionRunType RunType)
 {
 	bFinedThisRun = false;
+	RunRollsThisMission = 0;
 	ResetSpots();
-	// Next tick: the passenger manifest resets on the same event (it destroys last run's people and sets this run's tuning)
-	if (UWorld* World = GetWorld())
+	// The roll is not queued here: it follows the roster (HandleRosterStarted), which on a Hangar run spawns when the gate
+	// opens. The spawn timer is left alone: the manifest may already have queued it on this same event.
+}
+
+void UTicketCheckComponent::HandleRosterStarted()
+{
+	// Next tick: the roster's own bookkeeping on this event settles first
+	if (UWorld* World = GetWorld(); World && HasServerAuthority())
 	{
 		World->GetTimerManager().ClearTimer(SpawnTimerHandle);
 		SpawnTimerHandle = World->GetTimerManager().SetTimerForNextTick(this, &UTicketCheckComponent::SpawnRunStowaways);
@@ -296,8 +327,11 @@ void UTicketCheckComponent::SpawnRunStowaways()
 	// One roll for the run: the stowaway is aboard about half the time (the template's chance; the CDO's with no asset)
 	const float Chance = FMath::Clamp(Template ? Template->StowawayChance : GetDefault<UMissionTemplate>()->StowawayChance, 0.0f, 1.0f);
 	const float ChanceRoll = FMath::FRand();
-	const bool bAboard = ChanceRoll < Chance;
-	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] Run roll %.2f against chance %.2f: %s."), ChanceRoll, Chance,
+	++RunRollsThisMission;
+	const int32 Forced = TTMTicketCheckLocal::StowawayForcedRoll();
+	const bool bAboard = Forced >= 0 ? Forced == 1 : ChanceRoll < Chance;
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] Run roll %.2f against chance %.2f%s: %s."), ChanceRoll, Chance,
+		Forced >= 0 ? (Forced == 1 ? TEXT(" (forced aboard)") : TEXT(" (forced off)")) : TEXT(""),
 		bAboard ? *FString::Printf(TEXT("%d stowaway(s) aboard"), Count) : TEXT("no stowaway this run"));
 	if (!bAboard)
 	{

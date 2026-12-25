@@ -60,6 +60,10 @@ namespace TTMVitalsFx
 	/** A sound by name, /Game/Audio/SFX, else /Game/Audio (the mixes and attenuations). Cached like LoadHudTexture. */
 	TOTHEMOON_API UObject* LoadAudioAsset(const TCHAR* Name);
 
+	/** R2: any asset by name in Folder (the folder must be cooked: DirectoriesToAlwaysCook). Cached and held like
+	 *  LoadHudTexture; a missing one is looked up again every 5 s, never with a warning. */
+	TOTHEMOON_API UObject* FindAsset(const TCHAR* Name, const TCHAR* Folder);
+
 	/** Local, the owner: the three screen edges. Drawn over the helmet frame and under the HUD text. */
 	TOTHEMOON_API void DrawEdges(const APlayerController* PC, UCanvas* Canvas, bool bSeatedPilot);
 

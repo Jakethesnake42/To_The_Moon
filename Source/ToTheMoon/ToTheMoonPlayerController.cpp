@@ -69,6 +69,10 @@
 #include "EVA/EvaOuterJobPoint.h"
 #include "EVA/OutsideStateComponent.h"
 #include "Company/CompanyComponent.h"
+#include "Company/WishBookWidget.h"
+#include "Company/WishBookLectern.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "GameFramework/PawnMovementComponent.h"
 
 namespace TTMPaxTraceHelpers
@@ -452,6 +456,30 @@ FText AToTheMoonPlayerController::GetUseKeyLabel() const
 	{
 		const TArray<FKey> Keys = Subsystem->QueryKeysMappedToAction(UseAction);
 		const FKey* Picked = Keys.FindByPredicate([](const FKey& Key) { return !Key.IsGamepadKey() && !Key.IsTouch(); });
+		// R2 editor round: after a reconnect the live query can hold only the gamepad key ("Gamepad Face Button Left").
+		// Look for the keyboard key in the default contexts before falling back to a gamepad key.
+		FKey FromDefaults;
+		if (!Picked)
+		{
+			for (const TArray<UInputMappingContext*>* Contexts : { &DefaultMappingContexts, &MobileExcludedMappingContexts })
+			{
+				for (const UInputMappingContext* Context : *Contexts)
+				{
+					if (!Context)
+					{
+						continue;
+					}
+					for (const FEnhancedActionKeyMapping& Mapping : Context->GetMappings())
+					{
+						if (!FromDefaults.IsValid() && Mapping.Action == UseAction && !Mapping.Key.IsGamepadKey() && !Mapping.Key.IsTouch())
+						{
+							FromDefaults = Mapping.Key;
+						}
+					}
+				}
+			}
+			Picked = FromDefaults.IsValid() ? &FromDefaults : nullptr;
+		}
 		if (!Picked && Keys.Num() > 0)
 		{
 			Picked = &Keys[0];
@@ -462,6 +490,32 @@ FText AToTheMoonPlayerController::GetUseKeyLabel() const
 		}
 	}
 	return NSLOCTEXT("ToTheMoon", "UseKeyUnbound", "Use");
+}
+
+bool AToTheMoonPlayerController::IsUseKey(const FKey& Key) const
+{
+	if (!UseAction || !Key.IsValid())
+	{
+		return false;
+	}
+	const ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	const UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (Subsystem && Subsystem->QueryKeysMappedToAction(UseAction).Contains(Key))
+	{
+		return true;
+	}
+	for (const TArray<UInputMappingContext*>* Contexts : { &DefaultMappingContexts, &MobileExcludedMappingContexts })
+	{
+		for (const UInputMappingContext* Context : *Contexts)
+		{
+			if (Context && Context->GetMappings().ContainsByPredicate([this, &Key](const FEnhancedActionKeyMapping& Mapping)
+				{ return Mapping.Action == UseAction && Mapping.Key == Key; }))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 void AToTheMoonPlayerController::OnUsePressed()
@@ -912,13 +966,23 @@ void AToTheMoonPlayerController::MissionStart(const FString& RunTypeName)
 {
 #if !UE_BUILD_SHIPPING
 	EMissionRunType RunType = EMissionRunType::Cargo;
-	if (!RunTypeName.TrimStartAndEnd().IsEmpty() && !TTMMissionCmdHelpers::ParseMissionEnumName(RunTypeName, RunType))
+	// R2: "MissionStart <type> hangar" holds in the Hangar first; plain MissionStart skips it (every test script)
+	TArray<FString> Words;
+	RunTypeName.ParseIntoArrayWS(Words);
+	bool bHangar = false;
+	if (Words.Num() > 0 && Words.Last().Equals(TEXT("hangar"), ESearchCase::IgnoreCase))
 	{
-		PrintMissionDebug(FString::Printf(TEXT("MissionStart: unknown run type '%s'. Use one of: %s"),
-			*RunTypeName, *TTMMissionCmdHelpers::ListMissionEnumNames<EMissionRunType>()));
+		bHangar = true;
+		Words.Pop();
+	}
+	const FString TypeWord = Words.Num() > 0 ? Words[0] : FString();
+	if (!TypeWord.IsEmpty() && !TTMMissionCmdHelpers::ParseMissionEnumName(TypeWord, RunType))
+	{
+		PrintMissionDebug(FString::Printf(TEXT("MissionStart: unknown run type '%s'. Use one of: %s (add \"hangar\" to hold in the Hangar)"),
+			*TypeWord, *TTMMissionCmdHelpers::ListMissionEnumNames<EMissionRunType>()));
 		return;
 	}
-	ServerMissionStart(RunType);
+	ServerMissionStart(RunType, bHangar);
 #endif
 }
 
@@ -998,11 +1062,11 @@ void AToTheMoonPlayerController::MissionHUD()
 	}
 }
 
-void AToTheMoonPlayerController::ServerMissionStart_Implementation(EMissionRunType RunType)
+void AToTheMoonPlayerController::ServerMissionStart_Implementation(EMissionRunType RunType, bool bHangar)
 {
 #if !UE_BUILD_SHIPPING
-	UE_LOG(LogMission, Log, TEXT("MissionStart %s requested by %s."),
-		*UMissionDirectorComponent::GetRunTypeDisplayName(RunType).ToString(), *GetNameSafe(PlayerState));
+	UE_LOG(LogMission, Log, TEXT("MissionStart %s%s requested by %s."),
+		*UMissionDirectorComponent::GetRunTypeDisplayName(RunType).ToString(), bHangar ? TEXT(" (Hangar)") : TEXT(""), *GetNameSafe(PlayerState));
 
 	if (!StaticEnum<EMissionRunType>()->IsValidEnumValue(static_cast<int64>(RunType)))
 	{
@@ -1018,7 +1082,7 @@ void AToTheMoonPlayerController::ServerMissionStart_Implementation(EMissionRunTy
 		return;
 	}
 
-	if (!GameMode->StartMission(RunType))
+	if (!GameMode->StartMission(RunType, bHangar))
 	{
 		TTMMissionCmdHelpers::ReplyMissionRejected(this, TEXT("MissionStart rejected: no mission director (see the server log)."));
 	}
@@ -1034,6 +1098,13 @@ void AToTheMoonPlayerController::ServerMissionNext_Implementation()
 	if (!Director)
 	{
 		TTMMissionCmdHelpers::ReplyMissionRejected(this, TEXT("MissionNext rejected: no mission director."));
+		return;
+	}
+
+	// R2: in the Hangar, MissionNext opens the gate (any player, as the debug commands are)
+	if (Director->IsInHangar())
+	{
+		Director->ServerOpenGate(TEXT("MissionNext"));
 		return;
 	}
 
@@ -2034,6 +2105,74 @@ void AToTheMoonPlayerController::CompanyTestFee(const FString& Credits)
 #endif
 }
 
+void AToTheMoonPlayerController::WishBookList()
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("WishBookList"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::WishBookOrder(const FString& Id)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("WishBookOrder"), Id.Left(48));
+#endif
+}
+
+void AToTheMoonPlayerController::WishBookSign()
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("WishBookSign"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::WishBookCancel()
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("WishBookCancel"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::WishBookReturn(const FString& Id)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("WishBookReturn"), Id.Left(48));
+#endif
+}
+
+void AToTheMoonPlayerController::WishBookOpen()
+{
+#if !UE_BUILD_SHIPPING
+	// The debug look: stays open outside the Hangar too (its buttons still go to the server, which refuses there)
+	ShowWishBook(true);
+	if (UWishBookWidget* Book = Cast<UWishBookWidget>(WishBookWidget))
+	{
+		Book->bDebugKeepOpen = true;
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::HangarOpen()
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("HangarOpen"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::CompanyGive(const FString& Id)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("Give"), Id.Left(48));
+#endif
+}
+
+void AToTheMoonPlayerController::CompanyTake(const FString& Id)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("Take"), Id.Left(48));
+#endif
+}
+
 void AToTheMoonPlayerController::ServerCompanyCommand_Implementation(const FString& Command, const FString& Args)
 {
 #if !UE_BUILD_SHIPPING
@@ -2696,6 +2835,88 @@ void AToTheMoonPlayerController::ShowRunResults(bool bShow)
 		SetShowMouseCursor(false);
 		UE_LOG(LogMission, Log, TEXT("Results screen closed."));
 	}
+}
+
+void AToTheMoonPlayerController::ClientOpenWishBook_Implementation()
+{
+	ShowWishBook(true);
+}
+
+void AToTheMoonPlayerController::ServerWishBookAction_Implementation(EWishBookAction Action, FName ItemId)
+{
+	UCompanyComponent* Company = UCompanyComponent::Get(this);
+	if (!Company)
+	{
+		return;
+	}
+	// R2 review [Claude, 25 Dec 2026]: only the lectern hold countersigns (a crewmate has to walk over and hold the pen)
+	if (Action == EWishBookAction::Countersign)
+	{
+		ClientMessage(TEXT("[Company] Countersign at the Wish Book lectern: hold Use for 1 s."));
+		return;
+	}
+	// The book's buttons work at the lectern only: the Use reach (with its lag slack) from any lectern
+	bool bNear = false;
+	for (TActorIterator<AWishBookLectern> It(GetWorld()); It && !bNear; ++It)
+	{
+		bNear = IsWithinUseReach(*It);
+	}
+	if (!bNear)
+	{
+		UE_LOG(LogCompany, Log, TEXT("[WishBook] %s's %s refused: not at a Wish Book lectern."), *GetNameSafe(PlayerState),
+			*UEnum::GetValueAsString(Action));
+		ClientMessage(TEXT("[Company] The Wish Book's order forms are at the lectern: walk back to it."));
+		return;
+	}
+	// Everything else is checked on the company (the Hangar, listed, unlocked, owned, pending, CREDIT HOLD, the bank, who)
+	Company->ServerShopActionBy(this, Action, ItemId);
+}
+
+void AToTheMoonPlayerController::ShowWishBook(bool bShow)
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+	if (!bShow)
+	{
+		if (WishBookWidget)
+		{
+			WishBookWidget->RemoveFromParent();
+			WishBookWidget = nullptr;
+			// Give the input back unless the results screen holds it
+			if (!bRunResultsOwnsInput)
+			{
+				SetInputMode(FInputModeGameOnly());
+				SetShowMouseCursor(false);
+			}
+			UE_LOG(LogCompany, Log, TEXT("[WishBook] Closed."));
+		}
+		return;
+	}
+	if (WishBookWidget || bRunResultsShown)
+	{
+		return;
+	}
+	const TSubclassOf<UUserWidget> WidgetClass = WishBookWidgetClass ? WishBookWidgetClass : TSubclassOf<UUserWidget>(UWishBookWidget::StaticClass());
+	WishBookWidget = CreateWidget<UUserWidget>(this, WidgetClass);
+	if (!WishBookWidget)
+	{
+		return;
+	}
+	WishBookWidget->AddToPlayerScreen(9);
+	// The reader stands still: UI input only, the mouse on (Esc closes it)
+	StopLocalUse(TEXT("Wish Book"));
+	FInputModeUIOnly InputMode;
+	InputMode.SetWidgetToFocus(WishBookWidget->TakeWidget());
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	SetInputMode(InputMode);
+	SetShowMouseCursor(true);
+	if (USoundBase* Flip = Cast<USoundBase>(TTMVitalsFx::LoadAudioAsset(TEXT("SFX_BookPageFlip"))))
+	{
+		UGameplayStatics::PlaySound2D(this, Flip);
+	}
+	UE_LOG(LogCompany, Log, TEXT("[WishBook] Opened."));
 }
 
 void AToTheMoonPlayerController::ClientMessage_Implementation(const FString& S, FName Type, float MsgLifeTime)

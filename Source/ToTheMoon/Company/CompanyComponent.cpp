@@ -179,6 +179,12 @@ void UCompanyComponent::BeginPlay()
 
 void UCompanyComponent::HandleCrewJoinOrLeave(AGameModeBase* GameMode, APlayerController* NewPlayer)
 {
+	// R2: the host's name for clients ("<host> opens the gate"): the host logs in first
+	if (HasServerAuthority() && NewPlayer && NewPlayer->IsLocalController() && NewPlayer->PlayerState
+		&& NetState.HostName != NewPlayer->PlayerState->GetPlayerName())
+	{
+		CommitNetState();
+	}
 	HandleCrewLeave(GameMode, NewPlayer);
 }
 
@@ -189,6 +195,8 @@ void UCompanyComponent::HandleCrewLeave(AGameModeBase* GameMode, AController* Ex
 	{
 		return;
 	}
+	// R2: the requester leaving cancels their pending order (a joiner never has one)
+	ShopHandleLeave(Exiting);
 	// After the player array and the leave's own bookkeeping settle (a left-mid-nap record, the last leaver: next tick)
 	World->GetTimerManager().SetTimer(CrewRefreshHandle, FTimerDelegate::CreateWeakLambda(this, [this]()
 	{
@@ -412,6 +420,8 @@ void UCompanyComponent::HandleMissionStarted(EMissionRunType RunType)
 	{
 		return;
 	}
+	// R2: a new mission drops any pending order and the last visit's returns (the Hangar, if any, opens a new visit)
+	ShopResetVisit(TEXT("a new mission"), true);
 	// A new run: the last statement is closed (the results screen closes on every machine)
 	bRunBanked = false;
 	bLedgerOpen = false;
@@ -426,6 +436,11 @@ void UCompanyComponent::HandleMissionStarted(EMissionRunType RunType)
 
 void UCompanyComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
 {
+	// R2: into the Hangar opens a shop visit; out of it (the gate, a debug jump) closes it
+	if (HasServerAuthority())
+	{
+		ShopHandleHangarChange();
+	}
 	if (!HasServerAuthority() || NewPhase == EMissionPhase::Payout)
 	{
 		return;	// Payout clears it when it banks the statement
@@ -540,6 +555,18 @@ void UCompanyComponent::BankRun(const FRunSummary& Summary)
 void UCompanyComponent::CommitNetState()
 {
 	NetState.bCreditHold = NetState.Company.Bank < Tuning.ShopClosedBelow;
+	if (const UWorld* World = GetWorld())
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			const APlayerController* PC = It->Get();
+			if (PC && PC->IsLocalController() && PC->PlayerState)
+			{
+				NetState.HostName = PC->PlayerState->GetPlayerName();
+				break;
+			}
+		}
+	}
 	++NetState.ChangeSerial;
 	if (AActor* Owner = GetOwner())
 	{
@@ -550,6 +577,43 @@ void UCompanyComponent::CommitNetState()
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Tests: the sandbox (nothing written while a test runs)
+
+#if !UE_BUILD_SHIPPING
+void UCompanyComponent::BeginTestSandbox(const TCHAR* Who)
+{
+	if (!HasServerAuthority() || bTestSandbox)
+	{
+		return;
+	}
+	bTestSandbox = true;
+	TestSandboxCompany = NetState.Company;
+	TestSandboxSlot = NetState.Slot;
+	TestSandboxWho = Who ? Who : TEXT("a");
+	UE_LOG(LogCompany, Display, TEXT("[Company] Test sandbox on (%s): %s (slot %d, bank %d) is kept in memory; nothing is saved until it ends."),
+		*TestSandboxWho, *NetState.Company.CompanyName, NetState.Slot, NetState.Company.Bank);
+}
+
+void UCompanyComponent::EndTestSandbox()
+{
+	if (!HasServerAuthority() || !bTestSandbox)
+	{
+		return;
+	}
+	// The company as it was: this visit's shop state and an open run statement go with it
+	ShopResetVisit(TEXT("the test sandbox ended"), false);
+	NetState.Company = TestSandboxCompany;
+	NetState.Slot = TestSandboxSlot;
+	bLedgerOpen = false;
+	bTestSandbox = false;
+	DebugShopCrewOverride = 0;
+	CommitNetState();
+	UE_LOG(LogCompany, Display, TEXT("[Company] Test sandbox off (%s): %s is back as it was (bank %d); the save was never written."),
+		*TestSandboxWho, *NetState.Company.CompanyName, NetState.Company.Bank);
+}
+#endif
+
+// ---------------------------------------------------------------------------------------------------------------
 // Server: slots
 
 bool UCompanyComponent::WriteSave(const TCHAR* Why)
@@ -557,6 +621,12 @@ bool UCompanyComponent::WriteSave(const TCHAR* Why)
 	if (!HasServerAuthority() || !UTTMCompanySave::IsValidSlot(NetState.Slot))
 	{
 		return false;
+	}
+	if (bTestSandbox)
+	{
+		// A test runs: the save on disk stays as it was (EndTestSandbox puts the company back)
+		UE_LOG(LogCompany, Verbose, TEXT("[Company] Not saved (%s): the %s test sandbox is on."), Why, *TestSandboxWho);
+		return true;
 	}
 	UTTMCompanySave* Save = NewObject<UTTMCompanySave>(GetTransientPackage());
 	Save->Company = NetState.Company;
@@ -588,8 +658,37 @@ bool UCompanyComponent::WriteSave(const TCHAR* Why)
 	return bOk;
 }
 
+void UCompanyComponent::ServerReloadForSaveFiles(const TCHAR* Why)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	if (bTestSandbox)
+	{
+		UE_LOG(LogCompany, Warning, TEXT("[Company] The %s test sandbox is dropped: the save files changed."), *TestSandboxWho);
+		bTestSandbox = false;
+		DebugShopCrewOverride = 0;
+	}
+	if (bLedgerOpen)
+	{
+		UE_LOG(LogCompany, Warning, TEXT("[Company] This run's statement is dropped (%s): it banks into no company."), Why);
+	}
+	ShopResetVisit(Why, false);
+	bLedgerOpen = false;
+	NetState.Ledger = FCompanyRunLedger();
+	NetState.Slot = 0;
+	NetState.Company = FCompanyData();
+	LoadActiveCompany();
+	CommitNetState();
+	TTMCompanyLocal::CompanyTellHost(GetWorld(), FString::Printf(TEXT("[Company] %s: %s, bank %s (%s)."), Why, *NetState.Company.CompanyName,
+		*TTMCompanyLocal::CompanyMoney(NetState.Company.Bank), *UTTMCompanySave::GetSlotName(NetState.Slot)), TTMCompanyLocal::CompanyTellHostTries);
+}
+
 void UCompanyComponent::LoadActiveCompany()
 {
+	// The one line that says which files this session reads and writes
+	UE_LOG(LogCompany, Display, TEXT("[Company] Active %s"), *UTTMCompanySave::DescribeSaveFiles());
 	FString Why;
 	const int32 Slot = UTTMCompanySave::FindMostRecentSlot();
 	if (Slot != 0 && LoadCompany(Slot, Why))
@@ -627,6 +726,8 @@ bool UCompanyComponent::LoadCompany(int32 Slot, FString& OutWhy)
 	}
 	NetState.Slot = Slot;
 	NetState.Company = Save->Company;
+	// R2: an order or a return of the old company never carries over
+	ShopResetVisit(TEXT("company switched"), false);
 	if (NetState.Company.CompanyName.IsEmpty())
 	{
 		NetState.Company.CompanyName = UTTMCompanySave::GetDefaultCompanyName();
@@ -676,6 +777,7 @@ bool UCompanyComponent::MakeNewCompany(int32 Slot, const FString& Name, FString&
 	const FString Trimmed = Name.TrimStartAndEnd().Left(TTMCompany::CompanyNameMaxLength);
 	NetState.Slot = Slot;
 	NetState.Company = FCompanyData();
+	ShopResetVisit(TEXT("company switched"), false);
 	NetState.Company.CompanyName = Trimmed.IsEmpty() ? UTTMCompanySave::GetDefaultCompanyName() : Trimmed;
 	NetState.Company.Bank = Tuning.StartingBalance;
 	bLedgerOpen = false;
@@ -748,6 +850,11 @@ void UCompanyComponent::RunDebugCommand(const FString& Command, const FString& A
 			OutLines[0] += TEXT(" (NOT SAVED: the save failed)");
 		}
 	};
+	// R2: WishBookList, WishBookOrder, WishBookSign, WishBookCancel, WishBookReturn, HangarOpen, Give, Take
+	if (RunShopDebugCommand(Command, Args, By, OutLines))
+	{
+		return;
+	}
 	FString Why;
 	if (Command.Equals(TEXT("List"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Status"), ESearchCase::IgnoreCase))
 	{
@@ -867,7 +974,7 @@ void UCompanyComponent::RunDebugCommand(const FString& Command, const FString& A
 		OutLines.Add(FString::Printf(TEXT("Fee of %s on this run's statement."), *CompanyMoney(Credits)));
 		return;
 	}
-	OutLines.Add(TEXT("Company commands: CompanyList, CompanyNew <slot> [name], CompanyLoad <slot>, CompanyRename <name>, CompanyDelete <slot>, CompanyBank <n> (host only), CompanyTestFee <n>"));
+	OutLines.Add(TEXT("Company commands: CompanyList, CompanyNew <slot> [name], CompanyLoad <slot>, CompanyRename <name>, CompanyDelete <slot>, CompanyBank <n> (host only), CompanyTestFee <n>; R2: WishBookList, WishBookOrder <id>, WishBookSign, WishBookCancel, WishBookReturn <id>, HangarOpen, CompanyGive <id>, CompanyTake <id> (host only)"));
 #endif
 }
 

@@ -31,9 +31,10 @@ struct FCompanyTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company")
 	int32 StartingBalance = 1000;
 
-	/** Bank.DebtFloor: a statement never closes below this (credits); the rest is written off. */
+	/** Bank.DebtFloor: a statement never closes below this (credits); the rest is written off. Economy R2 (f889184):
+	 *  -2,250 for a crew of two or more. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company")
-	int32 DebtFloor = -2500;
+	int32 DebtFloor = -2250;
 
 	/** Bank.DebtFloorSolo: the floor for a crew of one (credits). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company")
@@ -50,6 +51,72 @@ struct FCompanyTuning
 	/** Bank.ShopClosedBelow: CREDIT HOLD (team purchases refused, R2) while the bank is below this (credits). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company")
 	int32 ShopClosedBelow = 0;
+
+	/** Shop.CountersignSeconds (R2): a team order waits this long for a second crew member's signature (solo needs none). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company|Shop", meta = (ClampMin = "1", Units = "Seconds"))
+	float CountersignWindowSeconds = 20.0f;
+
+	/** Shop.RefundFullUntilGate (R2): purchases from this Hangar visit can be returned for the price paid until the gate opens. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company|Shop")
+	bool bFullRefundUntilGateOpens = true;
+
+	/** R2 [Claude, 25 Dec 2026]: the hold on the lectern that countersigns (or cancels your own order), and on the gate lever. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company|Shop", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float CountersignHoldSeconds = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company|Shop", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float GateLeverHoldSeconds = 1.0f;
+
+	/** R2 review [Claude, 25 Dec 2026]: letting go of the lectern's hold within this long is a tap and opens the book (so
+	 *  a crewmate can read before signing and the requester can reach CANCEL). Server time, so lag barely moves it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company|Shop", meta = (ClampMin = "0.05", Units = "Seconds"))
+	float LecternTapSeconds = 0.4f;
+};
+
+/** R2: what a player does at Gibby's Wish Book (UCompanyComponent::ServerShopAction). */
+UENUM(BlueprintType)
+enum class EWishBookAction : uint8
+{
+	/** ORDER: solo, paid and fitted at once; two or more, a pending order for another crew member to countersign. */
+	Order,
+	/** Another crew member's 1 s hold on the lectern: the pending order is paid and fitted. */
+	Countersign,
+	/** The requester or the host drops the pending order (nothing was spent). */
+	Cancel,
+	/** RETURN: an item bought in this Hangar visit goes back for the price paid (the buyer or the host). */
+	Return
+};
+
+/** R2 (Docs/RewardLoop_Plan.md "R2 build spec" 5): a team order waiting for a countersign. Replicated, never saved. */
+USTRUCT(BlueprintType)
+struct FCompanyPendingOrder
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	bool bValid = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	FName ItemId;
+
+	/** The price at the order (credits). */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 Price = 0;
+
+	/** UCrewLossSubsystem::GetPlayerKey of the requester (the net id, else the name) and their name. */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	FString RequesterKey;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	FString RequesterName;
+
+	/** Server world time the window closes (AGameStateBase::GetServerWorldTimeSeconds). */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	double EndServerTime = 0.0;
+
+	/** "REQUISITION No. 0042". */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 RequisitionNo = 0;
 };
 
 /**
@@ -243,4 +310,30 @@ struct FCompanyNetState
 	/** Goes up on every change (UI refreshes on it). */
 	UPROPERTY(BlueprintReadOnly, Category = "Company")
 	int32 ChangeSerial = 0;
+
+	/** R2: the team order waiting for a countersign (one per company). Not saved. */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	FCompanyPendingOrder PendingOrder;
+
+	/** R2: the ids bought in this Hangar visit (RETURN on their pages); cleared when the gate opens. The prices paid stay on
+	 *  the server. Not saved. */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	TArray<FName> ReturnableIds;
+
+	/** R2: who bought each of ReturnableIds (same order; UCrewLossSubsystem::GetPlayerKey), so the panel shows RETURN to the
+	 *  buyer and the host only. */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	TArray<FString> ReturnableBuyerKeys;
+
+	/** R2 cosmetics, every machine (seeded at the first read, so a late joiner hears nothing): the capsule went up the
+	 *  tube (an order sent, a countersign, a return), a purchase was paid (the till). */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 TubeSerial = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 PaidSerial = 0;
+
+	/** R2: the listen-server host's name (the company and its save are theirs), for "<host> opens the gate". */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	FString HostName;
 };

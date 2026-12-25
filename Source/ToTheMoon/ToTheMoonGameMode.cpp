@@ -17,6 +17,14 @@
 #include "EngineUtils.h"
 #include "TimerManager.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
+
+namespace TTMGameModeHangarLocal
+{
+	TAutoConsoleVariable<int32> CVarSkipHangar(TEXT("ttm.SkipHangar"), 0,
+		TEXT("R2: 1 skips the Hangar everywhere (CONTINUE, NextRun and the auto-start go straight to Boarding). For test scripts."));
+}
 
 AToTheMoonGameMode::AToTheMoonGameMode()
 {
@@ -145,9 +153,9 @@ void AToTheMoonGameMode::TryAutoStartMission()
 		return;
 	}
 	const UMissionDirectorComponent* Director = GetMissionDirector();
-	if (Director && Director->IsMissionActive())
+	if (Director && (Director->IsMissionActive() || Director->IsInHangar()))
 	{
-		// Someone typed MissionStart first: leave their mission alone
+		// Someone typed MissionStart first (R2: a Hangar hold counts): leave their mission alone
 		GetWorldTimerManager().ClearTimer(AutoStartTimer);
 		return;
 	}
@@ -178,7 +186,8 @@ void AToTheMoonGameMode::TryAutoStartMission()
 	UE_LOG(LogMission, Log, TEXT("Auto-start: %s run (%s)%s."), *UEnum::GetDisplayValueAsText(RunType).ToString(),
 		bAutoStartRunTypeFromLevel ? TEXT("picked from the level") : TEXT("game mode setting"),
 		bHavePawn ? TEXT("") : TEXT(", no player pawn after 10 s"));
-	StartMission(RunType);
+	// R2: a session's first run opens in the Hangar too, so a crew can shop first (ttm.SkipHangar 1 skips it)
+	StartMission(RunType, ShouldUseHangar());
 }
 
 EMissionRunType AToTheMoonGameMode::PickAutoStartRunType() const
@@ -199,7 +208,14 @@ EMissionRunType AToTheMoonGameMode::PickAutoStartRunType() const
 	return EMissionRunType::Cargo;
 }
 
-bool AToTheMoonGameMode::StartMission(EMissionRunType RunType)
+bool AToTheMoonGameMode::ShouldUseHangar()
+{
+	// [Claude, 25 Dec 2026] unattended runs (the headless suites: -unattended) skip it too, so every existing test that
+	// relies on the auto-start or NextRun reaches Boarding as before; ttm.WishBookTest enters the Hangar itself
+	return TTMGameModeHangarLocal::CVarSkipHangar.GetValueOnGameThread() == 0 && !FApp::IsUnattended();
+}
+
+bool AToTheMoonGameMode::StartMission(EMissionRunType RunType, bool bHangar)
 {
 	UMissionDirectorComponent* Director = GetMissionDirector();
 	if (!Director)
@@ -208,7 +224,7 @@ bool AToTheMoonGameMode::StartMission(EMissionRunType RunType)
 		return false;
 	}
 
-	return Director->StartMission(RunType, FindMissionTemplate(RunType));
+	return Director->StartMission(RunType, FindMissionTemplate(RunType), bHangar);
 }
 
 const UMissionTemplate* AToTheMoonGameMode::FindMissionTemplate(EMissionRunType RunType) const

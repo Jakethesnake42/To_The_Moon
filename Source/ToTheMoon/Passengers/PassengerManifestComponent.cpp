@@ -401,6 +401,8 @@ void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	bRoughRideApplied = false;
 	bRoughRotationApplied = false;
 	FieldNearMissMoods = 0;
+	bRosterWaitsForGate = false;
+	RosterStartsThisMission = 0;
 	BagDentsSeen.Reset();
 	BagLossSeen.Reset();
 	LastGroundStumbleTime.Reset();
@@ -413,6 +415,27 @@ void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	}
 
 	Tuning = GetTemplate()->PassengerTuning;
+	// R2 [Claude, 25 Dec 2026]: into the Hangar, the passengers arrive when the gate opens (at their queue spots, as the
+	// shutter rolls up); a run that skips the Hangar spawns them now, as before
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (Director && Director->IsStartingIntoHangar())
+	{
+		bRosterWaitsForGate = true;
+		UE_LOG(LogPassengers, Log, TEXT("New passenger manifest: %d passenger(s) arrive when the gate opens (the Hangar)."), Tuning.Roster.Num());
+		MarkManifestChanged();
+		return;
+	}
+	StartRoster();
+}
+
+void UPassengerManifestComponent::StartRoster()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	bRosterWaitsForGate = false;
 	TryBindShipMotion();
 	SpawnRoster();
 
@@ -420,6 +443,8 @@ void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
 		FMath::Max(0.05f, Tuning.AboardCheckIntervalSeconds), true);
 	RebuildEntries();
 	MarkManifestChanged();
+	++RosterStartsThisMission;
+	OnRosterStarted.Broadcast();
 }
 
 void UPassengerManifestComponent::DestroyPassengers()
@@ -862,6 +887,13 @@ void UPassengerManifestComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMi
 	{
 		UE_LOG(LogPassengers, Log, TEXT("Jumped back before the Launch after the gate: the passenger manifest resets as at MissionStart."));
 		ResetForNewMission(CurrentRunType);
+	}
+
+	// R2: the gate opened (out of the Hangar into the first phase): the roster arrives, then Boarding opens below
+	if (bRosterWaitsForGate && NewPhase != EMissionPhase::None && HasServerAuthority())
+	{
+		UE_LOG(LogPassengers, Log, TEXT("The gate opened: the passengers arrive at the gate."));
+		StartRoster();
 	}
 
 	if (Manifest.Entries.Num() == 0)

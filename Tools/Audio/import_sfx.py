@@ -93,6 +93,16 @@ SETTINGS = {
     'HaloChime': ('S', 0.5, False),
     'HeckleBoop': ('S', 0.6, False),
     'CrewLostSting': (None, 0.7, False),
+    # Reward loop R2, the Hangar and Wish Book (Docs/Art/RewardLoop_Brief.md section 6). The till and the honk are UI
+    # sounds, 2D at -3 dB (0.7); nothing in the Hangar is louder than the PA. A lapsed order plays the honk at 0.35.
+    'TubeThunk': ('S', 0.7, False),
+    'TillKaChing': (None, 0.7, False),
+    'RejectedHonk': (None, 0.7, False),
+    'FitOutClatter': ('S', 0.7, False),
+    'GateLeverClunk': ('M', 0.8, False),
+    'GateLeverRatchet': ('S', 0.5, True),
+    'ShutterRattle': ('M', 0.7, False),
+    'BookPageFlip': (None, 0.5, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large',
        'H': '/Game/Audio/ATT_SFX_Heartbeat'}

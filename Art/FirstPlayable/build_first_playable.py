@@ -4582,6 +4582,11 @@ VITALS_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_vita
 if os.path.isfile(VITALS_PY):
     exec(compile(open(VITALS_PY, encoding='utf-8').read(), VITALS_PY, 'exec'))
     vitals_meshes()
+# ================================================================ 30. Reward loop R2 the Hangar and Wish Book (look): build_reward_r2.py
+REWARD_R2_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_reward_r2.py')
+if os.path.isfile(REWARD_R2_PY):
+    exec(compile(open(REWARD_R2_PY, encoding='utf-8').read(), REWARD_R2_PY, 'exec'))
+    reward_r2_meshes()
 
 SECTION = 'Kit'
 
@@ -4618,6 +4623,8 @@ if 'f6e_post_build' in globals():
     f6e_post_build()                            # F6e-3: tris, bounds, sockets (UE), the valve's Use box
 if 'vitals_post_build' in globals():
     vitals_post_build()                         # stage 17 V5: tris vs budget, bounds, sockets (UE)                           # dome terminal T2: tris, bounds, sockets (UE), arch fit, tube end
+if 'reward_r2_post_build' in globals():
+    reward_r2_post_build()                      # reward loop R2: tris vs budget, bounds, sockets (UE)
 
 # ================================================================ preview layouts
 
@@ -5790,6 +5797,8 @@ if 'f6e_previews' in globals():
     f6e_previews()                              # F6e-3: suits with the Gibby Jets, mock jet puffs, the valve (Y -20 km)
 if 'vitals_previews' in globals():
     vitals_previews()                           # stage 17 V5: stars and halo, the rack, the canister, the hood (Y +41 km)                             # dome terminal T2: the berth, gangway and dome at Y +20 km (render-hidden)
+if 'reward_r2_previews' in globals():
+    reward_r2_previews()                        # reward loop R2: the Gate 3 deck kit, the lever study, the cabin decor (Y +43 km)
 if 'earthsky_previews' in globals():
     earthsky_previews()                         # Earth launch E5: puffs, the punch shell, the Origin Earth, the cloud deck
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
@@ -6435,6 +6444,8 @@ if (not ONLY or ONLY == 'F6e') and 'f6e_renders' in globals():
     f6e_renders()                           # F6e-3: 55_GibbyJets_Pack, 56_GibbyJets_FX
 if (not ONLY or ONLY == 'Vitals') and 'vitals_renders' in globals():
     vitals_renders()                        # stage 17 V5: 57_Vitals
+if (not ONLY or ONLY == 'RewardR2') and 'reward_r2_renders' in globals():
+    reward_r2_renders()                     # reward loop R2: 60_RewardR2
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

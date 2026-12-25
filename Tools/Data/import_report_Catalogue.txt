@@ -1,0 +1,7 @@
+CSV C:/Users/Mulli/Projects/To_the_Moon/Data/Catalogue.csv: 33 rows, columns ['Id', 'Name', 'Kind', 'Currency', 'Price', 'UnlockType', 'UnlockCount', 'Requires', 'Removes', 'Status', 'InShop', 'Pitch', 'WhatItDoes', 'FinePrint']
+/Game/Data/DT_Catalogue: fill from CSV True, 33 rows (CSV 33)
+column Pitch: 2 rows filled in the table, 2 in the CSV
+column WhatItDoes: 2 rows filled in the table, 2 in the CSV
+column FinePrint: 2 rows filled in the table, 2 in the CSV
+InShop = 1: ['DECOR_Bobblehead (0)', 'DECOR_LavaLamp (400)']
+saved True

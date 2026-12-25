@@ -1,6 +1,6 @@
 # Reward Loop Plan: the bank, the catalogue, cosmetics and ship upgrades (milestone 5)
 
-**Status (25 Dec 2026): R1 built (company save and bank); R2 build spec ready ("R2 build spec" under section 12); R3-R5 spec only.** Owner: game-designer, numbers by economy-designer. The build spec for
+**Status (25 Dec 2026): R1 built (company save and bank); R2 built (the Hangar and the Wish Book), reviewed by reading, needs playtest ("R2 playtest checklist"); R3-R5 spec only.** Owner: game-designer, numbers by economy-designer. The build spec for
 the part of milestone 5 that `Docs/Roadmap.md` said "still needs a spec": the company bank, the shop, cosmetics and ship
 upgrades, with the roof pillbox asteroid blaster (`Docs/ShipLayout_Plan.md` section 11) as the first big upgrade. Every
 design call here was made by Claude while Jake was away and is marked **[Claude, 18 Dec 2026]**; the full list is in
@@ -178,6 +178,8 @@ owner-only path as side gig rewards.
 
 ## 5. Ship upgrades
 
+> The effects of the first three are re-stated against the built code in "R3 build spec" (section 12, 25 Dec 2026): the Quick-Ratchet self-latches crates set down by hand before lift-off and halves hand strapping, Padded Seats make mood losses x0.6 while seated (mood has no steady fall), the Long Hose is the depot hose at 18 m plus a clamp that holds every other unbraced surge, "lighter" is dropped.
+
 **Rules every upgrade follows [Claude, 18 Dec 2026]:**
 1. **It removes one kind of chaos, never all of it** (Vision). It names the chaos it removes (`Removes` column).
 2. **It is fun first, money second.** No upgrade pays for itself in saved fees in under 10 runs (W5), so buying is a
@@ -205,6 +207,8 @@ The effect sizes (x0.5, 50%, 20%, x0.6) are PLACEHOLDERS for playtest; the price
 money rules, not by what they save.
 
 ## 6. The Rock-Buster Pillbox in the shop (stage P3)
+
+> Not part of R3 any more: the pillbox is its own stage, P1 -> P2 -> P3, after R3 ("R3 build spec", 25 Dec 2026).
 
 Everything about how it plays stays in `Docs/ShipLayout_Plan.md` section 11 (P1 dome and seat, P2 shots, heat, split
 rocks). This is its place in the reward loop **[Claude, 18 Dec 2026]**:
@@ -347,7 +351,7 @@ prop that wobbles with felt motion (it may fall off; it costs nothing and goes b
 | --- | --- | --- | --- |
 | **R1. Company save and bank** | `UTTMCompanySave` (3 slots), `UCompanyComponent` (replicated bank, record, owned ids), Payout writes the net, Easy Credit and the floor, the ledger strip, the company menu (or a debug default company) | gameplay-coder | 2 players: run, ledger matches the statement; quit at results and reload, bank kept; force a -4,000 run: Easy Credit line, floor, CREDIT HOLD |
 | **R2. The Hangar and the Wish Book** | The Hangar hold on the Gate 3 deck (`bInHangar`, the gate lever, crates locked, debug skips), `DT_Catalogue` with an `InShop` column, the Wish Book with the lava lamp and the bobblehead, requisition, countersign, cancel, returns, CREDIT HOLD refusal, decor sockets. No vouchers (25 Dec 2026). Full spec: "R2 build spec" below | economy-designer (CSV), art-director (brief), gameplay-coder, pipeline-artist (import, placeholders), editor-operator (placement, tests) | See "R2 build spec", test list |
-| **R3. First upgrades and the pillbox in the shop (P3)** | Quick-Ratchet, Long-Reach Hose, Padded Seats; the pillbox bought (after P1 and P2), `bHasPillbox` read from the company | gameplay-coder, physics-netcode (hose, straps); economy-designer re-runs the sims with each fitted | Each upgrade does its one thing for host and client; the pillbox appears after purchase only |
+| **R3. The first three upgrades** | Quick-Ratchet, Long-Reach Hose, Padded Seats; `IsOwned`; the book's SHIP tab. **The pillbox moved to its own stage P1 -> P2 -> P3 after R3** (25 Dec 2026). Full spec: "R3 build spec" below | economy-designer (rows, copy, sims), gameplay-coder, physics-netcode (the set-down mark for the self-latch, 18 m hose check), pipeline-artist, editor-operator | See "R3 build spec", test list |
 | **R4. Personal cosmetics and the allowance** | Allowance at Payout, the YOU tab, the locker mirror, equipped ids replicated, suit colour at the mirror, jumpsuit collar and cuffs, the colour rules in the materials | gameplay-coder; pipeline-artist the items | 3 players: each sees the others' hats and colours; a joiner with a taken colour gets the next free one; GB saved per machine |
 | **R5. Ship cosmetics and commendations** | Paint booth and liveries, decor sockets, the five commendations | gameplay-coder; editor-operator; pipeline-artist | Paint seen by a late joiner; Welcome Aboard after run 1 |
 
@@ -653,6 +657,482 @@ physics-netcode has nothing in R2 (the decor is not a physics prop yet).
 - **The order refusal line** "would take the bank below 0" uses `ShopClosedBelow` (0): confirm that is the rule, rather
   than letting an order take the bank down to exactly the floor.
 
+### R2 build notes (gameplay-coder, 25 Dec 2026)
+
+Built to the spec above; the Must list is in. Server-authoritative throughout: every order, countersign, cancel and
+return is decided in `UCompanyComponent::ServerShopAction` (Company/CompanyShop.cpp); clients only send requests and
+read `FCompanyNetState` (PendingOrder, ReturnableIds, TubeSerial, PaidSerial, HostName).
+
+- **The Hangar is not a phase.** It is phase None with `FMissionPhaseState::bInHangar`, so `IsMissionActive()` is false
+  there and every existing None handler keeps working. `StartMission(Type, Template, bHoldInHangar)` runs the
+  mission-start resets first, then holds; `UMissionDirectorComponent::ServerOpenGate` enters Boarding. The auto-start
+  and `NextRun` use the Hangar unless `ttm.SkipHangar 1` or the run is `-unattended` (every headless suite), so the
+  existing scripts still reach Boarding [Claude, 25 Dec 2026]. `MissionStart cargo hangar` enters it by hand; in the
+  Hangar `MissionNext` opens the gate.
+- **The catalogue** (Company/Catalogue.h/.cpp, `FCatalogueRow`, 13 columns incl. Pitch, WhatItDoes, FinePrint): loads
+  `/Game/Data/DT_Catalogue`; until it is imported, non-Shipping builds parse `Data/Catalogue.csv` and say so
+  (`WishBookList`, `ttm.WishBookTest`), else two built-in rows.
+- **Actors** (all placed by hand): `AWishBookLectern` (a tap always opens the book, a pending order or not; with a
+  crewmate's order pending a 1 s hold countersigns, with your own a 1 s hold cancels: "Tap: read · Hold: countersign
+  Zib's Lava lamp (400)"; letting go within `LecternTapSeconds` 0.4 s is the tap [Claude, 25 Dec 2026, review]; the
+  mode and the order's requisition number are locked when the hold starts, and the server refuses the hold if the
+  pending order changed meanwhile; the capsule rides the tube's `CapsulePath_N` sockets sorted by number), `AHangarGateLever` (host only, 1 s hold, ratchet, clunk, lamp),
+  `AHangarGateShutter` (20 slats roll up in 1.5 s; the blocker clears at 60 %), `ACompanyDecorSocket` (ItemId; shown
+  when owned; the puff and clatter on a live fit only).
+- **The book** (Company/WishBookWidget.cpp): code-built UMG on the /Game/UI/WishBook textures, drawn stand-ins where a
+  texture is missing. Review 1 is in: W4 (the in-debt bank tag), W5 (the grey COMING SOON price flash, the headline
+  shrinks to 70 % then wraps, the Pitch / What it does / fine print lines), N1 (the slip at 84 %, clear of the tabs),
+  N5 (the "What happens next" box on a team order).
+- **The book's buttons** (`ServerWishBookAction`: ORDER, CANCEL, RETURN) work only within the Use reach of a lectern
+  (250 cm plus 100 cm of lag slack, checked on the server), and never countersign: the lectern hold is the only way to
+  sign. RETURN shows to the buyer and the host only (`FCompanyNetState::ReturnableBuyerKeys`).
+- **Tests don't touch the save:** any `-unattended` process, and (not in Shipping) a session with
+  `ttm.Company.TestSaves 1`, uses `TTM_Test_Company_<n>` and never `TTM_Company_<n>`; a missing test save starts as a
+  new company at 1,000; switching the cvar reloads the company at once [Claude, 25 Dec 2026]. `ttm.WishBookTest` and
+  `ttm.VitalsTest` also run in the company test sandbox (`UCompanyComponent::BeginTestSandbox` / `EndTestSandbox`)
+  for repeatable starting values, and their scripts fail if `TTM_Company_1.sav` changes.
+- **Freight is locked in the Hangar** (`TTMHangar::IsFreightLocked`, checked in the grabber on both sides).
+- **HUD:** the Hangar line and the pending line with its countdown; a bank readout top right. The departure board reads
+  GATE 3 CLOSED / BOARDING SOON.
+- **Debug (any player unless marked):** `WishBookList`, `WishBookOrder <id>`, `WishBookSign`, `WishBookCancel`,
+  `WishBookReturn <id>`, `WishBookOpen` (local), `HangarOpen` (host), `CompanyGive/CompanyTake <id>` (host).
+- **Test:** `ttm.WishBookTest` (Tools/Tests/wishbook/wishbook_headless.sh); it puts the bank and owned items back.
+- **Numbers:** `DebtFloor` -2,250 (economy R2), `CountersignWindowSeconds` 20, `CountersignHoldSeconds` 1,
+  `GateLeverHoldSeconds` 1, `bFullRefundUntilGateOpens` true (FCompanyTuning, matching Data/Milestone5_Rewards.csv;
+  the two hold times have no row yet).
+
+**R2 editor-round fixes (gameplay-coder, 25 Dec 2026):**
+- **Passengers arrive when the gate opens.** A run started into the Hangar spawns no passengers; the roster spawns at
+  its queue points when the gate opens (`UPassengerManifestComponent::StartRoster`, from the phase change out of None),
+  then boarding opens as before. A run that skips the Hangar spawns them at the start, as before. They do not walk out
+  from behind the shutter (the nav mesh there is unchecked) [Claude, 25 Dec 2026]. Bags are luggage cargo and are
+  unchanged. The stowaway roll follows the roster, not MissionStart: `UPassengerManifestComponent::OnRosterStarted`
+  (server, once per run) queues it for the next tick (`UTicketCheckComponent::HandleRosterStarted`), so a Hangar run
+  rolls when the gate opens and a run without the Hangar can't roll twice (R2 review). Nothing else that listens to
+  MissionStart reads the roster (the blowout roll and shore leave don't). `DA_Mission_Mixed` has `StowawayCount` 0, so
+  mixed runs never roll. Tests: `ttm.Stowaway.ForceRoll 1` (not Shipping) puts the rolled stowaway aboard;
+  `ttm.HangarRosterTest` (Tools/Tests/passengers/hangar_roster_headless.sh, Lvl_CargoRun and Lvl_PassengerRun)
+  checks Passenger and Mixed runs with and without the Hangar: the roster and the roll once each, at the right time.
+- **The lever's ratchet** is one looping audio component on the handle, started with the hold and stopped on release,
+  cancel, a hold left stale for 1 s (a disconnect) and EndPlay; it no longer spawns a sound every 0.5 s. The lectern
+  plays one-shots only (nothing to fix).
+- **The book's layout flows:** the left-page copy (headline, swoosh, pitch, What it does, fine print, progress) and
+  the order form (title, order line, fit-out line, ORDER, the note, What happens next) are vertical boxes, each in a
+  scale box that only shrinks it if it would overrun the page. A two-line headline pushes everything down and the
+  swoosh sits under its last line. The order line uses the short name ("Lava lamp . . . 400"); the name shrinks to
+  70 % beside the price, then ends in an ellipsis. The slip's item and requester name do the same inside the slip.
+  The CREDIT HOLD stamp moved up and to 840 x 350 (it ends at y 530; the copy starts at 580).
+- **COMING SOON greys the whole illustration:** with `/Game/UI/WishBook/M_WB_Desaturate` (a UI material with a
+  texture parameter `Texture`) the art is drawn truly grey; else a `T_WB_Item_<X>_Grey` copy; else a drawn wash (a
+  warm-grey silhouette under a faint dimmed copy), which only mutes the hue. The blue progress diamond stays blue. The
+  same rule covers the R3 pages.
+- **The Use key closes the book** (as Esc does); a held key's repeats are ignored.
+- **HUD:** the bank readout is now a line in the Next step panel ("Bank 1,000", red with " (CREDIT HOLD)" in debt),
+  so it no longer overlaps the panel in narrow windows.
+- **The departure board** shows the same text on its back face (the black Ink back the crew see from the hold door):
+  `BackHeaderText` / `BackRowsText` mirror the front texts' side, height, size and font (`bTextOnBothFaces`). R2 recheck:
+  each face's text sits `TextStandOffCm` 0.5 cm off the outermost mesh surface in front of it, found at BeginPlay by
+  tracing the mesh across the text's area (front: the flip cards at 14.5 cm; back: the panel at 12.5 cm; logged as
+  `[Board] ... traced`), whatever depth the Blueprint gave; dark ink on the pale front, amber on the dark back
+  (`bColourByFace`, `FrontTextColor`, `BackTextColor`).
+  R2 recheck 2: the pale front is laid out as a split-flap board on the mesh's three flip-card rows (constants from
+  build_first_playable.py: rows centred 2.9 / 2.5 / 2.1 m, cards 0.28 m tall, 2.65 m across): one line per row, centred
+  on it, the type 55 % of the card height and shrunk to fit the cards' width. Row 1 is the header ("DEPOT SHUTTLE 001
+  BOARDING", or "GATE 3  CLOSED" in the Hangar), rows 2 and 3 a passenger each ("BOARDING SOON" in the Hangar). With
+  more than two passengers the front pages two at a time every `BoardPageSeconds` 4 s on server time (every machine
+  shows the same page) and the header ends "1/2", "2/2", ... [Claude, 25 Dec 2026]. The dark back is unchanged: the
+  header and every passenger in one block. `ttm.HangarRosterTest` logs each front line's z range against its card row
+  and fails if one crosses a gap or overhangs the cards. The flip split line runs through the middle of each row (and
+  so of each line), as on a real split-flap board.
+- **The requisition slip** prints only the number beside the art's own "REQUISITION No." (the drawn stand-in keeps "No.").
+- **Client clicks:** `ttm.WishBookClientClicks` on a client in 2-player PIE, standing at a lectern in the Hangar: ORDER
+  through Slate, waits up to 25 s for a crewmate's countersign, RETURN, CLOSE and the input back (WISHBOOKCLIENT lines).
+- **The key name after a reconnect:** if the live mapping query has no keyboard key for Use, the prompt reads it from
+  the default mapping contexts before it falls back to a gamepad key name.
+- **Logs:** every shop notice to all is also logged (`[WishBook] Notice to all: ...`); a requester leaving logs
+  "Order No. N (...) cleared: the requester X left the session"; anyone else leaving logs that the order stays.
+- **Test:** `ttm.WishBookTest` now clicks ORDER, RETURN, CANCEL and CLOSE through `FSlateApplication` pointer events,
+  presses Esc and the Use key, and checks the cursor is off and the input mode is Game Only after each close. It turns
+  `Slate.SkipWidgetDrawingInHeadlessMode` off for those steps and puts it back; under `-nullrhi` it first turns world
+  rendering off (`FViewport::SetGameRenderingEnabled(false)`), else the sized game viewport asserts for a back buffer.
+
+### R2 playtest checklist (reviewer-qa, 25 Dec 2026)
+
+In PIE, Esc may stop play instead of closing the book: rebind Stop or test in Standalone.
+
+Solo:
+- [ ] Session start and CONTINUE both open the Hangar; crates won't lift; Start engines is refused; the gate gives a full Boarding clock.
+- [ ] Order the lamp: paid at once, on the shelf. Return it: exact price back. Restart: the save matches.
+- [ ] Fresh company: bobblehead COMING SOON 0/1; after one run it orders at 0.
+- [ ] Open the book, press Esc, click the dimmed background then Esc: movement and mouse look come back every time.
+
+2 players (swap who requests):
+- [ ] Order, countersign at the lectern: both banks drop once, both see the decor, hear the till and the capsule.
+- [ ] Lapse, cancel by requester, cancel by host, requester leaves: nothing spent, the pending line clears on both.
+- [ ] Non-host pulls the lever: refused with the host's name. Host pulls it with an order pending and the client's book open: cancelled, book closed, client can move.
+- [ ] Late joiner in the Hangar sees bank, decor and pending line, with no till or puff replayed.
+
+With lag (200 ms):
+- [ ] Countersign as the clock reaches 0:00, and cancel against countersign: one outcome, one charge.
+- [ ] Double-click ORDER and RETURN: one purchase, one refund.
+
+Try to break it:
+- [ ] Both order at once: one wins. Countersign after the bank is changed with `CompanyBank -500`: refused, nothing spent.
+- [ ] Quit in the Hangar after buying (kept) and with an order pending (nothing spent).
+- [ ] Stand in the gateway as CONTINUE drops the shutter; push crates with your body before the gate.
+- [ ] TOTAL LOSS, CONTINUE: CREDIT HOLD stamp, floor -2,250 (solo -2,000), gate opens.
+- [ ] Die solo or with a friend dead at Payout, CONTINUE: everyone alive in the Hangar, lives reset.
+- [ ] Packaged build: book textures, catalogue copy, meshes and sounds appear.
+
+#### Added after the R2 fixes (reviewer-qa, 25 Dec 2026)
+
+Set `ttm.Company.TestSaves 1` first.
+
+Solo:
+- [ ] Passenger run through the Hangar: nobody at the gate until it opens, then the whole roster; boarding, bags, tickets and SOULS ABOARD work.
+- [ ] Same run 4-5 times: a stowaway turns up about half the time (broken at 1be9bf1).
+- [ ] `ttm.SkipHangar 1` and `MissionStart passenger`: passengers there at once. `MissionStart` again while in the Hangar, then open: one set only.
+- [ ] Tap the lectern, close with E, Esc and CLOSE; hold the lever and let go early: the ratchet stops.
+
+2 players:
+- [ ] With an order pending, tap reads and hold signs, for both players; letting go between 0.4 and 1 s does nothing.
+- [ ] Only the buyer and the host see RETURN; walk away with the book open and press ORDER: refused.
+- [ ] Join during a passenger Hangar: empty board, then the roster for both at the gate.
+
+With lag (200 ms):
+- [ ] Tap and hold the lectern as a client; cancel and re-order while the other holds: the hold is refused.
+
+Try to break it:
+- [ ] Stand on the queue spots as the gate opens: no one is flung or stuck.
+- [ ] Switch `ttm.Company.TestSaves` with an order pending and mid-run: the real save's file time does not change.
+
+### R3 build spec: the first three ship upgrades (25 Dec 2026, ready to build)
+
+Every call here is **[Claude, 25 Dec 2026]** unless marked. It builds on R2 as built ("R2 build notes" above) and
+updates section 5 to the code as it stands; where they differ, this section wins. One PR.
+
+#### The split: R3 is the three small upgrades; the pillbox is its own stage after P1 and P2
+
+**R3 = Quick-Ratchet Tie-Downs, Long-Reach Fuel Hose, Deluxe Padded Seats** in one PR. **The pillbox moves out of R3**
+into its own stage, **P1 -> P2 -> P3** from `Docs/Pillbox_Plan.md`, with P3 (the shop item) as the last small PR of
+that stage. This agrees with the coordinator's leaning. Why:
+- **Nothing to sell yet.** P1 (the turret, ladder and seat) and P2 (shots, heat, the server shot test with the rewind,
+  busts and splits) are not built. A 7,500 item that does nothing can't go in the book.
+- **Different owners, different risk.** P2 is physics-netcode's biggest netcode job since the tow. The three small
+  upgrades are gameplay-coder work with small physics touches. Tying them together would hold up the shop's first real
+  purchases behind the hardest stage.
+- **The money loop needs a first upgrade soon.** W1 says a clean crew's first upgrade comes after run 1 or 2. After R2
+  the book sells only a lamp and a free bobblehead. R3 puts 1,200-2,000 items on the shelf.
+- **One PR for all three is right.** They share one small piece of new code (the "is it owned" helper and the book's
+  SHIP tab), and each upgrade is a few lines in one system. Three PRs would each re-test the same shop path.
+- **Order after R3:** P1, P2, P3 (physics-netcode and gameplay-coder) can run alongside R4 (personal cosmetics,
+  gameplay-coder UI), as they touch different files; R5 after both.
+
+#### What R3 builds on (as built)
+
+- **Ownership is already replicated:** `FCompanyNetState::Company.OwnedIds` (saved, replicated to everyone, late joiners
+  included). `ACompanyDecorSocket` already reads it with `OwnedIds.Contains(ItemId)`.
+- **Buying and returning** are R2's `ServerShopAction` path: requisition and countersign in the Hangar, full refund
+  until the gate opens, CREDIT HOLD refuses. R3 adds no money code.
+- **The catalogue rows** are in `Data/Catalogue.csv` / `DT_Catalogue` (13 columns incl. `InShop`, Pitch, WhatItDoes,
+  FinePrint). R3 flips `InShop` to 1 for the three upgrades.
+
+#### Shared code (gameplay-coder)
+
+1. **`UCompanyComponent::IsOwned(const UObject* WorldContext, FName ItemId)`**, any side, static: true when the
+   replicated `OwnedIds` holds the id. Every upgrade reads ownership through this one call, never the save.
+   - Debug override (not in Shipping): `ttm.Upgrade.Force <Id> <on|off|auto>`, a per-world override on top of
+     ownership, so tests can switch an upgrade without the shop or the bank (`CompanyGive`/`CompanyTake` also work).
+2. **Read it live, at the moment of use**, not cached at MissionStart. The shop only sells in the Hangar, so ownership
+   cannot change during a run except by debug. A hold that is running keeps the time it started with (see "When each takes effect").
+3. **The Wish Book gets tabs:** SHIP (the upgrades, first) and CABIN (R2's lamp and bobblehead). Locked pages show
+   the record progress as R2 does.
+4. **A "FITTED" line** on the HUD for 4 s when an upgrade is bought ("Fitted: Quick-Ratchet Tie-Downs"), and the Fit-Out
+   Crew puff and clatter at the part (R2's decor effect), on every machine, live fits only (no replay for late joiners).
+
+#### The three upgrades: effect, look, owners
+
+**1. Quick-Ratchet Tie-Downs (`UPG_QuickRatchet`, 1,200, on sale from the start)**
+
+> **Changed after economy-designer's R3 check (Economy.md "R3: the first three ship upgrades").** Halving the holds
+> alone saved about 5 s and 2 credits a run, so nobody would feel it. The coordinator took a narrow self-latch:
+> **before lift-off, a crate that a player carried and set down on a free tie-down spot ratchets itself tight after
+> 0.75 s at rest.** By hand (in flight, or any crate that didn't latch) the holds are halved as first specced.
+> [Claude, 25 Dec 2026]: I agree, with the cues and limits below. See "Co-op check" for why.
+
+| | Without (as built) | With |
+| --- | --- | --- |
+| **Before lift-off: a crate carried and set down on a free tie-down spot** | Hold Use 1.5 s to strap | **Latches itself** after **0.75 s at rest** (`QuickRatchetSelfLatch` 1; the time is `StrapHoldSeconds` x `QuickRatchetHoldMultiplier`) |
+| Strap by hand (in flight, or any crate that didn't latch) (`ATieDownPoint::StrapHoldSeconds`) | 1.5 s | **0.75 s** (`QuickRatchetHoldMultiplier` 0.5) |
+| Unstrap (`UnstrapHoldSeconds`) | 1 s | **0.5 s** (same multiplier: at the unload, the same chore) |
+| Everything else (range 1.6 m / in flight 2.5 m, settle speed, break distance, the CARGO STRAPS checklist item, the secure switch) | as built | unchanged |
+
+**The self-latch rule** (all checked on the server; every line must hold):
+
+| Test | Rule | Why |
+| --- | --- | --- |
+| When | The ship hasn't lifted off this run (off-block, the same moment the tie-downs switch to their in-flight range) | Placing cargo on the ground is the job it eases. In flight, strapping stays a hands-on fight |
+| What | A cargo crate (`ACargoCrate`). **Not bags** (`bIsLuggage`: they go in the rack), not the hold cart, not cups or props | The upgrade is for freight |
+| Carried | The crate's last move came from a player's hands: released with **Drop** (not Throw) by its last holder, a co-lift included | "Placing cargo stays a job for people" |
+| Set down, not dropped | It lands from the release at under **200 cm/s** closing speed (about a 20 cm fall; a gentle set-down when looking at the floor is far under it). Faster is a dropped crate | A crate dropped from chest height bounces, and shouldn't latch |
+| Not shoved or bumped since | Any walk shove (the mass-aware push), throw, kick, launch or docking push, or knock by another crate or a passenger clears the "set down" mark. Only a new carry and set-down gives it back | Shoving crates into place is the clumsy way, and it stays manual |
+| Free spot | It passes the same candidate test as a manual strap (`FindStrapCandidate`: within the strap range of a tie-down point that holds no crate) | One crate per point, as built |
+| At rest | Under the settle speed (`MaxStrapSpeedCmS` 20 cm/s) for **0.75 s in a row**. Any move above it restarts the 0.75 s | Never ties down a crate that is still sliding |
+| Nobody on it | **No holder for the whole 0.75 s**, and no player pushing it (a shove clears the mark, see above). A grab at any moment cancels the latch | The coordinator's hard rule: never latch while anyone holds or pushes it |
+
+- **Standing next to it is fine.** The carrier doesn't have to step back. Only holding or pushing stops it. A player who
+  only stands there doesn't move it, so the rest test passes.
+- **Cues** (so players learn the rule by playing):
+  - **Must:** on latch, the D-ring's ratchet lever drops and `SFX_QuickRatchetStrap` ("zip-zip-clack") plays at the
+    point; the strap band stretches as for a hand strap.
+  - **Should:** while a held crate is within range of a free point, that point's Hi-Vis lever glows faintly, meaning
+    "set it down here and it'll tie itself". It is drawn on each machine from the replicated holder state and ownership,
+    with no new replication.
+  - **Should:** a crate that rests in range but can't latch (shoved, dropped or thrown) shows the normal "Hold Use:
+    Quick-Ratchet: strap" prompt. It is the same prompt as today, so no new HUD line is needed.
+- **After a latch:** the crate is strapped exactly as a hand strap (`StrapCrate(Crate, TEXT("SelfLatch"))`). The CARGO
+  STRAPS item reads it, it unstraps by hand at 0.5 s, and the in-flight break distance applies. Re-placing it means
+  unstrapping (0.5 s), carrying it and setting it down again.
+- **Code:**
+  - **physics-netcode** (cargo and grab are theirs): a server-only "set down by hand" mark on `ACargoCrate`. It is set
+    on a Drop by the last holder, kept only if the first landing is under 200 cm/s, and cleared by a shove, throw,
+    impulse, knock or reset. It is exposed as `bool ACargoCrate::WasSetDownByHand() const`, and nothing new replicates.
+  - **gameplay-coder:** the latch in `ATieDownPoint` (server, from `Tick` while owned and before lift-off: the rest
+    timer per candidate, then `StrapCrate`); `GetUseHoldSeconds()` × 0.5 when owned; the Should cues.
+  - The secure switch and strap physics are untouched.
+- **The hand-strap hold time is fixed when the hold starts** on the server and the client, so a debug change mid-hold
+  doesn't cut a hold short. Both read the same replicated `OwnedIds`, so the client's bar matches the server.
+- **Look:** a chrome ratchet head with a yellow lever on every tie-down D-ring (`SM_TieDown_QuickRatchet`, art brief
+  R3.1, shown from ownership); the "zip-zip-clack" strap sound. The hand prompt reads "Quick-Ratchet: strap".
+- **Chaos it removes:** "we forgot to strap one" at lift-off, for a crew that places its cargo with care. **Chaos it
+  keeps:**
+  - shoved and thrown crates, which still need a hand strap;
+  - the in-flight crate chase: a crate that breaks loose in flight is strapped by hand;
+  - Boarding itself: carrying, co-lifts, the fragile crate.
+
+**Co-op check on the self-latch [Claude, 25 Dec 2026].** I see no blocker, and it is a good upgrade to buy, because it
+rewards the careful way of loading. Things I watched for, and what the rules above do about them:
+1. **It removes the "strapper" job before lift-off.** In 2-4 players one player often strapped while others carried.
+   Now carrying is strapping. That is fine for an upgrade the crew chose to buy:
+   - the freed hands go to the refuel, passengers and the checklist;
+   - loading becomes a craft ("set it down, don't drop it") with a satisfying "clack" reward;
+   - Boarding still needs two people for co-lifts, the cart and fragile crates.
+2. **Hurry still costs.** A crate shoved or thrown into place in a rush doesn't latch. Someone still has to hold Use on
+   it (0.75 s), so a rushing crew keeps the strap job.
+3. **Griefing:** a friend can't latch a crate somewhere silly: it only latches on a free tie-down spot, the same rule
+   as a manual strap. Unstrapping is 0.5 s.
+4. **Solo** gains the most (one pair of hands). It is the right upgrade to make solo cargo runs less of a grind.
+5. **Better, if playtests say it's too automatic** (not built now): the latch could need the carrier to "tap" the
+   lever with Use within 2 s of the set-down. I'd keep the coordinator's version for the first playtest, as the
+   simplest one that people can feel.
+
+**2. Long-Reach Fuel Hose (`UPG_LongHose`, 1,500, unlock: 2 runs completed)**
+
+The hose is the **depot's** (the pump station's 12 m hose, `UHoseTetherComponent::MaxLengthCm` 1200), not the ship's,
+so the upgrade is fitted on the ship's side: a **Gibby Long-Reach coupling** on the ship's fuel port. The depot crew see
+it and hand over the long hose. (Flavour: "Long-Reach Certified. Please return the hose.")
+
+| | Without (as built) | With |
+| --- | --- | --- |
+| Depot hose length | 12 m | **18 m** (`LongHoseLengthCm` 1800) |
+| An unbraced surge (nobody holding the port or the nozzle) | the nozzle pops out (about 1.5 m) and sprays 2 s: spill line litres x 0.4 + 60 | **The coupling's spring clamp holds every other one:** the first unbraced surge of each refuel is held ("CLAMP HELD" on the port lamp, a clack), the next pops, and so on. Half the pop-outs, and players can learn it. |
+| Seating the nozzle (25 cm, 35 degrees, 0.15 s), surges (first after 6 s of flow, then 10-16 s), bracing, flow, drove-off-with-hose fee, hose-left-out fee | as built | unchanged |
+
+- **"Lighter" is dropped** from the catalogue text: the hose model has no weight that players feel (the pull is a
+  length limit), so promising it would be a lie. economy-designer updates the `Removes`/`WhatItDoes` copy.
+- **A deterministic clamp, not a 50 % roll:** a random save feels like nothing happened; "the clamp saves every other
+  surge" is a rule the crew can play with ("that one'll pop, grab it!").
+- **Code:** at refuel open, the server sets `SetMaxLengthCm(1800)` on the depot hose when owned (`MaxLengthCm`
+  replicates); `URefuelComponent`'s surge resolution keeps a per-refuel `UnbracedSurgeCount` and holds odd ones (1st,
+  3rd...) when owned. Owners: gameplay-coder (the rule, the lamp, the copy); **physics-netcode** checks the hose pull at
+  18 m (`HoseTetherComponent` pull-back, slip and snap-back thresholds, the cosmetic cable's segment count, and that
+  18 m can't reach anywhere silly from the pump, such as through the ship's rear door into the hold).
+- **Look:** a chrome collar with an orange "LONG-REACH" band and two spring clips on the ship's fuel port
+  (`SM_Fuel_LongReachCollar`, art brief R3.2, shown from ownership).
+- **The port's ring lamp becomes its own mesh, `SM_Fuel_ShipPort_RingLamp`** (pipeline-artist), so the code can switch
+  it. As built, the green ring never switched off. Its states, for everyone (with or without the upgrade; art brief
+  R3.6 and principle 6):
+
+  | State | Lamp |
+  | --- | --- |
+  | No nozzle seated | Dark |
+  | Nozzle seated | Steady Go Green |
+  | Surge warning | **Hazard Red, 2 Hz blink** (was amber; ArtStyle allows only red blinks as an alarm). The pump's pressure lamp does the same |
+  | The clamp held a surge (upgrade only) | **Two green winks:** dark for 0.12 s twice, then steady again, with `SFX_ClampHeld` ("clack-CLACK"). Driven by a change in the replicated `ClampHolds`, seen live (no replay for late joiners) |
+
+  Red blinking means "brace it"; two green winks mean "held". Owner: gameplay-coder for the states, on
+  `AFuelPortSocket` and `AFuelPumpStation`.
+- **Chaos it removes:** the hose fight at the pump (running out of hose, pop-outs while nobody braces). Surges still
+  come; half of them still pop.
+- **Gibby Field's fuel truck** ("Hose still plugged", ripped at off-block) is not changed.
+
+**3. Deluxe Padded Seats (`UPG_PaddedSeats`, 2,000, unlock: 1 passenger run completed)**
+
+The catalogue said "mood falls 20 % slower while seated", but as built **mood has no steady fall**: it moves by events
+(stage 12). So the effect becomes: **while a passenger is in a seat, every mood loss is x0.6**
+(`PaddedSeatMoodLossMultiplier` 0.6, "mood losses 40 % smaller while seated"). It was x0.8 in the first draft;
+economy-designer's check found that took 49 runs to pay back for a sloppy pair. At x0.6 it is 24 runs, and the
+cushions visibly work: a passenger moves up a band in 72 % of a sloppy pair's passenger runs [Claude, 25 Dec 2026].
+
+| Mood loss (as built) | Counts with padded seats? |
+| --- | --- |
+| Rough ride at lift-off -10, rough rotation -10 | Yes, if seated at that moment (-6) |
+| Unbelted under the lit sign -3 per 30 s (seated) | Yes (-1.8) |
+| A want ignored -10, the call-button neighbour -2 per 20 s | Yes, if seated (-6, -1.2) |
+| The leak's -1 per 10 s, the blowout witness -5 | Yes, if seated (-0.6, -3) |
+| Own bag lost -25 or dented -8 | Yes, if seated when it happens (-15, -4.8) |
+| **Thrown from the seat -20** | **No** (the cushion doesn't help when you leave it) |
+| Knocked down, stumble, carried, seat taken, led out of the wrong seat | No (they are not seated) |
+| Gains (smooth flight +2, want served +15, calmed +10, drinks) | Unchanged (the seats make losses smaller, not gains bigger) |
+
+- **"Seated"** is the server's seated test the moods already use (in an `APassengerSeat`, belted or not). Stowaways and
+  crew are unaffected.
+- **Code:** one multiply where the server applies a negative mood delta to a passenger
+  (`APassengerCharacter`'s mood change path), with the "thrown from the seat" delta tagged to skip it. Server only; the
+  mood replicates as today. Owner: gameplay-coder.
+- **Look:** the first visible cabin swap: teal tufted cushions and a chrome trim on every passenger seat (ArtStyle refs
+  11-15), shown from ownership by each `APassengerSeat`. **The tufted seat ships:** `SM_Cabin_Seat_Tufted` (art
+  brief R3.3, Review R3-1). The code uses `SM_Cabin_Seat_Padded` only as a fallback if the tufted mesh is missing.
+  Crew seats and jump seats don't change.
+- **Chaos it removes:** grumpy passengers on a long cruise. They still want drinks, still march on the cockpit when
+  Furious, still get thrown out of their seats.
+- Shows on cargo runs too (the seats are in both levels), with no effect there.
+
+#### When each takes effect
+
+| Moment | What happens |
+| --- | --- |
+| **Bought in the Hangar** (countersigned, or solo) | `OwnedIds` changes and replicates; the part appears at once with the Fit-Out Crew puff, on every machine. The effect is live from that moment (freight is locked and the seats are empty in the Hangar, so nothing uses it until the gate opens). |
+| **Returned before the gate** | The id leaves `OwnedIds`; the part disappears (no puff); the effect is gone. |
+| **The gate opens** | The return window ends (R2); the upgrade stays for good. |
+| **A late joiner** (Hangar or mid-run) | Gets `OwnedIds` with the company state on joining: sees the parts and uses the same times. Until that first update arrives (well under a second) their own hold bar may show the old strap time; the server's time is the one that counts. |
+| **A host loads another company** (`CompanyLoad`, Hangar only in practice) | The other company's upgrades show and apply; R1's switch rules stand. |
+| **Debug mid-run** (`CompanyGive`/`CompanyTake`, `ttm.Upgrade.Force`) | Applies from the next use; a running hold keeps its start time; the hose length changes at the next refuel open. Turning the ratchet on before lift-off lets crates set down **from then on** latch; crates already lying set down in range latch too once they pass the 0.75 s rest (their mark is kept on the server whether or not the upgrade is owned). |
+| **Self-latch at off-block** | The latch stops at off-block (lift-off). A crate partway through its 0.75 s doesn't latch; CARGO STRAPS was already read at the snapshot. |
+
+#### Unlock conditions and the InShop rows
+
+| Row | `InShop` after R3 | Unlock as in the CSV | Record counter as built |
+| --- | --- | --- | --- |
+| `UPG_QuickRatchet` | **1** | None | — |
+| `UPG_LongHose` | **1** | `RunsCompleted` 2 | Kept (R1: every banked run). **A TOTAL LOSS counts** (economy-designer, R3 check: two TOTAL LOSS bills cost far more than the hose, and that crew needs it most) |
+| `UPG_PaddedSeats` | **1** | `PassengerRunsCompleted` 1 | Kept (R1: passenger and mixed runs) |
+| `UPG_Pillbox` | 0 (until P3) | `FieldRunsCompleted` 3 | Kept, but **only counts runs with hazard pay**: since V4 a TOTAL LOSS pays no hazard pay, so a fatal run through a field doesn't count. Acceptable (the crew didn't get through). |
+| `UPG_TurboWelder` | 0 | `PlatesWelded` 5 | **Not kept** (R1 saves 0). Needs a counter before it can go in the shop |
+| `UPG_PillboxCoolJet` | 0 | `RocksBusted` 50 | **Not kept** (P2 adds it) |
+| `UPG_MagBoots` | 0 | `SpacewalksCompleted` 5 | **Not kept** (and the spacewalk reward gate needs its farm cap first, Mechanics stage 11) |
+| `UPG_AutoBelts`, `UPG_TicketScanner` | 0 | passenger runs | Kept; Should and Later, not in R3 |
+
+No new record counter is needed for R3. The three that R1 doesn't keep (plates, rocks, spacewalks) are listed for the
+stages that sell their items.
+
+#### Server and client
+
+| Piece | Server | Clients |
+| --- | --- | --- |
+| Ownership | Moves `OwnedIds` (R2 shop path) | Read the replicated `OwnedIds` through `IsOwned` |
+| Strap and unstrap time | Decides completion with the time fixed at hold start | Draw the bar from the same rule |
+| Self-latch | The "set down by hand" mark on `ACargoCrate`, the 0.75 s rest timer and the latch, before lift-off only | See `StrappedCrate` replicate (band, lever, sound); the Should "set it here" glow is drawn locally from holder state and ownership |
+| Hose length | Sets `MaxLengthCm` at refuel open | Replicated length; the cosmetic cable follows |
+| Surge clamp | Counts unbraced surges, holds every other one | See the two green winks and hear the clack from a change in the replicated `ClampHolds` counter (like `PopOuts`) |
+| Port ring lamp (`SM_Fuel_ShipPort_RingLamp`) | Nothing new (seated and surge-warning states already replicate) | Draw dark / steady green / red 2 Hz / two green winks from the refuel state |
+| Seat mood multiplier | Applies it | Mood replicates as today |
+| Parts shown (ratchet heads, port collar, seat cushions) | Nothing spawned | Each actor shows its part from ownership (like `ACompanyDecorSocket`) |
+
+No new saved fields; `SaveVersion` stays as it is.
+
+#### What could break, and the regression checks
+
+| System | Risk | Check |
+| --- | --- | --- |
+| **Tie-downs, CARGO STRAPS** | The client bar and server completion disagree on the time; unstrap at the unload gets too quick for a strap thief | Strap and unstrap with and without the upgrade at 0, 100 and 200 ms; the CARGO STRAPS item still reads every crate; the in-flight strap range |
+| **Self-latch** | It latches a crate that is still held, pushed, sliding, shoved, thrown or dropped; latches a bag; latches after off-block; two crates race for one point; a crate stacked on another latches to a neighbouring point with a stretched band; the client's crate copy is a few cm off when the strap locks it | Every "never" line in the latch table, one by one, in 2-player PIE (physics-netcode's rest-test check); two crates set down by one point at once: one latches, the other gets the hand prompt; a stacked crate in range: report what happens, and physics-netcode decides whether the latch skips crates resting on another crate; the client sees the latched crate settle onto the server's spot (the existing rest snap) |
+| **Fuel port lamp** | The split ring lamp shows on the wrong state, stays lit, or still blinks amber | Seat, unseat, surge, clamp hold, with and without the upgrade, on host and client |
+| **Use system** (`GetUseHoldSecondsFor`) | A hold time that changes mid-hold | `CompanyTake` during a strap hold: the hold finishes at its start time |
+| **Refuel and the depot hose** | 18 m changes the pull and snap-back feel, the cable mesh count, reach into odd places; the clamp counter not reset per refuel; double counting a braced surge | A full refuel with and without; brace every surge (no clamp counts); brace none (pop, hold, pop...); depart with the nozzle seated (400 fee); `HoseTether status` length; the refuel headless test |
+| **Passenger moods** | The multiplier applied on a client, applied to gains, or to the thrown-from-seat; mood bands and fares shift | `PaxMood` tests; rough ride with the gyro off seated and standing; a want ignored seated; the payout bands; the 14c freight passenger's reassure |
+| **Stage 11 blowout** | Witness mood and seat throws | A passenger blowout: thrown passengers -20 (not reduced), seated witnesses -3 |
+| **Wish Book** | More pages and the new tabs; unlock progress text | R2's playtest list still passes; the three pages, SOLD, RETURN, COMING SOON 1/2 and 0/1 |
+| **Company and save** | Returns remove an upgrade that is mid-use (Hangar only) | Buy, return, buy again in one Hangar visit: one charge each way, part shows and goes |
+| **Headless suites** | Tests that assume the old times, or that teleport crates next to tie-downs (a teleport is not a set-down, so it never self-latches) | `wishbook_headless.sh`, the carry test, the refuel and passenger headless tests run with `ttm.Upgrade.Force` off and on; a new scripted carry-and-set-down latch test |
+
+#### Test list
+
+**Solo**
+- [ ] Fresh company: Quick-Ratchet orderable; Long Hose COMING SOON 0/2; Padded Seats COMING SOON 0/1.
+- [ ] Buy the Quick-Ratchet: ratchet heads on every D-ring with the puff. At Boarding, carry a crate to a free point
+  and set it down gently: after 0.75 s at rest, "zip-zip-clack", the lever drops, the crate is strapped. Unstrap 0.5 s.
+- [ ] The self-latch says no to each of these: a crate shoved into place by walking; one thrown in; one dropped from
+  chest height; one left in the aisle out of range; a bag set down by a point; a crate still held (stand holding it
+  over the point for 5 s). Each one shows the hand prompt and straps at 0.75 s by hand.
+- [ ] After off-block, a crate set down on a free point does not latch; the hand strap is 0.75 s.
+- [ ] Return the ratchet before the gate: heads gone, 1.5 s by hand again, no latch, bank back.
+- [ ] After two runs, buy the Long Hose: the port collar; at the depot the hose reaches 18 m; let every surge go
+  unbraced: held, popped, held, popped; the statement's spill lines match the pop-outs.
+- [ ] Watch the port lamp without the upgrade: dark, green when seated, red 2 Hz on a surge warning (no amber).
+- [ ] After a passenger run, buy the Padded Seats: the tufted teal seats; `PaxStatus` after a rough ride (gyro off):
+  seated -6, standing -10; throw one from the seat: -20.
+
+**2 players (listen server + 1 client; the client does the hands-on part)**
+- [ ] The client requisitions the Quick-Ratchet, the host countersigns: both see the heads; in flight the client
+  straps by hand at 0.75 s.
+- [ ] Co-lift a heavy crate onto a point, both let go: it latches 0.75 s after the last one lets go, never while one
+  still holds it.
+- [ ] The client sets a crate down and the host walks into it within the 0.75 s: no latch (shoved), hand prompt shown.
+- [ ] The host stands right beside a crate the client set down, not touching: it latches.
+- [ ] The client holds the nozzle at the 18 m end while the host pumps: no rubber band beyond the 12 m version.
+- [ ] A late joiner mid-flight on a passenger run sees the cushions and their strap time is the upgraded one.
+- [ ] `CompanyTake UPG_QuickRatchet` while the client holds a strap: the hold ends at 0.75 s, the next one is 1.5 s.
+
+**3-4 players**
+- [ ] Two players strap at once on neighbouring points with the upgrade: both finish, one crate each.
+- [ ] Four players set four crates down on four points within a second: four latches, four clacks, CARGO STRAPS green.
+- [ ] Two players brace different surges: the clamp counter only counts unbraced ones.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Strap and unstrap with the upgrade: the bar and the strap land together within the ping; no strap from a bar
+  that the server thinks is short.
+- [ ] The client sets a crate down at 200 ms: the latch lands once, on the server's spot; the client's copy settles to
+  it with no visible jump over 15 cm; a client re-grab inside the 0.75 s always wins over the latch.
+- [ ] Refuel at 18 m: the cable and the nozzle pull behave; the clamp lamp shows on the client with the server's held
+  surge.
+- [ ] The regression list above.
+
+#### Build order and owners
+
+1. **economy-designer** (first, small): flip `InShop` for the three rows; fix the copy (the Padded Seats wording, the
+   Long Hose "lighter", the Quick-Ratchet's self-latch); add the tuning rows (`QuickRatchetSelfLatch` 1,
+   `QuickRatchetHoldMultiplier` 0.5, `LongHoseLengthCm` 1800, `LongHoseClampEvery` 2,
+   `PaddedSeatMoodLossMultiplier` 0.6, per Economy.md "What has to change (R3)"); answer the questions below.
+2. **art-director:** brief additions in `Docs/Art/RewardLoop_Brief.md` (done: R3.1-R3.7): the ratchet head, the port
+   collar, the tufted seat, the ring lamp states.
+3. **gameplay-coder:** `IsOwned` and the debug override; the hand-strap times and the self-latch in `ATieDownPoint`;
+   the clamp and the port and pump lamp states; the seat multiplier; the book's tabs; the FITTED line; the shown parts;
+   tests.
+4. **physics-netcode** (in parallel, first for the latch): the "set down by hand" mark on `ACargoCrate`
+   (`WasSetDownByHand`), the 2-player PIE check that the latch never fires on a held, pushed or sliding crate, the
+   stacked-crate call; the 18 m hose check.
+5. **pipeline-artist:** the ratchet head, port collar, `SM_Fuel_ShipPort_RingLamp` split and the tufted seat; import.
+6. **editor-operator:** sockets or placement for the parts if they are level actors; build; the tests above.
+7. **reviewer-qa:** review and the `Docs/Mechanics.md` entries.
+8. **Then the pillbox stage:** P1, P2 (physics-netcode, gameplay-coder), then P3 (the `UPG_Pillbox` row in the shop,
+   `bHasPillbox` read through `IsOwned`, economy-designer's re-check with `PillboxBot`).
+
+#### For economy-designer
+
+Questions 1-5 were answered in Economy.md "R3: the first three ship upgrades" (25 Dec 2026): prices stay 1,200 / 1,500 /
+2,000; the ratchet became the self-latch; the seats went to x0.6; the Long Hose stays; a TOTAL LOSS counts towards its
+2 runs. Question 6 stands for P3. New:
+
+7. **Re-run the ratchet with the narrow rule?** The sim's `SELF_LATCH` latches any crate that comes to rest in range
+   with nobody holding it. The rule built here is narrower: it only latches crates that were carried and set down, not
+   shoved, thrown or dropped, and only before lift-off. A sloppy crew shoves and throws more, so the 11-13 run payback
+   and the "19 % of runs a forgotten crate saved" may be too high. Should the sim split crate placements into
+   carried / shoved / thrown and re-check W5 (no upgrade pays back in under 10 runs) and U1-U3? My guess is the payback
+   gets longer but stays within a 20-run career; say if it doesn't.
+8. **Pillbox (for P3, not R3):** keep 7,500 and 3 field runs until P2's `PillboxBot` numbers exist; note that a TOTAL
+   LOSS run doesn't count as a field run.
+
 ## 13. Numbers and the sim
 
 `Tools/EconomySim/reward_sim.py` draws each run's net from the existing sims (ship damage on, the measured starter field
@@ -769,3 +1249,15 @@ The catalogue must grow faster than a clean crew's bank, or money stops meaning 
 8. Pulling the gate cancels a pending order and ends the return window.
 9. No vouchers in R2 (no source exists since the side gig redesign).
 10. Decor is shown on each machine from the replicated `OwnedIds`; no new saved fields, `SaveVersion` stays 2.
+11. R3 is the three small upgrades in one PR; the pillbox is its own stage (P1, P2, then P3 with the shop item).
+12. Every upgrade reads ownership live through one `IsOwned` helper on the replicated `OwnedIds`; a running hold keeps
+    the time it started with.
+13. Quick-Ratchet halves strap and unstrap; the Long Hose is an 18 m depot hose plus a clamp that holds every other
+    unbraced surge ("lighter" dropped); Padded Seats make every mood loss x0.8 while seated, except being thrown out.
+    **Changed by 14 and 15.**
+14. After economy-designer's check, the Quick-Ratchet also self-latches before lift-off: a cargo crate carried and set
+    down gently (under 200 cm/s) on a free tie-down spot straps itself after 0.75 s at rest, with nobody holding it.
+    Shoved, thrown, dropped, bumped crates and bags don't latch. In flight, strapping is by hand at 0.75 s. Agreed with
+    the coordinator; a "tap the lever" version is kept in reserve if playtests find it too automatic.
+15. Padded Seats are x0.6 on seated mood losses (was x0.8); the tufted seat ships; the port's ring lamp is its own mesh
+    with dark / green / red 2 Hz / two green winks; a TOTAL LOSS counts towards the Long Hose's 2 runs.

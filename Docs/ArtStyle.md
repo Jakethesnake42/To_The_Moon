@@ -698,6 +698,11 @@ Brief: `Docs/Art/RewardLoop_Brief.md`. **[Claude, 25 Dec 2026]**
   from the instruments; the bobblehead sits at the glare shield's left end, clear of every instrument and bar.
 - **The bobblehead is faceless until Gibby is final:** an orange ball head with the round G badge as its face, a
   separate mesh for the later swap.
+- **R3 upgrades [Claude, 25 Dec 2026]:** every ship upgrade adds a chrome part with an orange G tag ("we bought that"),
+  never covering a signal or prompt target: chrome Quick-Ratchet heads beside the Hi-Vis D-rings, a chrome LONG-REACH
+  collar with an orange band (not red) inside the port's ring lamp, orange piping and chrome trim on padded seat backs
+  (the seats are already teal, so the read is the outline). "Clamp held" is two green winks from steady green, a
+  confirmation, not an alarm blink.
 
 ## Shape language
 
@@ -894,8 +899,7 @@ Brief: `Docs/Art/RewardLoop_Brief.md`. **[Claude, 25 Dec 2026]**
 24. **Vitals and death art calls [Claude, 25 Dec 2026] (overrule any).** A blackout is a CRT switch-off and a PLEASE
     STAND BY card; a dead body gets a glowing halo, a blacked-out one circling stars; the crew economy hood is a clear
     bag with a twist-tie and an ECONOMY band; the canister is a chrome soda siphon; the rack has a "BAY 3: BUDGET CUT"
-    gag; the death sting is a muted trombone and CREW LOST a jingle that goes flat. Is a sad-trombone death too silly
-    for losing a friend, or exactly the tone? All in `Docs/Art/Brief_Stage17V5_Vitals.md`.
+    gag; the death sting is a muted trombone and CREW LOST a jingle that goes flat. **Answered [Jake, 25 Dec 2026]: the trombone is good; it stays.** All in `Docs/Art/Brief_Stage17V5_Vitals.md`.
 25. **Reward loop R2 art calls [Claude, 25 Dec 2026] (overrule any).** The Wish Book is a walnut boomerang lectern with
     a chrome pneumatic tube into the gate canopy; the gate shutter is a roll-up slatted shutter with one mismatched slat;
     the bobblehead has a G-badge head until Gibby's face is decided; the lava lamp brings its own walnut shelf on the

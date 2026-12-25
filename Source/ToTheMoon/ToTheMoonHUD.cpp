@@ -49,6 +49,7 @@
 #include "GameFramework/Character.h"
 #include "Passengers/InFlightEventComponent.h"
 #include "Passengers/TicketCheckComponent.h"
+#include "Company/HangarGate.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -1436,7 +1437,10 @@ float AToTheMoonHUD::DrawNextStep()
 
 	TArray<FString> Lines;
 	BuildNextStepLines(GetOwningPlayerController(), Lines);
-	if (Lines.Num() == 0)
+	FString BankLine;
+	bool bBankRed = false;
+	const bool bBank = TTMHangar::GetBankReadout(GetOwningPlayerController(), BankLine, bBankRed);
+	if (Lines.Num() == 0 && !bBank)
 	{
 		return 0.0f;
 	}
@@ -1449,6 +1453,16 @@ float AToTheMoonHUD::DrawNextStep()
 	}
 	TArray<FLinearColor> Colors;
 	Colors.Init(HudCream(), Wrapped.Num());
+	// R2: in the Hangar the bank is the panel's last line (red in debt), so it never overlaps the step lines at any width
+	if (bBank)
+	{
+		const int32 Before = Wrapped.Num();
+		HudWrapLine(Canvas, Font, Scale, BankLine, Canvas->ClipX * 0.8f, Wrapped);
+		for (int32 Index = Before; Index < Wrapped.Num(); ++Index)
+		{
+			Colors.Add(bBankRed ? HudHazardRed() : HudCream());
+		}
+	}
 	return HudDrawPanel(Canvas, Font, Scale, Wrapped, Colors, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.02f, -1.0f, true);
 }
 
@@ -1459,6 +1473,11 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 	OutLines.Reset();
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(PC);
 	if (!PC)
+	{
+		return;
+	}
+	// R2: the Hangar (phase None, before the gate): the shop and the gate
+	if (TTMHangar::BuildHudLines(PC, OutLines))
 	{
 		return;
 	}

@@ -32,9 +32,15 @@ public:
 	/** Stage 17 V3: spectators and the dead list never restart through ServerRestartPlayer (UCrewLossSubsystem). */
 	virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
 
-	/** Server: starts a mission of this run type with its template (or the built-in fallback). */
+	/** Server: starts a mission of this run type with its template (or the built-in fallback). R2: bHangar holds in the
+	 *  Hangar until the host opens the gate (CONTINUE and the auto-start pass ShouldUseHangar; the debug MissionStart
+	 *  doesn't, unless "MissionStart <type> hangar"). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
-	bool StartMission(EMissionRunType RunType);
+	bool StartMission(EMissionRunType RunType, bool bHangar = false);
+
+	/** R2: the Hangar is on (ttm.SkipHangar 0, the default, and not an -unattended run). PIE scripts that use NextRun or the
+	 *  auto-start set ttm.SkipHangar 1; headless -unattended runs skip it already. */
+	static bool ShouldUseHangar();
 
 	/** The template assigned for a run type, or null to use the built-in fallback. */
 	const UMissionTemplate* FindMissionTemplate(EMissionRunType RunType) const;
