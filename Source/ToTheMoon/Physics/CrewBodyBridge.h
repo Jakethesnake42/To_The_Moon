@@ -108,4 +108,17 @@ namespace TTMCrewBody
 	/** For logs. */
 	const TCHAR* BodyStateName(EBodyState State);
 	const TCHAR* CarryEndName(ECarryEnd How);
+
+	/** Movement internals (UToTheMoonCharacterMovementComponent's move data): 1 bit when Bits is 0 and WoozyQ 255. */
+	void SerializeMoveBits(FArchive& Ar, uint8& Bits, uint8& WoozyQ);
+}
+
+/** Movement internals: the crew body bits of one predicted move (UToTheMoonCharacterMovementComponent::CrewMoveBits). */
+namespace TTMCrewMoveBit
+{
+	/** Limp or Waking: no input. */
+	constexpr uint8 Locked = 1 << 0;
+	/** Limp: lie down (crouch height inside), slide as a loose body. */
+	constexpr uint8 Limp = 1 << 1;
+	constexpr uint8 All = 0x03;
 }

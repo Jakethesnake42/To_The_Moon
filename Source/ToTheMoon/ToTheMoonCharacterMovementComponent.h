@@ -8,6 +8,7 @@
 #include "Physics/PassengerPhysicsTypes.h"
 #include "Flight/ShipDockingTypes.h"
 #include "EVA/EvaPhysicsTypes.h"
+#include "Physics/CrewBodyBridge.h"
 #include "ToTheMoonCharacterMovementComponent.generated.h"
 
 class UGrabberComponent;
@@ -57,6 +58,9 @@ public:
 	bool bEvaHoldGaveUp = false;
 	/** Stage 11 people pull: TTMPeopleMoveFlag (Physics/PeoplePullTypes.h) the move was simulated with. */
 	uint8 PeopleFlags = 0;
+	/** Stage 17 V2: TTMCrewMoveBit (input locked, limp) and the woozy factor (1/255, 255 = normal) of the move. */
+	uint8 CrewBits = 0;
+	uint8 CrewWoozyQ = 255;
 
 	virtual void Clear() override;
 	virtual void SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
@@ -104,6 +108,10 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	uint8 EvaKickId = 0;
 	/** Stage 11 people pull: TTMPeopleMoveFlag (3 bits). The server validates them (ServerResolveClientPeople). */
 	uint8 PeopleFlags = 0;
+	/** Stage 17 V2: 1 bit when normal; else the 2 crew bits, 1 bit and 8 of woozy factor when woozy. Validated on the server
+	 *  (ServerResolveClientCrewBody). */
+	uint8 CrewBits = 0;
+	uint8 CrewWoozyQ = 255;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
 	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType) override;
@@ -409,6 +417,88 @@ public:
 	/** Any side (F6e-3): the jets' cosmetic cue counters (FTTMEvaJetCues), updated every tick on every machine. */
 	const FTTMEvaJetCues& GetEvaJetCues() const { return EvaJetCues; }
 
+	// ---- Stage 17 V2: the limp body, woozy and the crew carry (Physics/CrewBody.cpp; the API is Physics/CrewBodyBridge.h) ----
+
+	/** Server: the body state (TTMCrewBody::EBodyState). False when not on the server. */
+	bool ServerSetCrewBodyState(TTMCrewBody::EBodyState State, const TCHAR* Why);
+	/** Any side: the replicated body state. */
+	TTMCrewBody::EBodyState GetCrewBodyState() const { return static_cast<TTMCrewBody::EBodyState>(ReplicatedCrewBodyState); }
+	/** Any side: Limp or Waking (no input). */
+	bool IsCrewInputLocked() const { return ReplicatedCrewBodyState != 0; }
+	/** Server: the woozy factor (0.05..1). */
+	bool ServerSetCrewWoozyFactor(float Factor);
+	/** Any side: the replicated woozy factor (1 = normal). */
+	float GetCrewWoozyFactor() const { return static_cast<float>(FMath::Max<uint8>(ReplicatedCrewWoozyQ, 1)) / 255.f; }
+	/** Server, on the carrier's movement: lift Body over the shoulder. */
+	bool ServerBeginCrewCarry(ACharacter* Body, FString* OutWhyNot);
+	/** Server, on the carrier's movement: can it lift Body now (TTMCrewBody::CanBeginCrewCarry). */
+	bool CanServerBeginCrewCarry(const ACharacter* Body, FString* OutWhyNot) const;
+	/** Server, on the carried body's movement: end its carry. */
+	bool ServerEndCrewCarry(TTMCrewBody::ECarryEnd How, const FVector& TossDirection);
+	/** Any side: who carries this body, and whom this carrier carries (null = none). */
+	ACharacter* GetCrewCarrier() const { return ReplicatedCrewCarrier; }
+	ACharacter* GetCarriedCrew() const { return ReplicatedCarriedCrew; }
+
+	/** Limp inside: walking braking (cm/s^2) and ground friction scale while sliding as a loose body. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body", meta=(ClampMin="0"))
+	float LimpBrakingDecelerationCmS2 = 250.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body", meta=(ClampMin="0", ClampMax="1"))
+	float LimpFrictionScale = 0.25f;
+
+	/** Limp inside: a ship jolt (launch shake, docking brake, clunk, hits) shoves the body at the passengers' standing knock
+	 *  slide x this (UPassengerPhysics::GetSuggestedReactionVelocity), capped at LimpJoltMaxSpeedCmS. 0 = no jolts. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body", meta=(ClampMin="0", ClampMax="3"))
+	float LimpJoltScale = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body", meta=(ClampMin="0"))
+	float LimpJoltMaxSpeedCmS = 150.f;
+
+	/** Server: after a body state or woozy change, the owner's moves made with the old value are accepted this long (s,
+	 *  plus its round trip) without a correction. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Network", meta=(ClampMin="0"))
+	float CrewBodyGraceSeconds = 0.3f;
+
+	/** The carried body: where it sits over the carrier's shoulder (carrier capsule space, cm) and its rotation. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry")
+	FVector CrewCarryOffset = FVector(-10.f, 30.f, 55.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry")
+	FRotator CrewCarryRotation = FRotator(0.f, 90.f, 80.f);
+
+	/** Set-down: in front of the carrier this far (cm, from the carrier's centre); the search tries the sides and behind. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry", meta=(ClampMin="30"))
+	float CrewSetDownDistanceCm = 90.f;
+
+	/** Toss (Throw held): forward speed and up speed (cm/s). Half a passenger seat throw, in a crate throw's style. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry", meta=(ClampMin="0"))
+	float CrewTossSpeedCmS = 300.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry", meta=(ClampMin="0"))
+	float CrewTossUpSpeedCmS = 150.f;
+
+	/** The carrier this far (cm) past the rear door plane ends the carry: the body is set down inside the plane. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Carry", meta=(ClampMin="-100"))
+	float CrewCarryDoorPlaneCm = -20.f;
+
+	/** Cosmetic ragdoll: the pelvis is pulled to the capsule by this spring (1/s^2) and damping ratio; past
+	 *  RagdollSnapDistanceCm it is teleported. Blend back to the animation on waking over RagdollBlendOutSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollLeashStiffness = 60.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollLeashDampingRatio = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="10"))
+	float RagdollSnapDistanceCm = 200.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0.05"))
+	float RagdollBlendOutSeconds = 0.5f;
+
+	/** The pelvis bone the leash pulls (the Manny skeleton's). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll")
+	FName RagdollLeashBone = TEXT("pelvis");
+
 	/** Owner and server: the jets' push now (world cm/s^2, thrust and hold braking) and the thrust spool 0..1. */
 	FVector GetEvaJetPushNow() const { return EvaJetPushNow; }
 	float GetEvaJetSpool() const;
@@ -548,6 +638,11 @@ public:
 	/** ETTMPassengerCarryMode of the move being simulated, and its (validated) jump block. */
 	uint8 PassengerMoveMode = 0;
 	bool bPassengerMoveNoJump = false;
+	/** Stage 17 V2: the crew body bits (TTMCrewMoveBit) and woozy factor (1/255) of the move being simulated. */
+	uint8 CrewMoveBits = 0;
+	uint8 CrewMoveWoozyQ = 255;
+	bool IsCrewMoveLocked() const;
+	float GetCrewMoveWoozy() const { return static_cast<float>(FMath::Max<uint8>(CrewMoveWoozyQ, 1)) / 255.f; }
 
 	// ---- Passengers (Docs/PassengerRuns_Plan.md, Decision 3; physics-netcode API for Passengers/) ----
 
@@ -1090,4 +1185,68 @@ private:
 	FToTheMoonMoveResponseDataContainer EvaMoveResponseContainer;
 
 	int32 ClientCorrectionCount = 0;
+
+	// ---- Stage 17 V2 crew body (Physics/CrewBody.cpp) ----
+
+	/** TTMCrewBody::EBodyState, to everyone. */
+	UPROPERTY(ReplicatedUsing = OnRep_CrewBody)
+	uint8 ReplicatedCrewBodyState = 0;
+
+	/** The woozy factor (1/255, 255 = normal), to everyone. */
+	UPROPERTY(Replicated)
+	uint8 ReplicatedCrewWoozyQ = 255;
+
+	/** On the carried body: its carrier; on the carrier: the body. To everyone. */
+	UPROPERTY(ReplicatedUsing = OnRep_CrewBody)
+	TObjectPtr<ACharacter> ReplicatedCrewCarrier = nullptr;
+
+	UPROPERTY(Replicated)
+	TObjectPtr<ACharacter> ReplicatedCarriedCrew = nullptr;
+
+	UFUNCTION()
+	void OnRep_CrewBody();
+
+	/** Server: when the state and the woozy factor last changed (the move grace), and what they were before. */
+	double ServerCrewBodyChangeTime = -1000.0;
+	double ServerCrewWoozyChangeTime = -1000.0;
+	uint8 ServerCrewPrevBits = 0;
+	uint8 ServerCrewPrevWoozyQ = 255;
+
+	/** New local moves and the server's own pawns (the host, no controller): the move's crew values from the state. */
+	void PullLocalCrewBodyState();
+	/** Server, a remote client's move: the client's crew values if allowed. */
+	void ServerResolveClientCrewBody(const FToTheMoonCharacterNetworkMoveData* MoveData);
+	/** Every machine, every tick: the look and collision of the body (ragdoll, carry attach, crouch). */
+	void UpdateCrewBodyLocal(float DeltaTime);
+	/** Server, every tick: the carry's own end rules (the door plane, the carrier floating, a body no longer limp). */
+	void ServerUpdateCrewCarry();
+	/** Server: a ship jolt for a limp body (AShipInteriorVolume::OnShipMotionImpulse). */
+	void ServerOnCrewShipJolt(EShipMotionImpulseKind Kind, FVector Direction, float Strength);
+	/** Every simulating machine, before the engine's state update: a locked move presses nothing; a limp one crouches. */
+	void ApplyCrewMoveBeforeState();
+	/** EndPlay: a carry ends with either person. */
+	void EndCrewBodyOnEndPlay();
+	void ServerBindCrewShipJolts();
+	/** Server: a clear spot for Body near Carrier (set-down), facing first; false = none (falls back to the carrier). */
+	bool FindCrewSetDownSpot(const ACharacter* Carrier, const FVector& PreferredDirection, FVector& OutSpot) const;
+	/** Every machine: the ragdoll on or off (blend out), and its leash. */
+	void SetCrewRagdoll(bool bOn);
+	void TickCrewRagdoll(float DeltaTime);
+
+	bool bCrewShipJoltsBound = false;
+	/** The crouch this body is in because it is limp (not the player's). */
+	bool bCrewLimpCrouch = false;
+	/** This machine has the carry applied (collision off, movement None, attached). */
+	bool bCrewCarryApplied = false;
+	/** Ragdoll: simulating, blending out (weight 1 -> 0), the mesh's collision profile before. */
+	bool bCrewRagdollOn = false;
+	float CrewRagdollBlendOut = 0.f;
+	FName CrewSavedMeshProfile = NAME_None;
+	FTransform CrewSavedMeshRelative = FTransform::Identity;
+	bool bCrewRagdollGravity = true;
+	FVector CrewLeashLastTarget = FVector::ZeroVector;
+	bool bCrewLeashTargetValid = false;
+	bool bCrewRagdollWarned = false;
+	/** Last seen (to log transitions once per machine). */
+	uint8 CrewLastSeenState = 0;
 };

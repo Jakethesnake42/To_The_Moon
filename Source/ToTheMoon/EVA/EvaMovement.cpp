@@ -427,7 +427,8 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 	// Floating. F6c: held by a rescuer (stage 11: or on the life ring), the own puffs are weak (TowedPuffScale; 0 = blocked)
 	// and rails are theirs to catch
 	const bool bTowed = Move.IsEvaTowed() || Move.GetLifeRingHold() != nullptr;
-	const float PuffScale = bTowed ? T.TowedPuffScale : 1.0f;
+	// (V2: woozy puffs at the move's factor, x0.5)
+	const float PuffScale = (bTowed ? T.TowedPuffScale : 1.0f) * Move.GetCrewMoveWoozy();
 	// F6e: a tool-recoil kick this move carries; and while the Gibby Jets are live Space is the station hold, never a puff
 	ApplyMoveKick(Move);
 	if (bJumpPress && PuffScale > 0.0f && !AreJetsLiveForMove(Move))
@@ -1171,6 +1172,11 @@ void UToTheMoonCharacterMovementComponent::PullLocalEvaState()
 	{
 		UEvaWorldSubsystem::GetLocalFeltQ(this, EvaMoveFeltX, EvaMoveFeltY);
 	}
+	// V2: a limp body holds nothing, braces nothing and reels nothing
+	if (IsCrewMoveLocked())
+	{
+		Flags = static_cast<uint8>(Flags & ~(TTMEvaMoveFlag::Grip | TTMEvaMoveFlag::Brace | TTMEvaMoveFlag::Reel));
+	}
 	EvaMoveFlags = Flags;
 	EvaMoveView = QuantizeEvaView(CharacterOwner->GetControlRotation());
 }
@@ -1248,6 +1254,11 @@ void UToTheMoonCharacterMovementComponent::ServerResolveClientEva(const FToTheMo
 				EvaRailIndex = MoveData->EvaRailIndex;
 			}
 		}
+	}
+	// V2: a limp body holds nothing, braces nothing and reels nothing (ServerResolveClientCrewBody ran first)
+	if (IsCrewMoveLocked())
+	{
+		Flags = static_cast<uint8>(Flags & ~(TTMEvaMoveFlag::Grip | TTMEvaMoveFlag::Brace | TTMEvaMoveFlag::Reel | TTMEvaMoveFlag::Puff));
 	}
 	EvaMoveFlags = Flags;
 }

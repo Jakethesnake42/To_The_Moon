@@ -1,0 +1,557 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+// Headless V2 limp body and crew carry test, physics-netcode (Docs/Vitals_Plan.md V2.6). Not in shipping builds.
+//
+//   Server (listen host of Lvl_CargoRun):  ttm.CrewBodyTest server [quit]
+//   Client (connected to it):              ttm.CrewBodyTest client [quit]
+//
+// The client holds W for the whole run (so a limp body that took input would walk). The server waits for the client's pawn
+// (the body) and runs, with the host's pawn as the carrier, in the hold inside the rear door:
+//   limp      SetLimp: the body lies down (crouch height) and stays put while its owner holds W
+//   carry     BeginCrewCarry; the carrier walks toward the rear door at about x0.5; the body stays on the shoulder;
+//             the carry ends at the door plane (DoorPlane) with the body inside it
+//   setdown   carry again, EndCrewCarry(SetDown): off the shoulder, in front, inside, not stuck in anything
+//   toss      carry again, EndCrewCarry(Toss): it flies off (speed > 150 cm/s)
+//   woozy     Waking (stands up, still no input), then Normal x0.5: walks at about half the speed of Normal x1
+//   nocontrol the body's controller unpossesses it: limp, it falls, it can be carried and set down; then repossessed
+// One line: CREWTEST PASS|FAIL <results> [| fails: ...]. The client logs CREWWATCH corrections <n> when it quits.
+// Run it through Tools/Tests/vitals/crewbody_headless.sh (the editor closed).
+
+#include "CoreMinimal.h"
+
+#if !UE_BUILD_SHIPPING
+
+#include "Physics/CrewBodyBridge.h"
+#include "Physics/CargoPhysicsLog.h"
+#include "Physics/PeoplePullComponent.h"
+#include "ToTheMoonCharacterMovementComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Containers/Ticker.h"
+#include "Engine/World.h"
+#include "Engine/Engine.h"
+#include "EngineUtils.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMisc.h"
+#include "Misc/OutputDeviceRedirector.h"
+
+namespace CrewBodyTestLocal
+{
+	enum class ECrewBodyTestStep : uint8
+	{
+		WaitClient, Place, Limp, CarryStart, CarryWalk, SetDownStart, SetDown, TossStart, Toss, Waking, WoozyHalf, WoozyFull,
+		NoControl, NoControlCarry, Finish
+	};
+
+	/** The body may drift this far (cm) while limp with its owner holding W (after a half second for the news to arrive). */
+	constexpr float CrewBodyTestLimpDriftCm = 25.0f;
+
+	class FCrewBodyTestRun
+	{
+	public:
+		FCrewBodyTestRun(UWorld* InWorld, bool bInServer, bool bInQuit) : World(InWorld), bServer(bInServer), bQuit(bInQuit)
+		{
+			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FCrewBodyTestRun::Tick));
+			UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST started (%s)"), bServer ? TEXT("server") : TEXT("client"));
+		}
+
+		~FCrewBodyTestRun()
+		{
+			FTSTicker::GetCoreTicker().RemoveTicker(Handle);
+		}
+
+		static TUniquePtr<FCrewBodyTestRun>& Active()
+		{
+			static TUniquePtr<FCrewBodyTestRun> Run;
+			return Run;
+		}
+
+	private:
+		TWeakObjectPtr<UWorld> World;
+		bool bServer = true;
+		bool bQuit = false;
+		FTSTicker::FDelegateHandle Handle;
+		ECrewBodyTestStep Step = ECrewBodyTestStep::WaitClient;
+		double StepAt = 0.0;
+		double StartAt = -1.0;
+		bool bFinished = false;
+		TArray<FString> Fails;
+		TArray<FString> Results;
+		uint32 Done = 0;
+
+		TWeakObjectPtr<ACharacter> Host;
+		TWeakObjectPtr<ACharacter> Body;
+		TWeakObjectPtr<APlayerController> BodyPC;
+		FVector DoorCentre = FVector::ZeroVector;
+		FVector DoorOut = FVector::YAxisVector;
+		FVector BodySpot = FVector::ZeroVector;
+		FVector HostSpot = FVector::ZeroVector;
+		FVector Mark = FVector::ZeroVector;
+		double MarkAt = 0.0;
+		float MaxCarrySpeed = 0.0f;
+		float MaxShoulderGap = 0.0f;
+		float HalfSpeed = 0.0f;
+		float FullSpeed = 0.0f;
+		float StandHalfHeight = 96.0f;
+		int32 CarryEnds = 0;
+		TTMCrewBody::ECarryEnd LastEnd = TTMCrewBody::ECarryEnd::DropInPlace;
+		FDelegateHandle EndHandle;
+
+		bool Once(uint32 Bit)
+		{
+			const bool bFirst = (Done & Bit) == 0;
+			Done |= Bit;
+			return bFirst;
+		}
+
+		void Next(ECrewBodyTestStep InStep, double Now)
+		{
+			Step = InStep;
+			StepAt = Now;
+			Done = 0;
+		}
+
+		void Check(bool bOk, const FString& What)
+		{
+			UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST %s %s"), bOk ? TEXT("ok") : TEXT("FAIL"), *What);
+			if (!bOk)
+			{
+				Fails.Add(What);
+			}
+		}
+
+		void Finish(const TCHAR* Why)
+		{
+			if (bFinished)
+			{
+				return;
+			}
+			bFinished = true;
+			if (EndHandle.IsValid())
+			{
+				TTMCrewBody::OnCrewCarryEnded().Remove(EndHandle);
+			}
+			if (!bServer)
+			{
+				const ACharacter* Me = Local();
+				const UToTheMoonCharacterMovementComponent* Move = Me ? Cast<UToTheMoonCharacterMovementComponent>(Me->GetCharacterMovement()) : nullptr;
+				UE_LOG(LogCargoPhysics, Display, TEXT("CREWWATCH corrections %d (%s)"), Move ? Move->GetClientCorrectionCount() : -1, Why);
+			}
+			else
+			{
+				const bool bPass = Fails.Num() == 0;
+				UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST %s %s%s"), bPass ? TEXT("PASS") : TEXT("FAIL"), *FString::Join(Results, TEXT(" | ")),
+					bPass ? TEXT("") : *FString::Printf(TEXT(" | fails: %s"), *FString::Join(Fails, TEXT("; "))));
+			}
+			if (bQuit)
+			{
+				GLog->Flush();
+				FPlatformMisc::RequestExitWithStatus(false, Fails.Num() == 0 ? 0 : 1);
+			}
+		}
+
+		ACharacter* Local() const
+		{
+			UWorld* W = World.Get();
+			APlayerController* PC = W ? W->GetFirstPlayerController() : nullptr;
+			return PC ? Cast<ACharacter>(PC->GetPawn()) : nullptr;
+		}
+
+		static UToTheMoonCharacterMovementComponent* MoveOf(ACharacter* C)
+		{
+			return C ? Cast<UToTheMoonCharacterMovementComponent>(C->GetCharacterMovement()) : nullptr;
+		}
+
+		static float HalfHeightOf(const ACharacter* C)
+		{
+			return C && C->GetCapsuleComponent() ? C->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 0.0f;
+		}
+
+		static float FlatSpeed(const ACharacter* C)
+		{
+			return C ? static_cast<float>(C->GetVelocity().Size2D()) : 0.0f;
+		}
+
+		float Depth(const FVector& P) const
+		{
+			return static_cast<float>(FVector::DotProduct(P - DoorCentre, DoorOut));
+		}
+
+		void Place(ACharacter& C, const FVector& Spot, const FVector& Facing)
+		{
+			C.TeleportTo(Spot, Facing.Rotation(), false, false);
+			if (UToTheMoonCharacterMovementComponent* Move = MoveOf(&C))
+			{
+				Move->Velocity = FVector::ZeroVector;
+			}
+			if (APlayerController* PC = Cast<APlayerController>(C.GetController()))
+			{
+				PC->SetControlRotation(Facing.Rotation());
+				PC->ClientSetRotation(Facing.Rotation(), true);
+			}
+		}
+
+		bool Tick(float DeltaTime)
+		{
+			if (!bServer && GEngine)
+			{
+				// The client's ExecCmds may run before it joins: follow whichever game world it is in now
+				for (const FWorldContext& Context : GEngine->GetWorldContexts())
+				{
+					if (Context.WorldType == EWorldType::Game && Context.World())
+					{
+						World = Context.World();
+					}
+				}
+			}
+			UWorld* W = World.Get();
+			if (!W || bFinished)
+			{
+				return !bFinished;
+			}
+			const double Now = W->GetTimeSeconds();
+			if (StartAt < 0.0)
+			{
+				StartAt = Now;
+				StepAt = Now;
+			}
+
+			if (!bServer)
+			{
+				// The body's owner: hold W the whole time (a limp move must ignore it), quit after the run
+				if (ACharacter* Me = Local())
+				{
+					Me->AddMovementInput(FRotator(0.0f, Me->GetControlRotation().Yaw, 0.0f).Vector(), 1.0f);
+				}
+				if (Now - StartAt > 75.0)
+				{
+					Finish(TEXT("time"));
+				}
+				return true;
+			}
+
+			if (Now - StartAt > 150.0)
+			{
+				Check(false, TEXT("timed out"));
+				Finish(TEXT("timeout"));
+				return false;
+			}
+			const double In = Now - StepAt;
+			ACharacter* H = Host.Get();
+			ACharacter* B = Body.Get();
+			UToTheMoonCharacterMovementComponent* HM = MoveOf(H);
+			UToTheMoonCharacterMovementComponent* BM = MoveOf(B);
+			if (Step != ECrewBodyTestStep::WaitClient && (!H || !B || !HM || !BM))
+			{
+				Check(false, TEXT("a pawn went away"));
+				Finish(TEXT("lost"));
+				return false;
+			}
+			const FVector In2D = -FVector(DoorOut.X, DoorOut.Y, 0.0f).GetSafeNormal();
+
+			switch (Step)
+			{
+			case ECrewBodyTestStep::WaitClient:
+			{
+				H = Local();
+				for (FConstPlayerControllerIterator It = W->GetPlayerControllerIterator(); It; ++It)
+				{
+					APlayerController* PC = It->Get();
+					if (PC && !PC->IsLocalController() && Cast<ACharacter>(PC->GetPawn()))
+					{
+						BodyPC = PC;
+						Body = Cast<ACharacter>(PC->GetPawn());
+					}
+				}
+				const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(W);
+				if (H && Body.IsValid() && Pull && Pull->GetRearDoorFrame(DoorCentre, DoorOut) && In > 3.0)
+				{
+					Host = H;
+					DoorOut = DoorOut.GetSafeNormal2D();
+					BodySpot = FVector(DoorCentre.X, DoorCentre.Y, DoorCentre.Z) - DoorOut * 200.0f;
+					HostSpot = FVector(DoorCentre.X, DoorCentre.Y, DoorCentre.Z) - DoorOut * 380.0f;
+					EndHandle = TTMCrewBody::OnCrewCarryEnded().AddLambda([this](ACharacter*, ACharacter*, TTMCrewBody::ECarryEnd How)
+					{
+						++CarryEnds;
+						LastEnd = How;
+					});
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST setup: door %s out %s; body %s, host %s"), *DoorCentre.ToCompactString(),
+						*DoorOut.ToCompactString(), *GetNameSafe(Body.Get()), *GetNameSafe(H));
+					Next(ECrewBodyTestStep::Place, Now);
+				}
+				else if (In > 90.0)
+				{
+					Check(false, TEXT("no client pawn or no rear door"));
+					Finish(TEXT("setup"));
+				}
+				break;
+			}
+
+			case ECrewBodyTestStep::Place:
+				if (Once(1))
+				{
+					StandHalfHeight = HalfHeightOf(B);
+					Place(*B, BodySpot, In2D);
+					Place(*H, HostSpot, -In2D);
+				}
+				if (In > 2.0)
+				{
+					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest"));
+					Next(ECrewBodyTestStep::Limp, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::Limp:
+				if (In > 0.75 && Once(1))
+				{
+					Mark = B->GetActorLocation();
+				}
+				if (In > 3.0)
+				{
+					const float Drift = static_cast<float>(FVector::Dist2D(Mark, B->GetActorLocation()));
+					const float HalfHeight = HalfHeightOf(B);
+					Check(Drift <= CrewBodyTestLimpDriftCm, FString::Printf(TEXT("limp: drifted %.1f cm in 2.25 s with W held (want <= %.0f)"), Drift, CrewBodyTestLimpDriftCm));
+					Check(HalfHeight < StandHalfHeight - 20.0f, FString::Printf(TEXT("limp: capsule half height %.0f (standing %.0f)"), HalfHeight, StandHalfHeight));
+					Check(TTMCrewBody::IsLimp(B) && TTMCrewBody::IsInputLocked(B), TEXT("limp: IsLimp and IsInputLocked"));
+					Results.Add(FString::Printf(TEXT("limp drift %.1fcm, half height %.0f"), Drift, HalfHeight));
+					Next(ECrewBodyTestStep::CarryStart, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::CarryStart:
+				if (Once(1))
+				{
+					// The host stands beside the body, facing the door
+					Place(*H, B->GetActorLocation() - DoorOut * 90.0f + FVector(0.0f, 0.0f, StandHalfHeight - HalfHeightOf(B)), DoorOut);
+				}
+				if (In > 0.5 && Once(2))
+				{
+					FString Why;
+					const bool bCan = TTMCrewBody::CanBeginCrewCarry(H, B, &Why);
+					const bool bBegun = bCan && TTMCrewBody::BeginCrewCarry(H, B);
+					Check(bBegun, FString::Printf(TEXT("carry: begins (%s)"), bCan ? TEXT("allowed") : *Why));
+					Check(TTMCrewBody::IsBeingCarried(B) && TTMCrewBody::GetCrewCarrier(B) == H && TTMCrewBody::GetCarriedCrew(H) == B,
+						TEXT("carry: IsBeingCarried and the carrier links"));
+					Check(HM->GetPassengerCarryMode() == ETTMPassengerCarryMode::Carrying, TEXT("carry: the carrier is in Carrying mode"));
+					FString WhyTwice;
+					Check(!TTMCrewBody::CanBeginCrewCarry(H, B, &WhyTwice), FString::Printf(TEXT("carry: a second lift is refused (%s)"), *WhyTwice));
+					MaxCarrySpeed = 0.0f;
+					MaxShoulderGap = 0.0f;
+					CarryEnds = 0;
+					Next(ECrewBodyTestStep::CarryWalk, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::CarryWalk:
+				// Walk toward the rear door with the body on the shoulder
+				H->AddMovementInput(DoorOut, 1.0f);
+				if (TTMCrewBody::IsBeingCarried(B))
+				{
+					if (In > 0.6)
+					{
+						MaxCarrySpeed = FMath::Max(MaxCarrySpeed, FlatSpeed(H));
+					}
+					MaxShoulderGap = FMath::Max(MaxShoulderGap, static_cast<float>(FVector::Dist(B->GetActorLocation(), H->GetActorLocation())));
+				}
+				if (!TTMCrewBody::IsBeingCarried(B) || In > 6.0)
+				{
+					const float WalkMax = HM->MaxWalkSpeed;
+					Check(MaxCarrySpeed > 0.3f * WalkMax && MaxCarrySpeed < 0.6f * WalkMax,
+						FString::Printf(TEXT("carry: walking %.0f cm/s (walk max %.0f, want about x0.5)"), MaxCarrySpeed, WalkMax));
+					Check(MaxShoulderGap < 120.0f, FString::Printf(TEXT("carry: on the shoulder (max %.0f cm from the carrier)"), MaxShoulderGap));
+					Check(CarryEnds == 1 && LastEnd == TTMCrewBody::ECarryEnd::DoorPlane,
+						FString::Printf(TEXT("carry: ended at the door plane (%d ends, last %s)"), CarryEnds, TTMCrewBody::CarryEndName(LastEnd)));
+					Check(Depth(B->GetActorLocation()) < 0.0f, FString::Printf(TEXT("carry: the body was set down inside (depth %.0f cm)"), Depth(B->GetActorLocation())));
+					Check(HM->GetPassengerCarryMode() == ETTMPassengerCarryMode::None, TEXT("carry: the carrier is back to None"));
+					Results.Add(FString::Printf(TEXT("carry %.0fcm/s of %.0f, gap %.0fcm, end %s at depth %.0f"), MaxCarrySpeed, WalkMax,
+						MaxShoulderGap, TTMCrewBody::CarryEndName(LastEnd), Depth(B->GetActorLocation())));
+					Next(ECrewBodyTestStep::SetDownStart, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::SetDownStart:
+				if (Once(1))
+				{
+					Place(*B, BodySpot, In2D);
+				}
+				if (In > 1.0 && Once(2))
+				{
+					Place(*H, B->GetActorLocation() - DoorOut * 90.0f + FVector(0.0f, 0.0f, StandHalfHeight - HalfHeightOf(B)), In2D);
+				}
+				if (In > 1.5 && Once(4))
+				{
+					Check(TTMCrewBody::BeginCrewCarry(H, B), TEXT("setdown: lifted again"));
+					CarryEnds = 0;
+				}
+				if (In > 2.5)
+				{
+					Check(TTMCrewBody::EndCrewCarry(B, TTMCrewBody::ECarryEnd::SetDown), TEXT("setdown: EndCrewCarry"));
+					Next(ECrewBodyTestStep::SetDown, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::SetDown:
+				if (In > 1.5)
+				{
+					const FVector Rel = B->GetActorLocation() - H->GetActorLocation();
+					const float Ahead = static_cast<float>(FVector::DotProduct(Rel, H->GetActorForwardVector()));
+					Check(!TTMCrewBody::IsBeingCarried(B) && B->GetAttachParentActor() == nullptr, TEXT("setdown: off the shoulder, detached"));
+					Check(Ahead > 30.0f, FString::Printf(TEXT("setdown: in front of the carrier (%.0f cm ahead)"), Ahead));
+					Check(BM->IsMovingOnGround(), TEXT("setdown: on the floor"));
+					Check(CarryEnds == 1 && LastEnd == TTMCrewBody::ECarryEnd::SetDown, TEXT("setdown: OnCrewCarryEnded SetDown once"));
+					Results.Add(FString::Printf(TEXT("setdown %.0fcm ahead"), Ahead));
+					Next(ECrewBodyTestStep::TossStart, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::TossStart:
+				if (Once(1))
+				{
+					Place(*H, B->GetActorLocation() - In2D * 90.0f + FVector(0.0f, 0.0f, StandHalfHeight - HalfHeightOf(B)), In2D);
+				}
+				if (In > 0.5 && Once(2))
+				{
+					Check(TTMCrewBody::BeginCrewCarry(H, B), TEXT("toss: lifted again"));
+				}
+				if (In > 1.5)
+				{
+					Check(TTMCrewBody::EndCrewCarry(B, TTMCrewBody::ECarryEnd::Toss, In2D), TEXT("toss: EndCrewCarry"));
+					Mark = B->GetActorLocation();
+					MaxCarrySpeed = 0.0f;
+					Next(ECrewBodyTestStep::Toss, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::Toss:
+				MaxCarrySpeed = FMath::Max(MaxCarrySpeed, FlatSpeed(B));
+				if (In > 2.0)
+				{
+					const float Flew = static_cast<float>(FVector::Dist2D(Mark, B->GetActorLocation()));
+					Check(MaxCarrySpeed > 150.0f && Flew > 50.0f, FString::Printf(TEXT("toss: %.0f cm/s, %.0f cm"), MaxCarrySpeed, Flew));
+					Results.Add(FString::Printf(TEXT("toss %.0fcm/s %.0fcm"), MaxCarrySpeed, Flew));
+					TTMCrewBody::SetBodyState(B, TTMCrewBody::EBodyState::Waking, TEXT("CrewBodyTest"));
+					Next(ECrewBodyTestStep::Waking, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::Waking:
+				if (Once(1))
+				{
+					Place(*B, BodySpot - In2D * 0.0f, In2D);
+				}
+				if (In > 1.5)
+				{
+					Check(HalfHeightOf(B) > StandHalfHeight - 5.0f, FString::Printf(TEXT("waking: stood up (half height %.0f)"), HalfHeightOf(B)));
+					Check(FlatSpeed(B) < 20.0f, FString::Printf(TEXT("waking: still no input (%.0f cm/s)"), FlatSpeed(B)));
+					TTMCrewBody::SetBodyState(B, TTMCrewBody::EBodyState::Normal, TEXT("CrewBodyTest"));
+					TTMCrewBody::SetWoozyFactor(B, 0.5f);
+					Place(*B, BodySpot, In2D);
+					HalfSpeed = 0.0f;
+					Next(ECrewBodyTestStep::WoozyHalf, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::WoozyHalf:
+				if (In > 0.5 && In < 1.0)
+				{
+					HalfSpeed = FMath::Max(HalfSpeed, FlatSpeed(B));
+				}
+				if (In > 1.2)
+				{
+					TTMCrewBody::SetWoozyFactor(B, 1.0f);
+					Place(*B, BodySpot, In2D);
+					FullSpeed = 0.0f;
+					Next(ECrewBodyTestStep::WoozyFull, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::WoozyFull:
+				if (In > 0.5 && In < 1.0)
+				{
+					FullSpeed = FMath::Max(FullSpeed, FlatSpeed(B));
+				}
+				if (In > 1.2)
+				{
+					const float Ratio = FullSpeed > 1.0f ? HalfSpeed / FullSpeed : 0.0f;
+					Check(FullSpeed > 100.0f && Ratio > 0.4f && Ratio < 0.6f,
+						FString::Printf(TEXT("woozy: %.0f cm/s vs %.0f cm/s normal (x%.2f, want about x0.5)"), HalfSpeed, FullSpeed, Ratio));
+					Results.Add(FString::Printf(TEXT("woozy %.0f/%.0f cm/s"), HalfSpeed, FullSpeed));
+					// No controller: V3 unpossesses the dead
+					if (APlayerController* PC = BodyPC.Get())
+					{
+						PC->UnPossess();
+					}
+					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest no controller"));
+					Place(*B, BodySpot + FVector(0.0f, 0.0f, 80.0f), In2D);
+					Mark = B->GetActorLocation();
+					Next(ECrewBodyTestStep::NoControl, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::NoControl:
+				if (In > 2.0)
+				{
+					const float Fell = static_cast<float>(Mark.Z - B->GetActorLocation().Z);
+					Check(B->GetController() == nullptr, TEXT("nocontrol: no controller"));
+					Check(Fell > 60.0f && BM->IsMovingOnGround(), FString::Printf(TEXT("nocontrol: fell %.0f cm to the floor"), Fell));
+					Place(*H, B->GetActorLocation() - In2D * 90.0f + FVector(0.0f, 0.0f, StandHalfHeight - HalfHeightOf(B)), In2D);
+					Results.Add(FString::Printf(TEXT("nocontrol fell %.0fcm"), Fell));
+					Next(ECrewBodyTestStep::NoControlCarry, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::NoControlCarry:
+				if (In > 0.5 && Once(1))
+				{
+					Check(TTMCrewBody::BeginCrewCarry(H, B), TEXT("nocontrol: lifted"));
+				}
+				if (In > 1.5 && Once(2))
+				{
+					Check(TTMCrewBody::EndCrewCarry(B, TTMCrewBody::ECarryEnd::SetDown), TEXT("nocontrol: set down"));
+				}
+				if (In > 3.0)
+				{
+					Check(BM->IsMovingOnGround() && !TTMCrewBody::IsBeingCarried(B), TEXT("nocontrol: on the floor after the set-down"));
+					TTMCrewBody::SetLimp(B, false, TEXT("CrewBodyTest end"));
+					if (APlayerController* PC = BodyPC.Get())
+					{
+						PC->Possess(B);
+					}
+					Next(ECrewBodyTestStep::Finish, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::Finish:
+				if (In > 1.0)
+				{
+					Finish(TEXT("done"));
+				}
+				break;
+			}
+			return !bFinished;
+		}
+	};
+
+	void CrewBodyTestCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		bool bQuit = false;
+		bool bServer = true;
+		for (const FString& Arg : Args)
+		{
+			bQuit |= Arg.Equals(TEXT("quit"), ESearchCase::IgnoreCase);
+			bServer &= !Arg.Equals(TEXT("client"), ESearchCase::IgnoreCase);
+		}
+		if (World)
+		{
+			FCrewBodyTestRun::Active() = MakeUnique<FCrewBodyTestRun>(World, bServer, bQuit);
+		}
+	}
+
+	static FAutoConsoleCommandWithWorldAndArgs GCrewBodyTestCommand(
+		TEXT("ttm.CrewBodyTest"),
+		TEXT("V2 headless limp body and carry test: ttm.CrewBodyTest server|client [quit]. Logs CREWTEST / CREWWATCH lines."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CrewBodyTestCommand));
+}
+
+#endif // !UE_BUILD_SHIPPING

@@ -172,6 +172,8 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 	{
 		Scale = T.JetCarryThrustScale;
 	}
+	// V2: woozy thrust at the move's factor (x0.5)
+	Scale *= Move.GetCrewMoveWoozy();
 	FVector Target = (Move.EvaMoveView.Vector() * Input.X + Right2D * Input.Y + FVector::UpVector * Input.Z) * (T.JetThrustCmS2 * Scale);
 
 	// The sputter (under JetSputterPercent): on / off pulses counted from the press, so both machines agree. An off pulse is
@@ -700,6 +702,12 @@ void UToTheMoonCharacterMovementComponent::PullLocalEvaJetState()
 		bEvaHoldInput = false;
 		UE_LOG(LogEVA, Log, TEXT("[EVA] %s: station hold off (the jets are off)."), *GetNameSafe(CharacterOwner));
 	}
+	// V2: a limp body fires nothing, and its hold goes off
+	if (IsCrewMoveLocked())
+	{
+		Flags = 0;
+		bEvaHoldInput = false;
+	}
 	if (bEvaHoldInput)
 	{
 		Flags |= TTMEvaJetFlag::Hold;
@@ -720,7 +728,7 @@ void UToTheMoonCharacterMovementComponent::PullLocalEvaJetState()
 
 void UToTheMoonCharacterMovementComponent::ServerResolveClientEvaJets(const FToTheMoonCharacterNetworkMoveData* MoveData)
 {
-	EvaJetMoveFlags = MoveData ? static_cast<uint8>(MoveData->EvaJetFlags & TTMEvaJetFlag::WireMask) : 0;
+	EvaJetMoveFlags = MoveData && !IsCrewMoveLocked() ? static_cast<uint8>(MoveData->EvaJetFlags & TTMEvaJetFlag::WireMask) : 0;
 	EvaMoveKickId = 0;
 	EvaMoveKickVelocity = FVector::ZeroVector;
 	if (MoveData && MoveData->EvaKickId != 0 && bServerEvaKickPending && MoveData->EvaKickId == EvaKickNet.Id)

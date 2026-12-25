@@ -1,25 +1,153 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
-#include "Physics/CrewBodyBridge.h"
-#include "GameFramework/Character.h"
+// Stage 17 V2 (Docs/Vitals_Plan.md "V2.6 The limp body"): the limp body, the woozy factor and carrying a crewmate, on
+// UToTheMoonCharacterMovementComponent, and the TTMCrewBody API for the vitals code (Physics/CrewBodyBridge.h).
+//
+// Who runs what:
+// - The body state and the woozy factor are set by the server and replicated to everyone. They ride in every predicted
+//   move (CrewMoveBits, CrewMoveWoozyQ): the owner predicts with them, the server accepts the owner's old values for a
+//   round trip plus CrewBodyGraceSeconds after a change (no correction at the blackout moment beyond the ping).
+// - A limp move takes no input on any machine (zero acceleration, no jump, no puff, no grip, brace, reel or jets), lies
+//   down to crouch height inside and slides with low friction. With no controller the server moves it itself
+//   (bRunPhysicsWithNoController): the same rules, the server's own values.
+// - The cosmetic ragdoll runs on every machine that draws (not a dedicated server): the pelvis is leashed to the capsule,
+//   which stays the truth. It never touches physics bodies (crates, tools): it only collides with world geometry.
+// - The carry: the server attaches the body at the carrier's shoulder (its movement off, its capsule collision off, the
+//   owner's corrections off) and gives the carrier the passenger carry mode Carrying (x0.5, no jump, predicted). Every
+//   machine applies the collision and movement side from the replicated carrier; the attachment replicates as usual.
 
-// Stage 17 V2: interface stubs (physics-netcode fills these in on claude/vitals-v2)
+#include "Physics/CrewBodyBridge.h"
+#include "ToTheMoonCharacterMovementComponent.h"
+#include "Physics/CargoPhysicsLog.h"
+#include "Physics/PassengerPhysics.h"
+#include "Physics/ShipInteriorVolume.h"
+#include "Physics/PeoplePullComponent.h"
+#include "GameFramework/Character.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "PhysicsEngine/PhysicsAsset.h"
+#include "PhysicsEngine/BodyInstance.h"
+#include "Engine/World.h"
+#include "CollisionQueryParams.h"
+#include "Serialization/Archive.h"
+
+namespace TTMCrewBodyLocal
+{
+	UToTheMoonCharacterMovementComponent* CrewBodyMoveOf(const ACharacter* Character)
+	{
+		return Character ? Cast<UToTheMoonCharacterMovementComponent>(Character->GetCharacterMovement()) : nullptr;
+	}
+
+	uint8 CrewBodyQuantizeWoozy(float Factor)
+	{
+		return static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Clamp(Factor, 0.05f, 1.0f) * 255.0f), 13, 255));
+	}
+
+	uint8 CrewBodyBitsFor(TTMCrewBody::EBodyState State)
+	{
+		switch (State)
+		{
+		case TTMCrewBody::EBodyState::Limp: return TTMCrewMoveBit::Locked | TTMCrewMoveBit::Limp;
+		case TTMCrewBody::EBodyState::Waking: return TTMCrewMoveBit::Locked;
+		default: return 0;
+		}
+	}
+
+	/** The pelvis rests this far above the bottom of a lying (crouched) capsule. */
+	constexpr float TTMCrewBodyPelvisRestCm = 20.0f;
+	/** The leash's acceleration cap (cm/s^2): a big jump is a snap, not a launch. */
+	constexpr float TTMCrewBodyLeashMaxAccel = 6000.0f;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// TTMCrewBody: the API
 
 namespace TTMCrewBody
 {
-	bool SetBodyState(ACharacter* Crew, EBodyState State, const TCHAR* Why) { return false; }
-	bool SetLimp(ACharacter* Crew, bool bLimp, const TCHAR* Why) { return SetBodyState(Crew, bLimp ? EBodyState::Limp : EBodyState::Normal, Why); }
-	EBodyState GetBodyState(const ACharacter* Crew) { return EBodyState::Normal; }
-	bool IsLimp(const ACharacter* Crew) { return GetBodyState(Crew) == EBodyState::Limp; }
-	bool IsInputLocked(const ACharacter* Crew) { return GetBodyState(Crew) != EBodyState::Normal; }
-	bool SetWoozyFactor(ACharacter* Crew, float Factor) { return false; }
-	float GetWoozyFactor(const ACharacter* Crew) { return 1.0f; }
-	bool CanBeginCrewCarry(const ACharacter* Carrier, const ACharacter* Body, FString* OutWhyNot) { if (OutWhyNot) { *OutWhyNot = TEXT("not built yet"); } return false; }
-	bool BeginCrewCarry(ACharacter* Carrier, ACharacter* Body) { return false; }
-	bool EndCrewCarry(ACharacter* Body, ECarryEnd How, const FVector& TossDirection) { return false; }
-	bool IsBeingCarried(const ACharacter* Body) { return false; }
-	ACharacter* GetCrewCarrier(const ACharacter* Body) { return nullptr; }
-	ACharacter* GetCarriedCrew(const ACharacter* Carrier) { return nullptr; }
+	using namespace TTMCrewBodyLocal;
+
+	bool SetBodyState(ACharacter* Crew, EBodyState State, const TCHAR* Why)
+	{
+		UToTheMoonCharacterMovementComponent* Move = CrewBodyMoveOf(Crew);
+		return Move && Move->ServerSetCrewBodyState(State, Why ? Why : TEXT("vitals"));
+	}
+
+	bool SetLimp(ACharacter* Crew, bool bLimp, const TCHAR* Why)
+	{
+		return SetBodyState(Crew, bLimp ? EBodyState::Limp : EBodyState::Normal, Why);
+	}
+
+	EBodyState GetBodyState(const ACharacter* Crew)
+	{
+		const UToTheMoonCharacterMovementComponent* Move = CrewBodyMoveOf(Crew);
+		return Move ? Move->GetCrewBodyState() : EBodyState::Normal;
+	}
+
+	bool IsLimp(const ACharacter* Crew)
+	{
+		return GetBodyState(Crew) == EBodyState::Limp;
+	}
+
+	bool IsInputLocked(const ACharacter* Crew)
+	{
+		return GetBodyState(Crew) != EBodyState::Normal;
+	}
+
+	bool SetWoozyFactor(ACharacter* Crew, float Factor)
+	{
+		UToTheMoonCharacterMovementComponent* Move = CrewBodyMoveOf(Crew);
+		return Move && Move->ServerSetCrewWoozyFactor(Factor);
+	}
+
+	float GetWoozyFactor(const ACharacter* Crew)
+	{
+		const UToTheMoonCharacterMovementComponent* Move = CrewBodyMoveOf(Crew);
+		return Move ? Move->GetCrewWoozyFactor() : 1.0f;
+	}
+
+	bool CanBeginCrewCarry(const ACharacter* Carrier, const ACharacter* Body, FString* OutWhyNot)
+	{
+		const UToTheMoonCharacterMovementComponent* Move = CrewBodyMoveOf(Carrier);
+		if (!Move)
+		{
+			if (OutWhyNot)
+			{
+				*OutWhyNot = TEXT("no carrier");
+			}
+			return false;
+		}
+		return Move->CanServerBeginCrewCarry(Body, OutWhyNot);
+	}
+
+	bool BeginCrewCarry(ACharacter* Carrier, ACharacter* Body)
+	{
+		UToTheMoonCharacterMovementComponent* Move = CrewBodyMoveOf(Carrier);
+		return Move && Move->ServerBeginCrewCarry(Body, nullptr);
+	}
+
+	bool EndCrewCarry(ACharacter* Body, ECarryEnd How, const FVector& TossDirection)
+	{
+		UToTheMoonCharacterMovementComponent* Move = CrewBodyMoveOf(Body);
+		return Move && Move->ServerEndCrewCarry(How, TossDirection);
+	}
+
+	bool IsBeingCarried(const ACharacter* Body)
+	{
+		const UToTheMoonCharacterMovementComponent* Move = CrewBodyMoveOf(Body);
+		return Move && Move->GetCrewCarrier() != nullptr;
+	}
+
+	ACharacter* GetCrewCarrier(const ACharacter* Body)
+	{
+		const UToTheMoonCharacterMovementComponent* Move = CrewBodyMoveOf(Body);
+		return Move ? Move->GetCrewCarrier() : nullptr;
+	}
+
+	ACharacter* GetCarriedCrew(const ACharacter* Carrier)
+	{
+		const UToTheMoonCharacterMovementComponent* Move = CrewBodyMoveOf(Carrier);
+		return Move ? Move->GetCarriedCrew() : nullptr;
+	}
 
 	FOnCrewCarryEnded& OnCrewCarryEnded()
 	{
@@ -50,4 +178,734 @@ namespace TTMCrewBody
 		}
 		return TEXT("?");
 	}
+
+	void SerializeMoveBits(FArchive& Ar, uint8& Bits, uint8& WoozyQ)
+	{
+		uint8 HasAny = (Bits != 0 || WoozyQ != 255) ? 1 : 0;
+		Ar.SerializeBits(&HasAny, 1);
+		if ((HasAny & 1) == 0)
+		{
+			Bits = 0;
+			WoozyQ = 255;
+			return;
+		}
+		uint8 Two = Bits & TTMCrewMoveBit::All;
+		Ar.SerializeBits(&Two, 2);
+		Bits = Two & TTMCrewMoveBit::All;
+		uint8 HasWoozy = WoozyQ != 255 ? 1 : 0;
+		Ar.SerializeBits(&HasWoozy, 1);
+		if ((HasWoozy & 1) != 0)
+		{
+			Ar << WoozyQ;
+			WoozyQ = FMath::Max<uint8>(WoozyQ, 13);
+		}
+		else
+		{
+			WoozyQ = 255;
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The body state and woozy (server), and the move
+
+bool UToTheMoonCharacterMovementComponent::ServerSetCrewBodyState(TTMCrewBody::EBodyState State, const TCHAR* Why)
+{
+	using namespace TTMCrewBodyLocal;
+	if (!CharacterOwner || !CharacterOwner->HasAuthority())
+	{
+		return false;
+	}
+	const uint8 NewState = static_cast<uint8>(State);
+	if (NewState == ReplicatedCrewBodyState)
+	{
+		return true;
+	}
+	const TTMCrewBody::EBodyState Old = GetCrewBodyState();
+	ServerCrewPrevBits = CrewBodyBitsFor(Old);
+	ServerCrewBodyChangeTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	ReplicatedCrewBodyState = NewState;
+	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s %s -> %s (%s)%s"), *GetNameSafe(CharacterOwner), TTMCrewBody::BodyStateName(Old),
+		TTMCrewBody::BodyStateName(State), Why, CharacterOwner->GetController() ? TEXT("") : TEXT(", no controller"));
+
+	if (State != TTMCrewBody::EBodyState::Normal)
+	{
+		// V3 unpossesses the dead: the server keeps moving the body without a controller
+		bRunPhysicsWithNoController = true;
+		GetNavAgentPropertiesRef().bCanCrouch = true;
+		ServerBindCrewShipJolts();
+		bEvaHoldInput = false;
+		// A carrier going down sets its crewmate down first (gameplay's side effects normally did already)
+		if (ACharacter* Carried = GetCarriedCrew())
+		{
+			if (UToTheMoonCharacterMovementComponent* CarriedMove = CrewBodyMoveOf(Carried))
+			{
+				CarriedMove->ServerEndCrewCarry(TTMCrewBody::ECarryEnd::SetDown, FVector::ZeroVector);
+			}
+		}
+	}
+	else if (GetCrewCarrier() != nullptr)
+	{
+		// Awake on a shoulder (debug Revive): set down in front of the carrier
+		ServerEndCrewCarry(TTMCrewBody::ECarryEnd::SetDown, FVector::ZeroVector);
+	}
+	CharacterOwner->ForceNetUpdate();
+	UpdateCrewBodyLocal(0.0f);
+	return true;
+}
+
+bool UToTheMoonCharacterMovementComponent::ServerSetCrewWoozyFactor(float Factor)
+{
+	if (!CharacterOwner || !CharacterOwner->HasAuthority())
+	{
+		return false;
+	}
+	const uint8 Q = TTMCrewBodyLocal::CrewBodyQuantizeWoozy(Factor);
+	if (Q == ReplicatedCrewWoozyQ)
+	{
+		return true;
+	}
+	ServerCrewPrevWoozyQ = ReplicatedCrewWoozyQ;
+	ServerCrewWoozyChangeTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	ReplicatedCrewWoozyQ = Q;
+	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s woozy x%.2f"), *GetNameSafe(CharacterOwner), GetCrewWoozyFactor());
+	CharacterOwner->ForceNetUpdate();
+	return true;
+}
+
+bool UToTheMoonCharacterMovementComponent::IsCrewMoveLocked() const
+{
+	return (CrewMoveBits & TTMCrewMoveBit::Locked) != 0;
+}
+
+void UToTheMoonCharacterMovementComponent::PullLocalCrewBodyState()
+{
+	CrewMoveBits = TTMCrewBodyLocal::CrewBodyBitsFor(GetCrewBodyState());
+	CrewMoveWoozyQ = ReplicatedCrewWoozyQ;
+}
+
+void UToTheMoonCharacterMovementComponent::ServerResolveClientCrewBody(const FToTheMoonCharacterNetworkMoveData* MoveData)
+{
+	const uint8 ServerBits = TTMCrewBodyLocal::CrewBodyBitsFor(GetCrewBodyState());
+	const uint8 ServerWoozy = ReplicatedCrewWoozyQ;
+	if (!MoveData)
+	{
+		CrewMoveBits = ServerBits;
+		CrewMoveWoozyQ = ServerWoozy;
+		return;
+	}
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	const double Window = GetServerRoundTripSeconds() + CrewBodyGraceSeconds;
+
+	// The body state: the server's, or the one before it for a round trip and the grace (moves made before the owner heard)
+	uint8 Bits = MoveData->CrewBits & TTMCrewMoveBit::All;
+	if (Bits != ServerBits && !(Bits == ServerCrewPrevBits && Now - ServerCrewBodyChangeTime <= Window))
+	{
+		Bits = ServerBits;
+	}
+	// Woozy: slower is always fine; faster only as the value before, within the window
+	uint8 Woozy = FMath::Max<uint8>(MoveData->CrewWoozyQ, 13);
+	if (Woozy > ServerWoozy && !(Woozy == ServerCrewPrevWoozyQ && Now - ServerCrewWoozyChangeTime <= Window))
+	{
+		Woozy = ServerWoozy;
+	}
+	CrewMoveBits = Bits;
+	CrewMoveWoozyQ = Woozy;
+}
+
+void UToTheMoonCharacterMovementComponent::ApplyCrewMoveBeforeState()
+{
+	if (!CharacterOwner)
+	{
+		return;
+	}
+	if (IsCrewMoveLocked())
+	{
+		// No jump, no puff (the EVA puff reads the jump press)
+		CharacterOwner->bPressedJump = false;
+	}
+	if (CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy)
+	{
+		return;
+	}
+	// Lie down inside: the engine crouch (predicted through the move's crouch flag; other machines see bIsCrouched)
+	const bool bLie = (CrewMoveBits & TTMCrewMoveBit::Limp) != 0 && !IsOutside() && (IsMovingOnGround() || IsFalling());
+	if (bLie)
+	{
+		GetNavAgentPropertiesRef().bCanCrouch = true;
+		bWantsToCrouch = true;
+		bCrewLimpCrouch = true;
+	}
+	else if (bCrewLimpCrouch)
+	{
+		// Stands back up when there is room (the engine's uncrouch check)
+		bWantsToCrouch = false;
+		bCrewLimpCrouch = false;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The carry (server)
+
+bool UToTheMoonCharacterMovementComponent::CanServerBeginCrewCarry(const ACharacter* Body, FString* OutWhyNot) const
+{
+	auto Fail = [OutWhyNot](const TCHAR* Why)
+	{
+		if (OutWhyNot)
+		{
+			*OutWhyNot = Why;
+		}
+		return false;
+	};
+	const ACharacter* Carrier = CharacterOwner;
+	const UToTheMoonCharacterMovementComponent* BodyMove = TTMCrewBodyLocal::CrewBodyMoveOf(Body);
+	if (!Carrier || !Carrier->HasAuthority())
+	{
+		return Fail(TEXT("not on the server"));
+	}
+	if (!BodyMove || Body == Carrier)
+	{
+		return Fail(TEXT("not a crewmate"));
+	}
+	if (BodyMove->GetCrewBodyState() == TTMCrewBody::EBodyState::Normal)
+	{
+		return Fail(TEXT("they are awake"));
+	}
+	if (BodyMove->GetCrewCarrier() != nullptr)
+	{
+		return Fail(TEXT("someone else has them"));
+	}
+	if (BodyMove->IsOutside() || BodyMove->IsFloating())
+	{
+		return Fail(TEXT("they are floating (take their hand)"));
+	}
+	if (BodyMove->IsEvaTowed() || BodyMove->GetLifeRingHold() != nullptr || IsSeatAnchored(Body))
+	{
+		return Fail(TEXT("someone or something already holds them"));
+	}
+	if (GetCrewBodyState() != TTMCrewBody::EBodyState::Normal || GetCrewCarrier() != nullptr)
+	{
+		return Fail(TEXT("the carrier is not up to it"));
+	}
+	if (IsOutside() || IsFloating())
+	{
+		return Fail(TEXT("the carrier is floating"));
+	}
+	if (GetCarriedCrew() != nullptr || GetPassengerCarryMode() != ETTMPassengerCarryMode::None || IsAnchoredToHandle())
+	{
+		return Fail(TEXT("the carrier's hands are full"));
+	}
+	return true;
+}
+
+bool UToTheMoonCharacterMovementComponent::ServerBeginCrewCarry(ACharacter* Body, FString* OutWhyNot)
+{
+	FString WhyNot;
+	if (!CanServerBeginCrewCarry(Body, &WhyNot))
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s can't carry %s: %s."), *GetNameSafe(CharacterOwner), *GetNameSafe(Body), *WhyNot);
+		if (OutWhyNot)
+		{
+			*OutWhyNot = WhyNot;
+		}
+		return false;
+	}
+	ACharacter* Carrier = CharacterOwner;
+	UToTheMoonCharacterMovementComponent* BodyMove = TTMCrewBodyLocal::CrewBodyMoveOf(Body);
+
+	// The body: still, no movement of its own, no collision (the carrier's capsule never touches it), no corrections for
+	// its owner (it only renders where the server puts it)
+	BodyMove->StopMovementImmediately();
+	BodyMove->SetMovementMode(MOVE_None);
+	if (UCapsuleComponent* Capsule = Body->GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	BodyMove->bIgnoreClientMovementErrorChecksAndCorrection = true;
+	BodyMove->bCrewCarryApplied = true;
+
+	// Over the shoulder, attached to the carrier's mesh (smoothed on other machines, so the body moves with what they see)
+	const FTransform Shoulder = FTransform(CrewCarryRotation, CrewCarryOffset) * Carrier->GetActorTransform();
+	Body->SetActorLocationAndRotation(Shoulder.GetLocation(), Shoulder.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+	USceneComponent* Parent = Carrier->GetMesh() ? static_cast<USceneComponent*>(Carrier->GetMesh()) : Carrier->GetRootComponent();
+	Body->AttachToComponent(Parent, FAttachmentTransformRules::KeepWorldTransform);
+
+	BodyMove->ReplicatedCrewCarrier = Carrier;
+	ReplicatedCarriedCrew = Body;
+	SetPassengerCarryMode(ETTMPassengerCarryMode::Carrying);
+	Carrier->ForceNetUpdate();
+	Body->ForceNetUpdate();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s carries %s (%s)."), *GetNameSafe(Carrier), *GetNameSafe(Body),
+		TTMCrewBody::BodyStateName(BodyMove->GetCrewBodyState()));
+	return true;
+}
+
+bool UToTheMoonCharacterMovementComponent::FindCrewSetDownSpot(const ACharacter* Carrier, const FVector& PreferredDirection, FVector& OutSpot) const
+{
+	const ACharacter* Body = CharacterOwner;
+	const UCapsuleComponent* BodyCapsule = Body ? Body->GetCapsuleComponent() : nullptr;
+	const UCapsuleComponent* CarrierCapsule = Carrier ? Carrier->GetCapsuleComponent() : nullptr;
+	UWorld* World = GetWorld();
+	if (!BodyCapsule || !CarrierCapsule || !World)
+	{
+		return false;
+	}
+	const float Radius = BodyCapsule->GetScaledCapsuleRadius();
+	const float HalfHeight = BodyCapsule->GetScaledCapsuleHalfHeight();
+	const FVector CarrierLoc = Carrier->GetActorLocation();
+	// Standing on the carrier's floor
+	const FVector Base(CarrierLoc.X, CarrierLoc.Y, CarrierLoc.Z - CarrierCapsule->GetScaledCapsuleHalfHeight() + HalfHeight + 3.0f);
+	FVector Forward = FVector(PreferredDirection.X, PreferredDirection.Y, 0.0f).GetSafeNormal();
+	if (Forward.IsNearlyZero())
+	{
+		Forward = FVector(Carrier->GetActorForwardVector().X, Carrier->GetActorForwardVector().Y, 0.0f).GetSafeNormal();
+	}
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMCrewSetDown), false);
+	Params.AddIgnoredActor(Body);
+	Params.AddIgnoredActor(Carrier);
+	FCollisionResponseParams Responses;
+	BodyCapsule->InitSweepCollisionParams(Params, Responses);
+	const ECollisionChannel Channel = BodyCapsule->GetCollisionObjectType();
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(Radius, HalfHeight);
+	const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
+
+	static const float Angles[] = { 0.0f, 45.0f, -45.0f, 90.0f, -90.0f, 135.0f, -135.0f, 180.0f };
+	const float Distances[] = { CrewSetDownDistanceCm, CrewSetDownDistanceCm * 0.7f };
+	for (const float Distance : Distances)
+	{
+		for (const float Angle : Angles)
+		{
+			const FVector Dir = Forward.RotateAngleAxis(Angle, FVector::UpVector);
+			const FVector Spot = Base + Dir * Distance;
+			float Depth = 0.0f;
+			if (Pull && Pull->GetRearDoorDepth(Spot, Depth) && Depth > -Radius)
+			{
+				continue;	// never past the rear door plane
+			}
+			FHitResult Hit;
+			if (World->LineTraceSingleByChannel(Hit, FVector(CarrierLoc.X, CarrierLoc.Y, Spot.Z), Spot, Channel, Params, Responses))
+			{
+				continue;	// a wall between
+			}
+			if (World->OverlapBlockingTestByChannel(Spot, FQuat::Identity, Channel, Shape, Params, Responses))
+			{
+				continue;
+			}
+			OutSpot = Spot;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UToTheMoonCharacterMovementComponent::ServerEndCrewCarry(TTMCrewBody::ECarryEnd How, const FVector& TossDirection)
+{
+	using namespace TTMCrewBody;
+	ACharacter* Body = CharacterOwner;
+	if (!Body || !Body->HasAuthority() || (ReplicatedCrewCarrier == nullptr && !bCrewCarryApplied))
+	{
+		return false;
+	}
+	ACharacter* Carrier = IsValid(ReplicatedCrewCarrier) ? ReplicatedCrewCarrier.Get() : nullptr;
+	UToTheMoonCharacterMovementComponent* CarrierMove = TTMCrewBodyLocal::CrewBodyMoveOf(Carrier);
+
+	// Where it goes: in front of the carrier (SetDown, Toss), inside the rear door (DoorPlane), or where it is
+	FVector Spot = Body->GetActorLocation();
+	FRotator Facing(0.0f, Body->GetActorRotation().Yaw, 0.0f);
+	bool bHasSpot = false;
+	FVector TossDir = FVector::ZeroVector;
+	if (Carrier && How != ECarryEnd::DropInPlace)
+	{
+		FVector Preferred = Carrier->GetActorForwardVector();
+		FVector DoorCentre, DoorOut;
+		const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
+		if ((How == ECarryEnd::DoorPlane || How == ECarryEnd::BecameTow) && Pull && Pull->GetRearDoorFrame(DoorCentre, DoorOut))
+		{
+			Preferred = -DoorOut;
+		}
+		else if (How == ECarryEnd::Toss)
+		{
+			TossDir = FVector(TossDirection.X, TossDirection.Y, 0.0f).GetSafeNormal();
+			if (TossDir.IsNearlyZero())
+			{
+				TossDir = FVector(Preferred.X, Preferred.Y, 0.0f).GetSafeNormal();
+			}
+			Preferred = TossDir;
+		}
+		Facing = FRotator(0.0f, Carrier->GetActorRotation().Yaw, 0.0f);
+		// The capsule's collision is needed back for the search's own shape (it reads the profile, not the switch)
+		bHasSpot = FindCrewSetDownSpot(Carrier, Preferred, Spot);
+		if (!bHasSpot)
+		{
+			// Nowhere clear: at the carrier's feet (the engine's teleport pushes it out of anything it overlaps)
+			Spot = Carrier->GetActorLocation();
+			UE_LOG(LogCargoPhysics, Warning, TEXT("[CrewBody] %s: no clear spot to set %s down; at the carrier's feet."),
+				*GetNameSafe(Carrier), *GetNameSafe(Body));
+		}
+	}
+
+	// Off the shoulder
+	Body->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	ReplicatedCrewCarrier = nullptr;
+	if (CarrierMove)
+	{
+		if (CarrierMove->ReplicatedCarriedCrew == Body)
+		{
+			CarrierMove->ReplicatedCarriedCrew = nullptr;
+		}
+		if (CarrierMove->GetPassengerCarryMode() == ETTMPassengerCarryMode::Carrying)
+		{
+			CarrierMove->SetPassengerCarryMode(ETTMPassengerCarryMode::None);
+		}
+		Carrier->ForceNetUpdate();
+	}
+	if (UCapsuleComponent* Capsule = Body->GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	}
+	bCrewCarryApplied = false;
+	bIgnoreClientMovementErrorChecksAndCorrection = false;
+
+	if (How == ECarryEnd::DropInPlace || !Carrier)
+	{
+		Body->SetActorRotation(Facing, ETeleportType::TeleportPhysics);
+	}
+	else if (!Body->TeleportTo(Spot, Facing, false, false))
+	{
+		Body->SetActorLocationAndRotation(Spot, Facing, false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	SetMovementMode(MOVE_Falling);
+	Velocity = FVector::ZeroVector;
+	if (How == ECarryEnd::Toss && !TossDir.IsNearlyZero())
+	{
+		// The server throws it (the limp owner has nothing to predict; its correction follows)
+		Body->LaunchCharacter(TossDir * CrewTossSpeedCmS + FVector(0.0f, 0.0f, CrewTossUpSpeedCmS), true, true);
+	}
+	Body->ForceNetUpdate();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s off %s's shoulder: %s at %s%s."), *GetNameSafe(Body), *GetNameSafe(Carrier),
+		CarryEndName(How), *Body->GetActorLocation().ToCompactString(), bHasSpot || How == ECarryEnd::DropInPlace ? TEXT("") : TEXT(" (no clear spot)"));
+	OnCrewCarryEnded().Broadcast(Carrier, Body, How);
+	return true;
+}
+
+void UToTheMoonCharacterMovementComponent::ServerUpdateCrewCarry()
+{
+	using namespace TTMCrewBody;
+	if (!CharacterOwner || !CharacterOwner->HasAuthority())
+	{
+		return;
+	}
+	// Carrier side: forget a body that went away
+	if (ReplicatedCarriedCrew != nullptr && !IsValid(ReplicatedCarriedCrew))
+	{
+		ReplicatedCarriedCrew = nullptr;
+		if (GetPassengerCarryMode() == ETTMPassengerCarryMode::Carrying)
+		{
+			SetPassengerCarryMode(ETTMPassengerCarryMode::None);
+		}
+	}
+	if (ReplicatedCrewCarrier == nullptr)
+	{
+		return;
+	}
+	ACharacter* Carrier = ReplicatedCrewCarrier;
+	const UToTheMoonCharacterMovementComponent* CarrierMove = IsValid(Carrier) ? TTMCrewBodyLocal::CrewBodyMoveOf(Carrier) : nullptr;
+	if (!CarrierMove)
+	{
+		ServerEndCrewCarry(ECarryEnd::DropInPlace, FVector::ZeroVector);
+		return;
+	}
+	if (GetCrewBodyState() == EBodyState::Normal || CarrierMove->IsCrewInputLocked())
+	{
+		ServerEndCrewCarry(ECarryEnd::SetDown, FVector::ZeroVector);
+		return;
+	}
+	// V2 Must: a carrier cannot float out carrying. At the rear door plane the body is set down inside ("Grab their hand
+	// outside": gameplay's toast on OnCrewCarryEnded DoorPlane).
+	float Depth = 0.0f;
+	const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
+	if (CarrierMove->IsFloating() || CarrierMove->IsOutside()
+		|| (Pull && Pull->GetRearDoorDepth(Carrier->GetActorLocation(), Depth) && Depth > CrewCarryDoorPlaneCm))
+	{
+		ServerEndCrewCarry(ECarryEnd::DoorPlane, FVector::ZeroVector);
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::EndCrewBodyOnEndPlay()
+{
+	if (!CharacterOwner || !CharacterOwner->HasAuthority())
+	{
+		return;
+	}
+	if (ReplicatedCrewCarrier != nullptr || bCrewCarryApplied)
+	{
+		ServerEndCrewCarry(TTMCrewBody::ECarryEnd::DropInPlace, FVector::ZeroVector);
+	}
+	if (ACharacter* Carried = ReplicatedCarriedCrew)
+	{
+		if (UToTheMoonCharacterMovementComponent* CarriedMove = TTMCrewBodyLocal::CrewBodyMoveOf(Carried))
+		{
+			CarriedMove->ServerEndCrewCarry(TTMCrewBody::ECarryEnd::DropInPlace, FVector::ZeroVector);
+		}
+		ReplicatedCarriedCrew = nullptr;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ship jolts for a limp body (server)
+
+void UToTheMoonCharacterMovementComponent::ServerBindCrewShipJolts()
+{
+	if (bCrewShipJoltsBound || !CharacterOwner || !CharacterOwner->HasAuthority())
+	{
+		return;
+	}
+	if (AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this))
+	{
+		Volume->OnShipMotionImpulse.AddUObject(this, &UToTheMoonCharacterMovementComponent::ServerOnCrewShipJolt);
+		bCrewShipJoltsBound = true;
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::ServerOnCrewShipJolt(EShipMotionImpulseKind Kind, FVector Direction, float Strength)
+{
+	if (GetCrewBodyState() != TTMCrewBody::EBodyState::Limp || LimpJoltScale <= 0.0f || GetCrewCarrier() != nullptr
+		|| IsOutside() || IsFloating() || !(IsMovingOnGround() || IsFalling()))
+	{
+		return;
+	}
+	// Like a standing passenger knocked down, a loose 70 kg body slides (a stumble for a sway); capped (stable over real)
+	const bool bStumble = Kind == EShipMotionImpulseKind::Sway || Kind == EShipMotionImpulseKind::DockingBrake || Kind == EShipMotionImpulseKind::NearMiss;
+	FVector Push = UPassengerPhysics::GetSuggestedReactionVelocity(Kind, Direction, Strength, false) * LimpJoltScale;
+	FVector Flat(Push.X, Push.Y, 0.0f);
+	const float FlatSpeed = Flat.Size();
+	if (FlatSpeed > LimpJoltMaxSpeedCmS)
+	{
+		Flat *= LimpJoltMaxSpeedCmS / FlatSpeed;
+		UE_LOG(LogCargoPhysics, Verbose, TEXT("[CrewBody] %s: jolt %.0f cm/s capped at %.0f."), *GetNameSafe(CharacterOwner), FlatSpeed, LimpJoltMaxSpeedCmS);
+	}
+	Push = Flat + FVector(0.0f, 0.0f, bStumble ? 0.0f : FMath::Clamp(static_cast<float>(Push.Z), 0.0f, 80.0f));
+	if (Push.SizeSquared() < 25.0f)
+	{
+		return;
+	}
+	ShoveCharacter(Push, TEXT("limp body: ship jolt"));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Every machine: the carry's collision and movement, the ragdoll
+
+void UToTheMoonCharacterMovementComponent::OnRep_CrewBody()
+{
+	UpdateCrewBodyLocal(0.0f);
+}
+
+void UToTheMoonCharacterMovementComponent::UpdateCrewBodyLocal(float DeltaTime)
+{
+	if (!CharacterOwner)
+	{
+		return;
+	}
+	const TTMCrewBody::EBodyState State = GetCrewBodyState();
+	if (State != TTMCrewBody::EBodyState::Normal)
+	{
+		GetNavAgentPropertiesRef().bCanCrouch = true;
+	}
+	if (CrewLastSeenState != ReplicatedCrewBodyState)
+	{
+		UE_LOG(LogCargoPhysics, Verbose, TEXT("[CrewBody] %s is %s here (role %d)."), *GetNameSafe(CharacterOwner),
+			TTMCrewBody::BodyStateName(State), static_cast<int32>(CharacterOwner->GetLocalRole()));
+		CrewLastSeenState = ReplicatedCrewBodyState;
+	}
+
+	// The carry on this machine (the server did its own in ServerBeginCrewCarry / ServerEndCrewCarry)
+	ACharacter* Carrier = ReplicatedCrewCarrier;
+	const bool bCarried = IsValid(Carrier);
+	if (!CharacterOwner->HasAuthority())
+	{
+		UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+		if (bCarried && !bCrewCarryApplied)
+		{
+			bCrewCarryApplied = true;
+			if (Capsule)
+			{
+				Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			}
+			if (CharacterOwner->GetLocalRole() == ROLE_AutonomousProxy)
+			{
+				StopMovementImmediately();
+				SetMovementMode(MOVE_None);
+			}
+			// The attachment replicates; until it lands, put it on the shoulder ourselves
+			USceneComponent* Parent = Carrier->GetMesh() ? static_cast<USceneComponent*>(Carrier->GetMesh()) : Carrier->GetRootComponent();
+			if (Parent && CharacterOwner->GetRootComponent() && CharacterOwner->GetRootComponent()->GetAttachParent() != Parent)
+			{
+				const FTransform Shoulder = FTransform(CrewCarryRotation, CrewCarryOffset) * Carrier->GetActorTransform();
+				CharacterOwner->SetActorLocationAndRotation(Shoulder.GetLocation(), Shoulder.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+				CharacterOwner->AttachToComponent(Parent, FAttachmentTransformRules::KeepWorldTransform);
+			}
+		}
+		else if (!bCarried && bCrewCarryApplied)
+		{
+			bCrewCarryApplied = false;
+			if (Capsule)
+			{
+				Capsule->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+			}
+			if (const USceneComponent* Root = CharacterOwner->GetRootComponent())
+			{
+				if (const AActor* ParentActor = Root->GetAttachParent() ? Root->GetAttachParent()->GetOwner() : nullptr)
+				{
+					if (ParentActor->IsA<ACharacter>())
+					{
+						CharacterOwner->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+					}
+				}
+			}
+			CharacterOwner->SetActorRotation(FRotator(0.0f, CharacterOwner->GetActorRotation().Yaw, 0.0f));
+			if (CharacterOwner->GetLocalRole() == ROLE_AutonomousProxy && MovementMode == MOVE_None)
+			{
+				// The server's correction brings the spot it set us down on
+				SetMovementMode(MOVE_Falling);
+			}
+		}
+	}
+
+	// The cosmetic ragdoll (Limp only: Waking blends back to the animation)
+	if (!IsNetMode(NM_DedicatedServer))
+	{
+		SetCrewRagdoll(State == TTMCrewBody::EBodyState::Limp);
+		TickCrewRagdoll(DeltaTime);
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
+{
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	if (bOn)
+	{
+		if (bCrewRagdollOn && CrewRagdollBlendOut <= 0.0f)
+		{
+			return;
+		}
+		if (!Mesh->GetPhysicsAsset())
+		{
+			if (!bCrewRagdollWarned)
+			{
+				bCrewRagdollWarned = true;
+				UE_LOG(LogCargoPhysics, Warning, TEXT("[CrewBody] %s: the body mesh has no physics asset, no ragdoll (the capsule still lies down)."),
+					*GetNameSafe(CharacterOwner));
+			}
+			return;
+		}
+		if (!bCrewRagdollOn)
+		{
+			CrewSavedMeshProfile = Mesh->GetCollisionProfileName();
+			CrewSavedMeshRelative = Mesh->GetRelativeTransform();
+			// Cosmetic: world geometry only, never a crate, a tool or a pawn (no gameplay effect on any machine)
+			Mesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+			Mesh->SetCollisionObjectType(ECC_PhysicsBody);
+			Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+			Mesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+			Mesh->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+			Mesh->SetAllBodiesSimulatePhysics(true);
+			bCrewRagdollGravity = !IsOutside() && !IsFloating();
+			Mesh->SetEnableGravity(bCrewRagdollGravity);
+			Mesh->bBlendPhysics = true;
+			Mesh->WakeAllRigidBodies();
+			Mesh->SetAllPhysicsLinearVelocity(Velocity);
+			bCrewLeashTargetValid = false;
+			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on (%d bodies)."), *GetNameSafe(CharacterOwner), Mesh->Bodies.Num());
+		}
+		Mesh->SetAllBodiesPhysicsBlendWeight(1.0f);
+		bCrewRagdollOn = true;
+		CrewRagdollBlendOut = 0.0f;
+	}
+	else if (bCrewRagdollOn && CrewRagdollBlendOut <= 0.0f)
+	{
+		CrewRagdollBlendOut = FMath::Max(RagdollBlendOutSeconds, 0.05f);
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
+{
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	UCapsuleComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
+	if (!bCrewRagdollOn || !Mesh || !Capsule || DeltaTime <= 0.0f)
+	{
+		return;
+	}
+	if (CrewRagdollBlendOut > 0.0f)
+	{
+		CrewRagdollBlendOut -= DeltaTime;
+		const float Weight = FMath::Clamp(CrewRagdollBlendOut / FMath::Max(RagdollBlendOutSeconds, 0.05f), 0.0f, 1.0f);
+		if (Weight <= 0.0f)
+		{
+			// Back on the animation, on the capsule
+			Mesh->SetAllBodiesSimulatePhysics(false);
+			Mesh->SetAllBodiesPhysicsBlendWeight(0.0f);
+			Mesh->bBlendPhysics = false;
+			Mesh->SetCollisionProfileName(CrewSavedMeshProfile);
+			if (Mesh->GetAttachParent() != Capsule)
+			{
+				Mesh->AttachToComponent(Capsule, FAttachmentTransformRules::KeepRelativeTransform);
+			}
+			Mesh->SetRelativeTransform(CrewSavedMeshRelative, false, nullptr, ETeleportType::TeleportPhysics);
+			bCrewRagdollOn = false;
+			CrewRagdollBlendOut = 0.0f;
+			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll off."), *GetNameSafe(CharacterOwner));
+			return;
+		}
+		Mesh->SetAllBodiesPhysicsBlendWeight(Weight);
+	}
+
+	// Zero-g outside: no gravity on the limbs
+	const bool bGravity = !IsOutside() && !IsFloating();
+	if (bGravity != bCrewRagdollGravity)
+	{
+		bCrewRagdollGravity = bGravity;
+		Mesh->SetEnableGravity(bGravity);
+	}
+
+	// The leash: the pelvis follows the capsule (lying: near its bottom; carried or floating: its centre)
+	FBodyInstance* Pelvis = Mesh->GetBodyInstance(RagdollLeashBone);
+	if (!Pelvis || !Pelvis->IsInstanceSimulatingPhysics())
+	{
+		return;
+	}
+	FVector Target = Capsule->GetComponentLocation();
+	if (GetCrewCarrier() == nullptr && !IsOutside() && !IsFloating())
+	{
+		Target -= -GetGravityDirection() * (Capsule->GetScaledCapsuleHalfHeight() - TTMCrewBodyLocal::TTMCrewBodyPelvisRestCm);
+	}
+	const FVector TargetVelocity = bCrewLeashTargetValid ? (Target - CrewLeashLastTarget) / DeltaTime : FVector::ZeroVector;
+	CrewLeashLastTarget = Target;
+	bCrewLeashTargetValid = true;
+
+	const FVector Pos = Pelvis->GetUnrealWorldTransform().GetLocation();
+	const FVector Offset = Target - Pos;
+	if (Offset.SizeSquared() > FMath::Square(RagdollSnapDistanceCm))
+	{
+		// Too far (a teleport, a set-down, the carry start): move the whole ragdoll over
+		for (FBodyInstance* Body : Mesh->Bodies)
+		{
+			if (Body && Body->IsValidBodyInstance())
+			{
+				FTransform T = Body->GetUnrealWorldTransform();
+				T.AddToTranslation(Offset);
+				Body->SetBodyTransform(T, ETeleportType::TeleportPhysics);
+				Body->SetLinearVelocity(TargetVelocity, false);
+			}
+		}
+		return;
+	}
+	const float K = RagdollLeashStiffness;
+	const float C = 2.0f * RagdollLeashDampingRatio * FMath::Sqrt(K);
+	const FVector Accel = (Offset * K + (TargetVelocity - Pelvis->GetUnrealWorldVelocity()) * C).GetClampedToMaxSize(TTMCrewBodyLocal::TTMCrewBodyLeashMaxAccel);
+	Pelvis->AddForce(Accel, true, true);
 }
