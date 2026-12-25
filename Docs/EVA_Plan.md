@@ -1040,7 +1040,8 @@ full build):**
 ## F6e: Suit thrusters, the Gibby Jets (Jake, 20 Dec 2026)
 
 **Status (24 Dec 2026): F6e-1 built, needs playtest (reviewed by reading at 9915c6d; checklist at the end of this doc);
-F6e-2 (refills, pilot line) built, needs playtest (reviewed by reading at dd0f72c); F6e-3 not started.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
+F6e-2 (refills, pilot line) built, needs playtest (reviewed by reading at dd0f72c); F6e-3 (look and sound) built, needs
+playtest (reviewed by reading at 180334b).** Owner: game-designer. Built after the Earth launch (E1-E6) and the
 dome terminal (T1-T4); the main session slots it in `Docs/Roadmap.md`. Every number is a PLACEHOLDER for playtest.
 Design calls are marked **[Claude, 20 Dec 2026]**; change any.
 
@@ -1363,7 +1364,7 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
       - 3 m outside the door refused, 3 m inside allowed.
 - **F6e-3. The look and sound (Should).** art-director brief, pipeline-artist backpack, VFX and sounds; editor-operator
   hooks them up. Until then the nozzles are invisible and the HUD carries it.
-  - **F6e-3 gameplay side, as built (gameplay-coder, 24 Dec 2026; not built yet).** Brief: `Docs/Art/Brief_F6e_GibbyJets.md`.
+  - **F6e-3 gameplay side, as built (gameplay-coder, 24 Dec 2026; since built and tested in 2P).** Brief: `Docs/Art/Brief_F6e_GibbyJets.md`.
     - `UEvaJetsFXComponent` (`EVA/EvaJetsFXComponent.h`) on every character. Cosmetic, every machine but a dedicated server, nothing replicated. It reads `TTMEvaPhysicsBridge::GetJets` (mask, sputter) and `GetJetCues` (the counters; the first look only learns them, so a late joiner hears no old cues).
     - **VFX:** one `NS_GibbyJet` per backpack `Jet_*` socket, made on first fire and kept for the suit (8 a suit at most). Active while its bits fire; `User.Thin` = 1 while sputtering, and each pulse re-activates it (the onset burst). `NS_GibbyJetCutOut` once at `Jet_Down_L` / `_R`. The wearer doesn't see the nozzles behind them; the `Jet_Fwd` pair stays visible.
     - **Sound:** one `SFX_JetFwipLoop` a suit (+3 dB and +5 % pitch per extra direction; none while sputtering). On a direction starting, a random `SFX_JetFwipStart` take, or `SFX_JetSputter` on a sputter pulse (one per 60 ms at most). Also `SFX_JetCutOut`, `SFX_JetHoldOn` / `Off` (none on the cut-out frame, where the hold goes off too), `SFX_JetLowBeep`, and `SFX_JetEmptyClick` for the wearer only.
@@ -1496,3 +1497,29 @@ Use real keys, not only the debug commands. `EvaJets <0-100>` sets the tank.
 - [ ] Fill at the valve and drift out past the rear door: the hold ends.
 - [ ] Try the valve from outside the hull, through a wall or porthole.
 - [ ] Catch the life ring, then clip on: note Space, HOLD and the strip.
+
+### F6e-3 playtest checklist (reviewer-qa, 24 Dec 2026)
+
+**Solo**
+- [ ] Fire each direction and diagonals: the hiss rises, stops cleanly, and the braking puffs show at the edges of the view with S.
+- [ ] STATION HOLD on and off, then anchored for 30 s while cargo or the ship moves you: no chatter of fwips.
+- [ ] `EvaJets 26`, then fly: beep every 2 s under 25 %, coughing pulses under 10 %, one click per press when empty.
+- [ ] Unclip while thrusting: one cough and wisp, no hold ding on top.
+- [ ] Valve: hiss, ticks, one ding at full. Let go and press again very fast: does the hiss stay? Locker refill: one ding.
+
+**2 players** (host watches client, then swap)
+- [ ] Nozzles match the direction, seen from behind, the side and above. The pack sits flat on the back from above, standing, walking, jumping and floating.
+- [ ] Each cue plays once on each machine; the muffle is on your own jets only.
+- [ ] Both on the valve at once; one lets go: the other keeps the hiss.
+- [ ] Join while the other player is holding the valve, flying, or low on gas: hiss and plumes right, no burst of old cues.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Sputtering crewmate: coughs still read as pulses, not a steady stream or silence.
+- [ ] No doubled cut-out or hold dings; no plume left on after they stop.
+
+**Try to break it**
+- [ ] Take the suit off, die or drift out of sight, leave the game while firing: no hiss left playing, no puffs left in the air.
+- [ ] Mash WASD, Space and the valve.
+- [ ] Unclip and clip on again several times fast.
+- [ ] 4 players all thrusting at once: listen for dropped or piled-up sounds, watch the frame time.
+- [ ] Package the game once: plumes, valve art and sounds are all there.
