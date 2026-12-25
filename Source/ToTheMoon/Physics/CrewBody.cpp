@@ -81,6 +81,10 @@ namespace TTMCrewBodyLocal
 	constexpr float TTMCrewBodyCarryCameraMaxFrameS = 1.0f / 60.0f;
 	/** V3 re-possess: a body this close above the floor (cm) is set on it when its owner takes it back. */
 	constexpr float TTMCrewBodyRepossessSettleCm = 150.0f;
+	/** The end-pose test (kneeling) starts this long (s) after the fall began. */
+	constexpr float TTMCrewBodyKneelCheckAfterSeconds = 0.6f;
+	/** The face-down roll grows by this much of itself per second face down (capped at x3). */
+	constexpr float TTMCrewBodyRightingGrowPerS = 2.0f;
 	/** The ragdoll starts with at most this speed (cm/s) of the capsule's. V5: 100 (was 200), so a body that blacks out at a
 	 *  run lands near its capsule and the leash does not drag it back for a second after the fall (the settle). */
 	constexpr float TTMCrewBodyRagdollStartMaxCmS = 100.0f;
@@ -97,6 +101,8 @@ namespace TTMCrewBodyLocal
 	const FName TTMCrewBodyNeckBones[] = { TEXT("neck_01"), TEXT("neck_02"), TEXT("head") };
 	const FName TTMCrewBodySpineBones[] = { TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05") };
 	const FName TTMCrewBodyFloatArmBones[] = { TEXT("upperarm_l"), TEXT("upperarm_r") };
+	/** Kneeling, these joints are driven toward the reference pose (the legs unfold, the hips drop). */
+	const FName TTMCrewBodyKneelLegBones[] = { TEXT("thigh_l"), TEXT("thigh_r"), TEXT("calf_l"), TEXT("calf_r") };
 
 	template <int32 N>
 	bool TTMCrewBodyBoneIn(const FName& Bone, const FName (&List)[N])
@@ -1161,6 +1167,8 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 			CrewLiftBlendLeft = 0.0f;
 			bCrewCarryLimbsLoose = false;
 			CrewRagdollFallSeconds = 0.0f;
+			CrewRagdollFaceDownSeconds = 0.0f;
+			CrewRagdollKneelSeconds = 0.0f;
 			ApplyCrewRagdollLimits();
 			CrewRagdollProfile = static_cast<uint8>(TTMCrewBodyLocal::ECrewRagdollProfile::None);
 			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on (%d bodies)."), *GetNameSafe(CharacterOwner), Mesh->Bodies.Num());
@@ -1327,7 +1335,7 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 		Mesh->WakeAllRigidBodies();
 	}
 	if (bTargetStill && Pelvis->GetUnrealWorldVelocity().SizeSquared() < FMath::Square(TTMCrewBodyLeashStillPelvisCmS)
-		&& MaxBoneSpeed <= RagdollForceSleepMaxBoneCmS)
+		&& MaxBoneSpeed <= RagdollForceSleepMaxBoneCmS && !bCrewRagdollKneeling)
 	{
 		CrewLeashStillSeconds += DeltaTime;
 		if (CrewLeashStillSeconds >= TTMCrewBodyLeashStillSeconds)
@@ -1346,7 +1354,7 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	{
 		// Lying against something (luggage, a wall) the pelvis may never come to rest on the leash: the capsule has been
 		// still long enough, so once the settle has every bone slow, sleep anyway (it stays asleep until the capsule moves)
-		if (MaxBoneSpeed <= RagdollForceSleepMaxBoneCmS)
+		if (MaxBoneSpeed <= RagdollForceSleepMaxBoneCmS && !bCrewRagdollKneeling)
 		{
 			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll forced to sleep (capsule still %.1f s, fastest bone %.0f cm/s, pelvis %.0f cm off its spot)."),
 				*GetNameSafe(CharacterOwner), CrewLeashTargetStillSeconds, MaxBoneSpeed, Offset.Size());
@@ -1378,7 +1386,16 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	// capsule). Floating, it pulls to the capsule's centre as before
 	const float OffsetCm = static_cast<float>(Offset.Size());
 	const float Slack = bLyingInside ? RagdollLeashSlackCm : 0.0f;
-	const FVector Pull = OffsetCm > Slack && OffsetCm > KINDA_SMALL_NUMBER ? Offset * ((OffsetCm - Slack) / OffsetCm) : FVector::ZeroVector;
+	FVector Pull = OffsetCm > Slack && OffsetCm > KINDA_SMALL_NUMBER ? Offset * ((OffsetCm - Slack) / OffsetCm) : FVector::ZeroVector;
+	if (bLyingInside && RagdollKneelPushAccel > 0.0f)
+	{
+		// The slack is across the floor only: hips above their rest height are always pulled down (never pushed up), so a
+		// body cannot rest kneeling on the leash's slack
+		const FVector Rise = -GetGravityDirection();
+		const float Above = static_cast<float>(-FVector::DotProduct(Offset, Rise));
+		const FVector Flat = FVector::VectorPlaneProject(Pull, Rise);
+		Pull = Flat - Rise * FMath::Max(Above, 0.0f);
+	}
 	const FVector Accel = (Pull * K + (TargetVelocity - Pelvis->GetUnrealWorldVelocity()) * C).GetClampedToMaxSize(TTMCrewBodyLocal::TTMCrewBodyLeashMaxAccel);
 	Pelvis->AddForce(Accel, true, true);
 }
@@ -1501,40 +1518,119 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollFallKick()
 void UToTheMoonCharacterMovementComponent::TickCrewRagdollRighting(float DeltaTime)
 {
 	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	const UCapsuleComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
 	CrewRagdollFallSeconds += DeltaTime;
-	if (!Mesh || RagdollRightingAccel <= 0.0f || CrewRagdollFallSeconds > RagdollRightingSeconds)
+	bCrewRagdollKneeling = false;
+	// Kneeling: the leg joints get an orientation drive toward the reference pose (Manny's A-pose, legs nearly straight),
+	// so the legs unfold out from under the hips; off again (the inside profile's damping only) once not kneeling
+	auto SetKneelLegDrive = [this, Mesh](bool bOn)
 	{
+		if (!Mesh || bOn == bCrewKneelLegDrive)
+		{
+			return;
+		}
+		bCrewKneelLegDrive = bOn;
+		for (FConstraintInstance* C : Mesh->Constraints)
+		{
+			if (C && TTMCrewBodyLocal::TTMCrewBodyBoneIn(C->GetChildBoneName(), TTMCrewBodyLocal::TTMCrewBodyKneelLegBones))
+			{
+				C->SetAngularDriveMode(EAngularDriveMode::SLERP);
+				C->SetOrientationDriveSLERP(bOn);
+				C->SetAngularOrientationTarget(FQuat::Identity);
+				C->SetAngularVelocityDriveSLERP(bOn || RagdollJointDamping > 0.0f);
+				C->SetAngularDriveParams(bOn ? RagdollKneelLegDriveStiffness : 0.0f, bOn ? RagdollKneelLegDriveDamping : RagdollJointDamping, 0.0f);
+			}
+		}
+		UE_LOG(LogCargoPhysics, Verbose, TEXT("[CrewBody] %s kneeling: leg drive %s."), *GetNameSafe(CharacterOwner), bOn ? TEXT("on") : TEXT("off"));
+	};
+	if (!Mesh || !Capsule || CrewRagdollFallSeconds > RagdollRightingSeconds)
+	{
+		SetKneelLegDrive(false);
 		return;
 	}
 	static const FName PelvisName(TEXT("pelvis"));
 	static const FName HeadName(TEXT("head"));
 	static const FName ThighLName(TEXT("thigh_l"));
 	static const FName ThighRName(TEXT("thigh_r"));
-	if (Mesh->GetBoneIndex(HeadName) == INDEX_NONE || Mesh->GetBoneIndex(ThighLName) == INDEX_NONE || Mesh->GetBoneIndex(ThighRName) == INDEX_NONE)
+	if (Mesh->GetBoneIndex(PelvisName) == INDEX_NONE || Mesh->GetBoneIndex(HeadName) == INDEX_NONE || Mesh->GetBoneIndex(ThighLName) == INDEX_NONE
+		|| Mesh->GetBoneIndex(ThighRName) == INDEX_NONE)
 	{
 		return;
 	}
-	// The body's front from its hips and head (the same as the settle test's), and its long axis
+	// The body's front from its hips and head (the same as the settle test's), its long axis, and the end-pose test:
+	// kneeling (the hips high off the floor, or the head below the hips) is the knee-chest slump a sprint can end in
+	const FVector Up = -GetGravityDirection();
 	const FVector Pelvis = Mesh->GetSocketLocation(PelvisName);
-	const FVector Long = (Mesh->GetSocketLocation(HeadName) - Pelvis).GetSafeNormal();
+	const FVector Head = Mesh->GetSocketLocation(HeadName);
+	const FVector Long = (Head - Pelvis).GetSafeNormal();
 	const FVector Right = Mesh->GetSocketLocation(ThighRName) - Mesh->GetSocketLocation(ThighLName);
 	const FVector Front = FVector::CrossProduct(Right, Long).GetSafeNormal();
-	const FVector Up = -GetGravityDirection();
-	if (Long.IsNearlyZero() || FVector::DotProduct(Front, Up) >= RagdollRightingBelowZ)
+	const float Floor = static_cast<float>(FVector::DotProduct(Capsule->GetComponentLocation(), Up)) - Capsule->GetScaledCapsuleHalfHeight();
+	const float PelvisUp = static_cast<float>(FVector::DotProduct(Pelvis, Up)) - Floor;
+	const float HeadBelow = static_cast<float>(FVector::DotProduct(Pelvis - Head, Up));
+	const bool bFaceDown = !Long.IsNearlyZero() && FVector::DotProduct(Front, Up) < RagdollRightingBelowZ;
+	// Only once the fall is over (the first half second is the fall itself, hips and head go everywhere)
+	bool bKneel = CrewRagdollFallSeconds > TTMCrewBodyLocal::TTMCrewBodyKneelCheckAfterSeconds
+		&& (PelvisUp > RagdollKneelPelvisCm || HeadBelow > RagdollKneelHeadBelowCm);
+	bKneel &= RagdollKneelPushAccel > 0.0f;
+	CrewRagdollFaceDownSeconds = bFaceDown ? CrewRagdollFaceDownSeconds + DeltaTime : 0.0f;
+	CrewRagdollKneelSeconds = bKneel ? CrewRagdollKneelSeconds + DeltaTime : 0.0f;
+	SetKneelLegDrive(bKneel && RagdollKneelLegDriveStiffness > 0.0f);
+	if (!bFaceDown && !bKneel)
 	{
 		return;
 	}
-	// Roll about the long axis the way that lifts the front soonest (toward the side it already leans to)
+	bCrewRagdollKneeling = bKneel;
+	if (bCrewLeashResting)
+	{
+		bCrewLeashResting = false;
+		CrewLeashStillSeconds = 0.0f;
+		Mesh->WakeAllRigidBodies();
+	}
+	// Face down: roll about the long axis the way that lifts the front soonest. Kneeling: the hips are pressed down, and
+	// when the head is below them (the knee-chest slump) also pushed sideways along the hip line, toward the capsule so
+	// the leash helps rather than fights, so the body tips onto its side. An ease over, not a shove
 	const float Lift = static_cast<float>(FVector::DotProduct(FVector::CrossProduct(Long, Front), Up));
-	const FVector Accel = Long * (Lift >= 0.0f ? 1.0f : -1.0f) * RagdollRightingAccel;
+	// The roll grows the longer the body stays face down (an arm or the floor's friction can hold the first push), up to x3
+	const float RollGrow = 1.0f + FMath::Min(CrewRagdollFaceDownSeconds * TTMCrewBodyLocal::TTMCrewBodyRightingGrowPerS, 2.0f);
+	const FVector RollAccel = bFaceDown ? Long * (Lift >= 0.0f ? 1.0f : -1.0f) * RagdollRightingAccel * RollGrow : FVector::ZeroVector;
+	FVector Side = FVector::VectorPlaneProject(Right, Up).GetSafeNormal();
+	const FVector FromCapsule = FVector::VectorPlaneProject(Pelvis - Capsule->GetComponentLocation(), Up);
+	Side *= FVector::DotProduct(FromCapsule, Side) <= 0.0 ? 1.0f : -1.0f;
+	const float SideShare = HeadBelow > 0.0f ? 1.0f : 0.0f;
+	const FVector HipAccel = bKneel ? (Side * SideShare - Up * 0.5f) * RagdollKneelPushAccel : FVector::ZeroVector;
+	// The safety net: still kneeling RagdollKneelTipAfterSeconds on (the legs folded under, the hips propped on the
+	// heels), the whole body is tipped over as one piece, its front turned toward the capsule's side, until it lies; still
+	// face down that long (an arm pinned under the chest holds the torso's roll), the whole body is turned face up a bit
+	const bool bTipKneel = bKneel && CrewRagdollKneelSeconds > RagdollKneelTipAfterSeconds;
+	const bool bTipFace = !bKneel && bFaceDown && CrewRagdollFaceDownSeconds > RagdollKneelTipAfterSeconds;
+	const FVector TipAxis = RagdollKneelTipAccel <= 0.0f ? FVector::ZeroVector
+		: bTipKneel ? FVector::CrossProduct(Front, Side).GetSafeNormal()
+		: bTipFace ? FVector::CrossProduct(Front, Up).GetSafeNormal() : FVector::ZeroVector;
+	const FVector TipSpin = TipAxis * RagdollKneelTipAccel;
 	for (FBodyInstance* Body : Mesh->Bodies)
 	{
 		const FName Bone = Body && Body->BodySetup.IsValid() ? Body->BodySetup->BoneName : NAME_None;
-		if (Bone != NAME_None && Body->IsInstanceSimulatingPhysics()
-			&& (Bone == PelvisName || (Mesh->BoneIsChildOf(Bone, PelvisName) && !Mesh->BoneIsChildOf(Bone, ThighLName) && !Mesh->BoneIsChildOf(Bone, ThighRName)
-				&& Bone != ThighLName && Bone != ThighRName)))
+		if (Bone == NAME_None || !Body->IsInstanceSimulatingPhysics())
 		{
-			Body->AddTorqueInRadians(Accel, true, true);
+			continue;
+		}
+		const bool bThigh = Bone == ThighLName || Bone == ThighRName;
+		const bool bLeg = bThigh || Mesh->BoneIsChildOf(Bone, ThighLName) || Mesh->BoneIsChildOf(Bone, ThighRName);
+		if (Bone == PelvisName || bThigh)
+		{
+			Body->AddForce(HipAccel, true, true);
+		}
+		if (!RollAccel.IsZero() && (Bone == PelvisName || (!bLeg && Mesh->BoneIsChildOf(Bone, PelvisName))))
+		{
+			Body->AddTorqueInRadians(RollAccel, true, true);
+		}
+		if (!TipAxis.IsZero())
+		{
+			// A rigid turn about the hips: each body's own spin plus the push its distance from the hips needs
+			const FVector Arm = Body->GetUnrealWorldTransform().GetLocation() - Pelvis;
+			Body->AddTorqueInRadians(TipSpin, true, true);
+			Body->AddForce(FVector::CrossProduct(TipSpin, Arm), true, true);
 		}
 	}
 }
@@ -1579,6 +1675,7 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollProfile(uint8 InProfi
 	}
 	CrewRagdollProfile = InProfile;
 	CrewSettleApplied = 0.0f;
+	bCrewKneelLegDrive = false;
 	const ECrewRagdollProfile Profile = static_cast<ECrewRagdollProfile>(InProfile);
 	const bool bOutside = Profile == ECrewRagdollProfile::Outside;
 	const bool bCarried = Profile == ECrewRagdollProfile::Carried;

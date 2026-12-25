@@ -550,14 +550,43 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
 	float RagdollSettleAngularDamping = 15.f;
 
-	/** Never face down (it buries the halo): for RagdollRightingSeconds after falling inside, while the body's front points
-	 *  below RagdollRightingBelowZ (world Z of the face direction, -1 face down), the torso is rolled about its long axis
-	 *  toward its side at this angular acceleration (rad/s^2). 0 turns it off. */
+	/** Never face down or kneeling (both bury the halo): for RagdollRightingSeconds after falling inside, while the body's
+	 *  front points below RagdollRightingBelowZ (world Z of the face direction, -1 face down) the torso is rolled about its
+	 *  long axis toward its side at this angular acceleration (rad/s^2); 0 turns that off. The body does not sleep while
+	 *  kneeling inside that time. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
 	float RagdollRightingAccel = 30.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
-	float RagdollRightingSeconds = 1.5f;
+	float RagdollRightingSeconds = 4.0f;
+
+	/** Kneeling: the hips this far (cm) over the floor, or the head this far below the hips. The hips are then eased
+	 *  down at half RagdollKneelPushAccel (cm/s^2), and when the head is below them also sideways at the full value,
+	 *  while the leg joints are driven toward the reference pose (RagdollKneelLegDriveStiffness, 1/s^2; 0 turns the
+	 *  drive off) so the legs unfold from under the hips. Lying inside, the hips are also always pulled down to their
+	 *  rest height (the leash's slack is across the floor only). RagdollKneelPushAccel 0 turns all of it off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="5"))
+	float RagdollKneelPelvisCm = 25.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollKneelHeadBelowCm = 12.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollKneelPushAccel = 700.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollKneelLegDriveStiffness = 150.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollKneelLegDriveDamping = 15.f;
+
+	/** The safety net: kneeling (or face down) this long (s) despite the above, the whole body is tipped over onto its
+	 *  side (or turned face up) at RagdollKneelTipAccel (rad/s^2; 0 turns it off). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollKneelTipAfterSeconds = 0.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollKneelTipAccel = 8.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="-1", ClampMax="1"))
 	float RagdollRightingBelowZ = -0.15f;
@@ -1436,6 +1465,14 @@ private:
 	float CrewSettleApplied = 0.f;
 	/** Inside: seconds since the ragdoll came on (the righting's clock). */
 	float CrewRagdollFallSeconds = 0.f;
+	/** Kneeling now (the righting's end-pose test): no sleep. */
+	bool bCrewRagdollKneeling = false;
+	/** How long (s) the body has been face down (the righting roll grows with it). */
+	float CrewRagdollFaceDownSeconds = 0.f;
+	/** The kneel leg drive is on. */
+	bool bCrewKneelLegDrive = false;
+	/** How long (s) the body has been kneeling (the tip-over safety net after RagdollKneelTipAfterSeconds). */
+	float CrewRagdollKneelSeconds = 0.f;
 	void TickCrewRagdollRighting(float DeltaTime);
 	void ApplyCrewRagdollSettle(float Alpha);
 	float GetCrewRagdollBoneDamping() const;

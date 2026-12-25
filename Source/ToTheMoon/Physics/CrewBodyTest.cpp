@@ -48,6 +48,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
+#include "Math/RandomStream.h"
 #include "Misc/OutputDeviceRedirector.h"
 
 namespace CrewBodyTestLocal
@@ -1089,6 +1090,365 @@ namespace CrewBodyTestLocal
 		TEXT("ttm.CrewBodyTest"),
 		TEXT("V2 headless limp body and carry test: ttm.CrewBodyTest server|client [quit]. Logs CREWTEST / CREWWATCH lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CrewBodyTestCommand));
+
+	// =================================================================================================================
+	// ttm.CrewFallLoop [falls, default 30] [server|client] [nofix] [quit]: many falls in one session. With no role the
+	// host's own body runs; with server the client's body does (a second process runs ttm.CrewFallLoop client, which holds
+	// W and logs its own copy of each end pose). The body sprints across the hold in a different direction each time, goes
+	// limp at a random point of the run, and its ragdoll's end pose is checked once at rest: hips under
+	// CrewFallLoopPelvisMaxCm off the floor, the head not below the hips by more than CrewFallLoopHeadBelowMaxCm, not face
+	// down, and at rest within CrewFallLoopRestSeconds. nofix sets RagdollKneelPushAccel 0 (the kneel fix off) for a
+	// baseline; kneel holds each body in the knee-chest slump for a moment (CrewFallLoopHoldKneel) before letting go. One line: CREWFALL PASS|FAIL <n> falls, <k> kneeling, <f> face down, <s> slow; settle min/mean/max.
+
+	constexpr float CrewFallLoopPelvisMaxCm = 25.0f;
+	constexpr float CrewFallLoopHeadBelowMaxCm = 12.0f;
+	constexpr float CrewFallLoopFaceDownZ = -0.3f;
+	constexpr double CrewFallLoopRestSeconds = 4.0;
+	constexpr float CrewFallLoopRestBoneCmS = 30.0f;
+
+	/** kneel: for this long (s) after going limp the hips are held up and the chest pushed down (the knee-chest slump the
+	 *  fix has to get out of), then let go. */
+	constexpr double CrewFallLoopKneelHoldSeconds = 1.3;
+	constexpr float CrewFallLoopKneelHipsCm = 50.0f;
+
+	void CrewFallLoopHoldKneel(ACharacter& C)
+	{
+		USkeletalMeshComponent* Mesh = C.GetMesh();
+		const UCapsuleComponent* Capsule = C.GetCapsuleComponent();
+		if (!Mesh || !Capsule)
+		{
+			return;
+		}
+		const float Floor = static_cast<float>(Capsule->GetComponentLocation().Z - Capsule->GetScaledCapsuleHalfHeight());
+		for (FBodyInstance* Body : Mesh->Bodies)
+		{
+			const FName Bone = Body && Body->BodySetup.IsValid() ? Body->BodySetup->BoneName : NAME_None;
+			if (Bone == NAME_None || !Body->IsInstanceSimulatingPhysics())
+			{
+				continue;
+			}
+			const FVector At = Body->GetUnrealWorldTransform().GetLocation();
+			const FVector Vel = Body->GetUnrealWorldVelocity();
+			if (Bone == TEXT("pelvis"))
+			{
+				// A stiff spring to the hips' kneel height, flat speed damped (the hips stay over the knees)
+				const float Up = (Floor + CrewFallLoopKneelHipsCm - static_cast<float>(At.Z)) * 400.0f - static_cast<float>(Vel.Z) * 40.0f;
+				Body->AddForce(FVector(-Vel.X * 8.0f, -Vel.Y * 8.0f, Up + 980.0f), true, true);
+			}
+			else if (Bone == TEXT("head") || Bone == TEXT("spine_03") || Bone == TEXT("neck_01"))
+			{
+				Body->AddForce(FVector(0.0f, 0.0f, -1500.0f), true, true);
+			}
+		}
+	}
+
+	struct FCrewFallLoopPose
+	{
+		FVector Pelvis = FVector::ZeroVector;
+		float PelvisUp = 0.0f;
+		float HeadBelow = 0.0f;
+		float FrontZ = 0.0f;
+		float FromCapsule = 0.0f;
+	};
+
+	float CrewFallLoopFastestBone(const ACharacter* C)
+	{
+		const USkeletalMeshComponent* Mesh = C ? C->GetMesh() : nullptr;
+		float Fastest = 0.0f;
+		for (const FBodyInstance* Body : Mesh ? Mesh->Bodies : TArray<FBodyInstance*>())
+		{
+			if (Body && Body->IsValidBodyInstance() && Body->IsInstanceSimulatingPhysics())
+			{
+				Fastest = FMath::Max(Fastest, static_cast<float>(Body->GetUnrealWorldVelocity().Size()));
+			}
+		}
+		return Fastest;
+	}
+
+	FCrewFallLoopPose CrewFallLoopMeasure(const ACharacter& C)
+	{
+		FCrewFallLoopPose Pose;
+		const USkeletalMeshComponent* Mesh = C.GetMesh();
+		const UCapsuleComponent* Capsule = C.GetCapsuleComponent();
+		if (!Mesh || !Capsule)
+		{
+			return Pose;
+		}
+		Pose.Pelvis = Mesh->GetSocketLocation(TEXT("pelvis"));
+		const FVector Head = Mesh->GetSocketLocation(TEXT("head"));
+		const FVector Right = Mesh->GetSocketLocation(TEXT("thigh_r")) - Mesh->GetSocketLocation(TEXT("thigh_l"));
+		Pose.FrontZ = static_cast<float>(FVector::CrossProduct(Right, Head - Pose.Pelvis).GetSafeNormal().Z);
+		Pose.PelvisUp = static_cast<float>(Pose.Pelvis.Z - (Capsule->GetComponentLocation().Z - Capsule->GetScaledCapsuleHalfHeight()));
+		Pose.HeadBelow = static_cast<float>(Pose.Pelvis.Z - Head.Z);
+		Pose.FromCapsule = static_cast<float>(FVector::Dist2D(Pose.Pelvis, C.GetActorLocation()));
+		return Pose;
+	}
+
+	class FCrewFallLoopRun
+	{
+	public:
+		enum class ERole : uint8 { Host, Server, Client };
+
+		FCrewFallLoopRun(UWorld* InWorld, int32 InFalls, ERole InRole, bool bInNoFix, bool bInForceKneel, bool bInQuit)
+			: World(InWorld), Falls(InFalls), Role(InRole), bNoFix(bInNoFix), bForceKneel(bInForceKneel), bQuit(bInQuit)
+		{
+			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FCrewFallLoopRun::Tick));
+			UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL started: %d falls, %s%s%s"), Falls,
+				Role == ERole::Host ? TEXT("the host's body") : Role == ERole::Server ? TEXT("the client's body (server)") : TEXT("client"),
+				bNoFix ? TEXT(", kneel fix OFF") : TEXT(""), bForceKneel ? TEXT(", forced kneel") : TEXT(""));
+		}
+		~FCrewFallLoopRun() { FTSTicker::GetCoreTicker().RemoveTicker(Handle); }
+		static TUniquePtr<FCrewFallLoopRun>& Active() { static TUniquePtr<FCrewFallLoopRun> Run; return Run; }
+
+	private:
+		TWeakObjectPtr<UWorld> World;
+		int32 Falls = 30;
+		ERole Role = ERole::Host;
+		bool bNoFix = false;
+		bool bForceKneel = false;
+		bool bQuit = false;
+		FTSTicker::FDelegateHandle Handle;
+		enum class EPhase : uint8 { Wait, Run, Fall, Wake } Phase = EPhase::Wait;
+		double PhaseAt = -1.0;
+		double FastAt = 0.0;
+		float RunSeconds = 1.0f;
+		int32 Done = 0;
+		int32 Kneel = 0;
+		int32 FaceDown = 0;
+		int32 Slow = 0;
+		TArray<float> Settles;
+		FVector DoorCentre = FVector::ZeroVector;
+		FVector DoorOut = FVector::YAxisVector;
+		FRandomStream Rand{ 1717 };
+		bool bFinished = false;
+		bool bMeasured = false;
+		double MeasuredAt = 0.0;
+		TWeakObjectPtr<ACharacter> Body;
+		// The client's copy: limp now, since when its bones were last fast, logged this fall yet
+		bool bClientLimp = false;
+		bool bClientLogged = false;
+		double ClientFastAt = 0.0;
+
+		void Next(EPhase InPhase, double Now) { Phase = InPhase; PhaseAt = Now; }
+
+		void Finish(const TCHAR* Why)
+		{
+			bFinished = true;
+			float Min = 99.0f, Max = 0.0f, Sum = 0.0f;
+			for (const float S : Settles) { Min = FMath::Min(Min, S); Max = FMath::Max(Max, S); Sum += S; }
+			const bool bPass = Done > 0 && Kneel == 0 && FaceDown == 0 && Slow == 0;
+			UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL %s %d falls (%s), %d kneeling, %d face down, %d slow; at rest after %.2f / %.2f / %.2f s (min / mean / max)"),
+				bPass ? TEXT("PASS") : TEXT("FAIL"), Done, Why, Kneel, FaceDown, Slow, Settles.Num() ? Min : 0.0f, Settles.Num() ? Sum / Settles.Num() : 0.0f, Max);
+			if (bQuit)
+			{
+				GLog->Flush();
+				FPlatformMisc::RequestExitWithStatus(false, bPass ? 0 : 1);
+			}
+		}
+
+		bool TickClient(UWorld* W, double Now)
+		{
+			// Hold W along the view; once each limp body of its own is at rest, log this machine's copy of the end pose
+			APlayerController* PC = W->GetFirstPlayerController();
+			ACharacter* Me = PC ? Cast<ACharacter>(PC->GetPawn()) : nullptr;
+			if (!Me)
+			{
+				return true;
+			}
+			Me->AddMovementInput(FRotator(0.0f, PC->GetControlRotation().Yaw, 0.0f).Vector(), 1.0f);
+			const bool bLimp = TTMCrewBody::IsLimp(Me);
+			if (bLimp && !bClientLimp)
+			{
+				++Done;
+				bClientLogged = false;
+				PhaseAt = Now;
+				ClientFastAt = Now;
+			}
+			bClientLimp = bLimp;
+			if (bLimp && !bClientLogged)
+			{
+				ClientFastAt = CrewFallLoopFastestBone(Me) > CrewFallLoopRestBoneCmS ? Now : ClientFastAt;
+				if ((Now - PhaseAt > 0.6 && Now - ClientFastAt > 0.5) || Now - PhaseAt > CrewFallLoopRestSeconds + 0.4)
+				{
+					bClientLogged = true;
+					const FCrewFallLoopPose Pose = CrewFallLoopMeasure(*Me);
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL client fall %d: at rest %.2f s; pelvis %.0f cm up, head %.0f cm below it, front Z %.2f, pelvis %.0f cm from the capsule; pelvis at %s capsule at %s"),
+						Done, ClientFastAt - PhaseAt, Pose.PelvisUp, Pose.HeadBelow, Pose.FrontZ, Pose.FromCapsule, *Pose.Pelvis.ToCompactString(), *Me->GetActorLocation().ToCompactString());
+				}
+			}
+			return true;
+		}
+
+		bool Tick(float)
+		{
+			if (Role == ERole::Client && GEngine)
+			{
+				// The client's ExecCmds may run before it joins: follow whichever game world it is in now
+				for (const FWorldContext& Context : GEngine->GetWorldContexts())
+				{
+					if (Context.WorldType == EWorldType::Game && Context.World())
+					{
+						World = Context.World();
+					}
+				}
+			}
+			UWorld* W = World.Get();
+			if (!W || bFinished)
+			{
+				return !bFinished;
+			}
+			const double Now = W->GetTimeSeconds();
+			if (Role == ERole::Client)
+			{
+				return TickClient(W, Now);
+			}
+			ACharacter* Me = Body.Get();
+			UToTheMoonCharacterMovementComponent* Move = Me ? Cast<UToTheMoonCharacterMovementComponent>(Me->GetCharacterMovement()) : nullptr;
+			if (PhaseAt < 0.0)
+			{
+				PhaseAt = Now;
+			}
+			const double In = Now - PhaseAt;
+			if (Now > 900.0 || (Phase != EPhase::Wait && !Move))
+			{
+				Finish(Move ? TEXT("timeout") : TEXT("lost the body"));
+				return false;
+			}
+			switch (Phase)
+			{
+			case EPhase::Wait:
+			{
+				for (FConstPlayerControllerIterator It = W->GetPlayerControllerIterator(); It; ++It)
+				{
+					APlayerController* PC = It->Get();
+					// A client's body only once that client has the pawn (its map load can take minutes on a cold cache)
+					if (PC && PC->IsLocalController() == (Role == ERole::Host) && Cast<ACharacter>(PC->GetPawn())
+						&& (Role == ERole::Host || PC->AcknowledgedPawn == PC->GetPawn()))
+					{
+						Body = Cast<ACharacter>(PC->GetPawn());
+					}
+				}
+				Me = Body.Get();
+				Move = Me ? Cast<UToTheMoonCharacterMovementComponent>(Me->GetCharacterMovement()) : nullptr;
+				const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(W);
+				if (Move && Pull && Pull->GetRearDoorFrame(DoorCentre, DoorOut) && In > 3.0)
+				{
+					DoorOut = DoorOut.GetSafeNormal2D();
+					if (bNoFix)
+					{
+						Move->RagdollKneelPushAccel = 0.0f;
+					}
+					Next(EPhase::Wake, Now - 10.0);
+				}
+				else if (In > 400.0)
+				{
+					Finish(TEXT("no body or no rear door"));
+					return false;
+				}
+				break;
+			}
+			case EPhase::Run:
+				if (Role == ERole::Host)
+				{
+					Me->AddMovementInput(Me->GetActorForwardVector(), 1.0f);
+				}
+				if (In > RunSeconds)
+				{
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL limp at %.0f cm/s"), Move->Velocity.Size2D());
+					TTMCrewBody::SetLimp(Me, true, TEXT("CrewFallLoop"));
+					FastAt = Now;
+					Next(EPhase::Fall, Now);
+				}
+				break;
+			case EPhase::Fall:
+				if (bForceKneel && In < CrewFallLoopKneelHoldSeconds)
+				{
+					CrewFallLoopHoldKneel(*Me);
+					FastAt = Now;
+				}
+				FastAt = CrewFallLoopFastestBone(Me) > CrewFallLoopRestBoneCmS ? Now : FastAt;
+				// At rest for half a second (or out of time): the end pose
+				if (!bMeasured && ((In > 0.6 && Now - FastAt > 0.5) || In > CrewFallLoopRestSeconds + 0.5))
+				{
+					bMeasured = true;
+					MeasuredAt = Now;
+					const FCrewFallLoopPose Pose = CrewFallLoopMeasure(*Me);
+					const float Settle = static_cast<float>(FastAt - PhaseAt);
+					const bool bKneel = Pose.PelvisUp > CrewFallLoopPelvisMaxCm || Pose.HeadBelow > CrewFallLoopHeadBelowMaxCm;
+					const bool bDown = Pose.FrontZ < CrewFallLoopFaceDownZ;
+					const bool bSlow = Settle > CrewFallLoopRestSeconds;
+					Kneel += bKneel ? 1 : 0;
+					FaceDown += bDown ? 1 : 0;
+					Slow += bSlow ? 1 : 0;
+					Settles.Add(Settle);
+					++Done;
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL %s fall %d: ran %.2f s, at rest %.2f s; pelvis %.0f cm up, head %.0f cm below it, front Z %.2f, pelvis %.0f cm from the capsule; pelvis at %s capsule at %s%s%s%s"),
+						(bKneel || bDown || bSlow) ? TEXT("FAIL") : TEXT("ok"), Done, RunSeconds, Settle, Pose.PelvisUp, Pose.HeadBelow, Pose.FrontZ, Pose.FromCapsule,
+						*Pose.Pelvis.ToCompactString(), *Me->GetActorLocation().ToCompactString(),
+						bKneel ? TEXT(" KNEELING") : TEXT(""), bDown ? TEXT(" FACE DOWN") : TEXT(""), bSlow ? TEXT(" SLOW") : TEXT(""));
+				}
+				// The client logs its copy at its own rest: give it time before the body stands up
+				if (bMeasured && (Role == ERole::Host || Now - MeasuredAt > 2.5))
+				{
+					bMeasured = false;
+					TTMCrewBody::SetLimp(Me, false, TEXT("CrewFallLoop"));
+					Next(EPhase::Wake, Now);
+				}
+				break;
+			case EPhase::Wake:
+				if (In > 1.5)
+				{
+					if (Done >= Falls)
+					{
+						Finish(TEXT("done"));
+						return false;
+					}
+					// A fresh run: from deep in the hold, across it in a new direction, limp somewhere in 0.6-1.4 s
+					const FVector Side = FVector::CrossProduct(FVector::UpVector, DoorOut);
+					const FVector Start = DoorCentre - DoorOut * Rand.FRandRange(650.0f, 750.0f) + Side * Rand.FRandRange(-60.0f, 60.0f);
+					const FRotator Facing = DoorOut.RotateAngleAxis(Rand.FRandRange(-35.0f, 35.0f), FVector::UpVector).Rotation();
+					Me->TeleportTo(Start + FVector(0.0f, 0.0f, 10.0f), Facing, false, Role == ERole::Host);
+					Move->Velocity = FVector::ZeroVector;
+					if (APlayerController* PC = Cast<APlayerController>(Me->GetController()))
+					{
+						PC->SetControlRotation(Facing);
+						PC->ClientSetRotation(Facing, true);
+					}
+					RunSeconds = Rand.FRandRange(0.6f, 1.4f) + (Role == ERole::Server ? 0.2f : 0.0f);
+					Next(EPhase::Run, Now);
+				}
+				break;
+			}
+			return !bFinished;
+		}
+	};
+
+	void CrewFallLoopCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		int32 Falls = 30;
+		bool bQuit = false;
+		bool bNoFix = false;
+		bool bForceKneel = false;
+		FCrewFallLoopRun::ERole Role = FCrewFallLoopRun::ERole::Host;
+		for (const FString& Arg : Args)
+		{
+			bQuit |= Arg.Equals(TEXT("quit"), ESearchCase::IgnoreCase);
+			bNoFix |= Arg.Equals(TEXT("nofix"), ESearchCase::IgnoreCase);
+			bForceKneel |= Arg.Equals(TEXT("kneel"), ESearchCase::IgnoreCase);
+			Role = Arg.Equals(TEXT("server"), ESearchCase::IgnoreCase) ? FCrewFallLoopRun::ERole::Server
+				: Arg.Equals(TEXT("client"), ESearchCase::IgnoreCase) ? FCrewFallLoopRun::ERole::Client : Role;
+			Falls = Arg.IsNumeric() ? FMath::Clamp(FCString::Atoi(*Arg), 1, 200) : Falls;
+		}
+		if (World)
+		{
+			FCrewFallLoopRun::Active() = MakeUnique<FCrewFallLoopRun>(World, Falls, Role, bNoFix, bForceKneel, bQuit);
+		}
+	}
+
+	static FAutoConsoleCommandWithWorldAndArgs GCrewFallLoopCommand(
+		TEXT("ttm.CrewFallLoop"),
+		TEXT("V5 ragdoll end pose: ttm.CrewFallLoop [falls] [server|client] [nofix] [kneel] [quit]. Logs CREWFALL lines."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CrewFallLoopCommand));
 }
 
 #endif // !UE_BUILD_SHIPPING
