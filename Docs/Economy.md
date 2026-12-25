@@ -3352,8 +3352,9 @@ upgrade adds to a run. The switches live in the sims (all off = as built, so eve
 
 `reward_sim.py` gained an upgrade layer, on by default (`--no-upgrades` turns it off). From the run after a purchase, it
 adds each owned upgrade's saving to the career's nets. `--r3 spec` plays the spec's effects; `--r3 proposed` (the
-default) plays the changes below. W5 now checks all four upgrades, not just the pillbox. All 14 W rules pass at 1, 2, 3
-and 4 players with either set. upgrade_sim's own rules U1-U3 pass with the proposed set.
+default) plays the set taken into the spec (the narrow self-latch, the hose, the seats at x0.6). W5 now checks all
+four upgrades, not just the pillbox. All 14 W rules pass at 1, 2, 3 and 4 players with either set. upgrade_sim's own
+rules U1-U3 pass with the taken set.
 
 "Payback" below means the price divided by the mean money a run adds over reward_sim's career mix (35% cargo, 30%
 passenger, 35% mixed). Each row of numbers is clean / sloppy / chaotic.
@@ -3374,17 +3375,11 @@ passenger, 35% mixed). Each row of numbers is clean / sloppy / chaotic.
      time, and 1.6 in 100 for a sloppy solo.
    - If the game counted strapping under Boarding instead, it would avoid the 250 fee in 0.1% of a sloppy pair's runs,
      and in 4.5-10% of a solo's.
-   - **Proposed: the self-latching ratchet, same price, same name.** On the pad (before lift-off), a crate that comes to
-     rest within a free tie-down's strap range, with nobody holding it, ratchets itself tight after 0.75 s. You hear the
-     "zip-zip-clack" and see the lever drop. Unstrapping takes 0.5 s. In flight, and for any strap by hand, the hold is
-     0.75 s (the spec's x0.5).
-   - This is the cargo twin of the Auto-Belt Seats. The chaos it removes is "we forgot to strap one", and what is left
-     is the in-flight crate chase. It adds +16 / +110 / +322 a run for a pair. Payback is 77 / 11 / 4 runs, and 11-13 for
-     a sloppy crew of any size.
-   - A sloppy pair sees a crate that would have been left loose stay put in 19% of cargo runs. Their pre-flight late
-     fee drops from 14% to 10% of runs.
-   - It is not a dominant buy: a clean crew gains about 15 a run from it. The 4-5-run payback for chaotic crews doesn't
-     matter in practice, because a chaotic crew sits at the debt floor and buys nothing in 20 runs.
+   - **Proposed, and taken into the spec (60efcfb) in a narrower form: the self-latching ratchet, same price, same
+     name.** See "The narrow self-latch" below for the rule as built and its numbers: payback 19-24 runs for a sloppy
+     crew, so the price stays 1,200.
+   - (First pass, for the record: a latch on any crate at rest in range paid back in 11-13 runs for a sloppy crew. The
+     built rule latches only crates set down by hand, so that figure was too generous.)
 2. **Long Hose: keep the spec (1,500, 18 m, every other unbraced surge).**
    - **What it saves per refuel:**
      - At 2 players: 25 (clean, 0.29 → 0.02 pop-outs), 78 (sloppy, 1.16 → 0.33), 117 (chaotic).
@@ -3416,7 +3411,7 @@ passenger, 35% mixed). Each row of numbers is clean / sloppy / chaotic.
 5. **Prices stay 1,200 / 1,500 / 2,000, and W1 and W2 hold.**
    - A clean crew buys the ratchet after run 1, the hose after run 2 and the seats after run 3, at every crew size.
    - A sloppy crew buys the ratchet after run 1 (90% by run 2-3), the hose by run 3, and the seats by run 6-7.
-   - With the proposed set a sloppy pair is in debt in 58% of careers (64% with the spec), banks 10,150 after 20 runs
+   - With the taken set a sloppy pair is in debt in 60% of careers (64% with the spec), banks 9,080 after 20 runs
      (7,330 with the spec), and owns the pillbox at run 13 (14).
    - The clean crew's career doesn't move. Its upgrades remove chaos rather than make money, which is the intent.
 
@@ -3424,26 +3419,73 @@ Co-op scaling: the ratchet and the hose do the most for a solo (one pair of hand
 same at any size. The crew size changes payback by at most a few runs for a sloppy crew. No player-count multiplier is
 needed on any price.
 
+### The narrow self-latch (re-check, 25 Dec 2026)
+
+The rule as built (`Docs/RewardLoop_Plan.md` 60efcfb, R3 build spec, Quick-Ratchet): before off-block, only a cargo
+crate that a player carried and **set down** on a free tie-down spot latches. That means released with Drop (not
+Throw), landing under 200 cm/s, not shoved, thrown or knocked since, then 0.75 s at rest with nobody holding it. Every
+other crate is strapped by hand at the halved hold (0.75 s); unstrap is 0.5 s.
+
+**How the sim splits the crates** (`run_sim.SELF_LATCH`; GUESSES, no playtest has measured them):
+
+| Crew | Rushed at Boarding: thrown, shoved, dropped hard (the profile's `rush`, as before) | A careful crate that lands gently on a free spot, unbumped (`set_down`, new) | Crates that latch (result) | Hand-strapped (shoved, thrown, in the aisle, bumped) |
+| --- | --- | --- | --- | --- |
+| Clean | 10% | 90% | **83%** | 17% |
+| Sloppy | 40% | 70% | **50%** | 50% |
+| Chaotic | 60% | 50% | **27%** | 73% |
+
+Co-lifted crates are never rushed in the sim (a co-lift Drop counts, as in the spec), so the latched share is a little
+over (1 - rush) x set_down.
+
+**Results** (2,000 paired runs a row; payback on the career mix; clean / sloppy / chaotic):
+
+| Crew size | Adds a run | Payback in runs |
+| --- | --- | --- |
+| 1 | +15 / +49 / +70 | 81 / 24 / 17 |
+| 2 | +15 / +60 / +97 | 82 / 20 / 12 |
+| 3 | +13 / +57 / +97 | 96 / 21 / 12 |
+| 4 | +12 / +56 / +96 | 99 / 21 / 12 |
+
+- A sloppy pair hears a crate latch in 94% of cargo runs (half their crates). A crate that a skipped CARGO STRAPS check
+  would have left loose stays put in 16% of runs (19% under the old any-crate rule). Their pre-flight late fee drops
+  from 14% to 11% of runs. A clean crew latches 83% of its crates and saves about 22 person-seconds a run.
+- W1, W2 and W5 pass at 1-4 players. U1 passes (20 runs at best for a clean or sloppy crew, chaotic 12), U2 passes
+  (a self-latch in 94% of a sloppy pair's runs), U3 passes (a sloppy pair: 20 runs, inside 25).
+- **The price stays 1,200.** 19-24 runs for the crew it is for sits beside the Long Hose (14-20), inside a 20-run career
+  for a pair and just past it for a solo. It is not a dominant buy: a clean crew takes 80-100 runs.
+
+**If the set-down shares are off** (upgrade_sim section 3, the careful-crate share scaled):
+
+| Set-down share x | Sloppy pair adds / payback | Sloppy solo payback | Clean pair payback | Price for a 20-run payback (sloppy pair) |
+| --- | --- | --- | --- | --- |
+| 0.5 (sloppy 0.35) | +37 / 32 | 38 | 166 | 750 |
+| 0.75 | +49 / 24 | 30 | 132 | 990 |
+| 1 (the guess) | +63 / 19 | 24 | 97 | 1,255 |
+| 1.25 | +83 / 14 | 19 | 96 | 1,670 |
+| 1.5 (sloppy 1.0) | +96 / 13 | 16 | 96 | 1,920 |
+
+Even if every careful crate latches, no crew that can shop pays it back in under 10 runs (W5). The risk is the other
+way: if playtests find sloppy crews set down only half as often as guessed, the ratchet is a 32-38-run buy. **The
+fallback, if a playtest measures that: cut the price to 800** (about 22 runs for a sloppy pair, 26 solo; W1, W2 and W5
+still hold, since a cheaper first item only comes sooner). Measure it in the first R3 playtest: the share of crates per
+run that latch on their own (a debug count per run would do).
+
 ### What has to change (R3)
 
 The Data rows below go in on the R3 branch, after R2 is merged; this commit changes no Data file.
 
 - `Data/Catalogue.csv`: the three upgrade rows take `InShop` 1 and new copy (the rows are in the R3 report and in
   `Data/` once applied). No column change.
-- `Data/Milestone5_Rewards.csv`: five new `Upgrade` rows: `Upgrade.QuickRatchetSelfLatch` 1,
-  `Upgrade.QuickRatchetHoldMultiplier` 0.5, `Upgrade.LongHoseLengthCm` 1800, `Upgrade.LongHoseClampEvery` 2,
-  `Upgrade.PaddedSeatMoodLossMultiplier` 0.6. No column change.
-- gameplay-coder, on top of the spec's code:
-  - **The self-latch.** In `ATieDownPoint`, on the server, when `IsOwned(UPG_QuickRatchet)` and the ship has not
-    lifted off: a crate at rest (asleep, or under the settle speed), not held, within the strap range of a free tie-down
-    point, is strapped after 0.75 s at rest (1.5 s x the multiplier), with the strap sound. The CARGO STRAPS check reads
-    the straps as it does today.
-  - In flight and for a manual strap, the hold is x0.5 as specced; unstrap is x0.5.
-  - The seat multiplier is 0.6, not 0.8. The spec's table becomes: rough ride -6, unbelted -1.8 per 30 s, want ignored
-    -6, call-button neighbour -1.2, witness -3. The playtest line "seated -8" becomes "seated -6".
-- physics-netcode: check that a self-latched crate's strap doesn't fire while a player is still dropping or pushing it
-  (the 0.75 s rest test), in 2-player PIE.
-- game-designer: the R3 spec's Quick-Ratchet table, "Chaos it removes" and the seat numbers, if Jake takes the proposals.
+- `Data/Milestone5_Rewards.csv`: six new `Upgrade` rows: `Upgrade.QuickRatchetSelfLatch` 1,
+  `Upgrade.QuickRatchetHoldMultiplier` 0.5, `Upgrade.QuickRatchetSetDownMaxSpeedCmS` 200 (the landing limit for a
+  set-down), `Upgrade.LongHoseLengthCm` 1800, `Upgrade.LongHoseClampEvery` 2, `Upgrade.PaddedSeatMoodLossMultiplier`
+  0.6. No column change.
+- gameplay-coder: the self-latch, hand straps and seats as in the R3 build spec (60efcfb). The seat table there is
+  already at x0.6.
+- physics-netcode: the "set down by hand" mark (`ACargoCrate::WasSetDownByHand`) reads the 200 cm/s landing limit from
+  `Upgrade.QuickRatchetSetDownMaxSpeedCmS`.
+- For the first R3 playtest: count, per run, the crates that latch on their own against those strapped by hand, so the
+  set-down GUESSES above can be replaced.
 
 ## Progression feel (direction for milestone 5)
 
@@ -3704,15 +3746,13 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
     is billed every life still left, so quitting never beats dying out.
 103. **R2 shop numbers:** the lava lamp stays 400, and the bobblehead is free after the first run. The pair debt floor
     moves -2,500 → -2,250, so after a TOTAL LOSS a clean crew is shopping again after one run (64-68%, was 49%).
-104. **R3 upgrades: two of the spec's effects change, the prices stay.**
-    - The Quick-Ratchet as specced (holds halved) saves 5 s and 2 credits a run, so nobody would feel it. The proposal
-      is a self-latching ratchet: a crate set down on a spot straps itself before lift-off. It pays back in 11-13 runs
-      for a sloppy crew, and saves a forgotten crate in 19% of their runs.
-    - The Padded Seats at x0.8 take 49 runs to pay back. The proposal is x0.6, which pays back in 24 runs.
-    - The Long Hose stays as specced.
-    - A TOTAL LOSS still counts towards the hose's 2 runs.
-    - Jake to choose: the self-latch removes the "forgot to strap one" chaos for 1,200. The alternative is to keep the
-      spec's ratchet as a cheap comfort item that is known not to pay.
+104. **R3 upgrades: the prices stay 1,200 / 1,500 / 2,000.**
+    - The Quick-Ratchet as first specced (holds halved) saved 5 s and 2 credits a run, so nobody would feel it. It is
+      now the narrow self-latch: before lift-off, a crate set down by hand on a free spot straps itself. On guessed
+      set-down shares it pays back in 19-24 runs for a sloppy crew and latches half their crates.
+    - If playtests show crews set crates down half as often as guessed (32-38 runs), cut it to 800.
+    - The Padded Seats went from x0.8 (49 runs to pay back) to x0.6 (24 runs).
+    - The Long Hose stays as specced, and a TOTAL LOSS still counts towards its 2 runs.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

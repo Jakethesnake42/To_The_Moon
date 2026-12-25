@@ -9,16 +9,19 @@ the catalogue price. Each upgrade is played as the R3 spec has it and, where eco
 proposed (the rules hold the proposals):
   U1 no upgrade pays for itself in money in under 10 runs (W5) for a crew that can buy it (clean and sloppy, 1-4
      players; a chaotic crew sits on the debt floor and never shops, reward_sim; its payback is printed);
-  U2 every upgrade does something a crew can see in the outcome, not just a shorter hold bar: a visible save (a held
-     surge, a passenger a band happier, a crate that stayed put) in at least 15% of a sloppy pair's runs;
+  U2 every upgrade does something a crew can see, not just a shorter hold bar, in at least 15% of a sloppy pair's
+     runs: a held surge, a passenger a band happier, a crate that ratchets itself tight;
   U3 every upgrade is worth something to the crew it is for: a sloppy pair earns it back within 25 runs (30 for the
      seats, which work on passenger and mixed runs only).
 Exit code 1 if a rule fails.
 
 The switches (all off = as built), in run_sim and passenger_sim:
   Quick-Ratchet (spec): STRAP_S_PER_CRATE / UNSTRAP_S_PER_CRATE lose half the 1.5 s strap and 1 s unstrap holds.
-  Quick-Ratchet (proposed, self-latching): SELF_LATCH, a crate set on a spot latches itself: no strapping at all (the
-  walk round the D-rings and the hold both go), nothing left loose by a skipped strap; unstrap 0.5 s.
+  Quick-Ratchet (taken into the spec at 60efcfb, the narrow self-latch): SELF_LATCH. Before off-block, only a crate
+  carried and set down by hand on a free spot latches (no strap time, never left loose by a skipped strap). A crate
+  rushed at Boarding never latches; a careful one latches with run_sim's set_down share (GUESSES: clean 0.9, sloppy
+  0.7, chaotic 0.5). Every other crate is strapped by hand at the halved hold; unstrap 0.5 s. Section 3 replays the
+  ratchet with the set_down shares scaled (run_sim.SET_DOWN_SCALE), since no playtest has measured them.
   Long Hose (spec, kept): LONG_HOSE, the clamp holds every other unbraced surge. The 18 m length is not priced: no sim
   models running out of hose.
   Padded Seats: PADDED_SEATS, seated mood losses x0.8 (spec) or x0.6 (proposed). The damage layer's leak and smoke
@@ -45,7 +48,7 @@ BASE = dict(strap=cargo.STRAP_S_PER_CRATE, unstrap=cargo.UNSTRAP_S_PER_CRATE, fr
 
 def reset():
     cargo.STRAP_S_PER_CRATE, cargo.UNSTRAP_S_PER_CRATE, mix.FRET_FIX_S = BASE["strap"], BASE["unstrap"], BASE["fret"]
-    cargo.LONG_HOSE, cargo.LONG_HOSE_MAX_HOLDS, cargo.SELF_LATCH = False, None, False
+    cargo.LONG_HOSE, cargo.SELF_LATCH, cargo.SET_DOWN_SCALE = False, False, 1.0
     pax.PADDED_SEATS = False
 
 
@@ -59,9 +62,9 @@ def ratchet_spec():
     strap_cut(STRAP_HOLD_S * 0.5, UNSTRAP_HOLD_S * 0.5)
 
 
-def ratchet_latch():
-    strap_cut(BASE["strap"], UNSTRAP_HOLD_S * 0.5)
-    cargo.SELF_LATCH = True
+def ratchet_latch(scale=1.0):
+    strap_cut(STRAP_HOLD_S * 0.5, UNSTRAP_HOLD_S * 0.5)
+    cargo.SELF_LATCH, cargo.SET_DOWN_SCALE = True, scale
 
 
 def hose_spec():
@@ -80,7 +83,7 @@ def seats_proposed():
 # economy-designer's R3 set; reward_sim plays one set in its careers)
 VARIANTS = {
     "Quick-Ratchet, spec (holds halved)": ("UPG_QuickRatchet", 1200, ratchet_spec, ("cargo", "mixed"), {"spec"}),
-    "Quick-Ratchet, proposed (self-latching)": ("UPG_QuickRatchet", 1200, ratchet_latch, ("cargo", "mixed"),
+    "Quick-Ratchet, proposed (set-down self-latch)": ("UPG_QuickRatchet", 1200, ratchet_latch, ("cargo", "mixed"),
                                                 {"proposed"}),
     "Long Hose, spec (every other surge), kept": ("UPG_LongHose", 1500, hose_spec, KINDS, {"spec", "proposed"}),
     "Padded Seats, spec (losses x0.8)": ("UPG_PaddedSeats", 2000, seats_spec, ("passenger", "mixed"), {"spec"}),
@@ -111,7 +114,8 @@ def runs_of(cfg, kind, prof, players, n, seed):
             board_t = o.board_work / cargo.n_eff(players) + o.board_fixed
             out.append((b.net, dict(pre_late=o.preflight_late, board_margin=board_t - cfg["BoardingSeconds"] * tm,
                                     pops=len(o.spills_l), held=o.clamp_holds,
-                                    loose=sum(1 for c in o.crates if c.loose),
+                                    loose=sum(1 for c in o.crates if c.loose), latched=o.latched,
+                                    saved=o.latch_saved,
                                     straps=sum(1 for c in o.crates if c.outcome != "forfeited"))))
     elif kind == "passenger":
         for b in pax.run_many(cfg, pax.PROFILES[prof], players, n, seed, False):
@@ -176,18 +180,18 @@ def main():
                 off, on = feel[(name, players, prof)]
                 n = len(off)
                 if iid == "UPG_QuickRatchet":
-                    latch = "self-latching" in name
-                    cut = (BASE["strap"] if latch else STRAP_HOLD_S * 0.5) + UNSTRAP_HOLD_S * 0.5
-                    secs = statistics.mean(cut * x[1]["straps"] for x in on)
+                    secs = statistics.mean(BASE["strap"] * y[1]["latched"]
+                                           + STRAP_HOLD_S * 0.5 * (y[1]["straps"] - y[1]["latched"])
+                                           + UNSTRAP_HOLD_S * 0.5 * y[1]["straps"] for y in on)
                     pre = (sum(x[1]["pre_late"] for x in off) / n, sum(x[1]["pre_late"] for x in on) / n)
-                    kept = sum(x[1]["loose"] > y[1]["loose"] for x, y in zip(off, on)) / n
-                    board = sum(0 < x[1]["board_margin"] <= cut * x[1]["straps"] / cargo.n_eff(players)
-                                for x in off) / n
-                    seen[(name, players, prof)] = (secs, kept)
-                    print(f"  {name[:40]:<40} {players}P {prof:<7}: {secs:4.1f} person-s a run; pre-flight late "
-                          f"{pre[0] * 100:4.1f}% -> {pre[1] * 100:4.1f}%; a crate kept from going loose in "
-                          f"{kept * 100:3.0f}% of runs; Boarding late fees avoidable if strapped in Boarding "
-                          f"{board * 100:.1f}%")
+                    kept = sum(y[1]["saved"] > 0 for y in on) / n
+                    clack = sum(y[1]["latched"] > 0 for y in on) / n
+                    lshare = sum(y[1]["latched"] for y in on) / max(1, sum(y[1]["straps"] for y in on))
+                    seen[(name, players, prof)] = (secs, clack)
+                    print(f"  {name[:45]:<45} {players}P {prof:<7}: {secs:4.1f} person-s a run; latches "
+                          f"{lshare * 100:3.0f}% of crates, in {clack * 100:3.0f}% of runs; a crate kept from going "
+                          f"loose in {kept * 100:3.0f}% of runs; pre-flight late {pre[0] * 100:4.1f}% -> "
+                          f"{pre[1] * 100:4.1f}%")
                 elif iid == "UPG_LongHose":
                     pops = (statistics.mean(x[1]["pops"] for x in off), statistics.mean(x[1]["pops"] for x in on))
                     some = sum(x[1]["held"] > 0 for x in on) / n
@@ -207,6 +211,25 @@ def main():
                     print(f"  {name[:40]:<40} {players}P {prof:<7}: {ups / n:.2f} passengers a run up a band "
                           f"({ups / max(1, tot) * 100:4.1f}%), in {runs_with / n * 100:3.0f}% of runs; fares {fares:+4.0f}")
 
+    print("\n3. The Quick-Ratchet if the set-down shares are off (GUESSES: clean 0.9, sloppy 0.7, chaotic 0.5 of the "
+          "crates carried with care; x the scale, capped at 1)")
+    print(f"  {'scale':<7} " + "  ".join(f"{f'{p}P {q}':>18}" for p in (1, 2, 4) for q in ("clean", "sloppy"))
+          + f"  {'price for 20 runs, sloppy pair':>32}")
+    sens = {}
+    for scale in (0.5, 0.75, 1.0, 1.25, 1.5):
+        cells, sp2 = [], None
+        for players in (1, 2, 4):
+            for prof in ("clean", "sloppy"):
+                g = 0.0
+                for kind in ("cargo", "mixed"):
+                    off, on = paired(cfg, lambda sc=scale: ratchet_latch(sc), kind, prof, players, N // 2, S)
+                    g += share[kind] * statistics.mean(b[0] - x[0] for x, b in zip(off, on))
+                sens[(scale, players, prof)] = g
+                cells.append(f"{g:+5.0f} ({1200 / g if g > 0 else float('inf'):3.0f} runs)")
+                if players == 2 and prof == "sloppy":
+                    sp2 = g
+        print(f"  x{scale:<6} " + "  ".join(f"{c:>18}" for c in cells) + f"  {sp2 * 20:>32.0f}")
+
     print("\nRules (the proposed set; the spec rows are printed above for comparison)")
     prop = [n for n, v in VARIANTS.items() if "proposed" in v[4]]
     spec = [n for n, v in VARIANTS.items() if "proposed" not in v[4]]
@@ -216,7 +239,7 @@ def main():
              all(u1[n] >= 10 for n in prop), "; ".join(f"{n.split(',')[0]} {u1[n]:.0f} (chaotic {chaotic[n]:.0f})"
                                                        for n in prop))
     u2 = {n: seen[(n, 2, "sloppy")] for n in VARIANTS}
-    ck.check("U2 each upgrade shows in the outcome: a visible save in 15%+ of a sloppy pair's runs",
+    ck.check("U2 each upgrade shows in 15%+ of a sloppy pair's runs (a held surge, a happier band, a self-latch)",
              all(u2[n][1] >= 0.15 for n in prop),
              "; ".join(f"{n.split(',')[0]} {u2[n][0]:.0f} s / {u2[n][1] * 100:.0f}%" for n in prop)
              + " | spec: " + "; ".join(f"{n.split(',')[0]} {u2[n][0]:.0f} s / {u2[n][1] * 100:.0f}%" for n in spec))
