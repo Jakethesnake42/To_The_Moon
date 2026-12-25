@@ -36,6 +36,8 @@ void UCrewVitalsRecords::NoteMissionStart(double Now)
 	LeftWhileDown.Reset();
 	CrewSeen.Reset();
 	bLoneCrewPolicyUsed = false;
+	LastLeaverKey.Reset();
+	LastLeaverName.Reset();
 }
 
 bool UCrewVitalsRecords::IsDeadThisMission(const FString& NetId, const FString& Name) const
@@ -45,18 +47,26 @@ bool UCrewVitalsRecords::IsDeadThisMission(const FString& NetId, const FString& 
 
 int32 UCrewVitalsRecords::FindStillDead(const FString& NetId, const FString& Name) const
 {
-	for (int32 Index = Deaths.Num() - 1; Index >= 0; --Index)
+	// The id first; [Claude, 25 Dec 2026] (review V3): then the name whenever the id misses (a rejoin can come back with
+	// another id, e.g. a PIE client or the NULL subsystem). A name collision is an accepted risk on a listen server.
+	if (!NetId.IsEmpty())
 	{
-		const FCrewDeathRecord& Record = Deaths[Index];
-		if (!Record.IsStillDead())
+		for (int32 Index = Deaths.Num() - 1; Index >= 0; --Index)
 		{
-			continue;
+			if (Deaths[Index].IsStillDead() && Deaths[Index].NetId == NetId)
+			{
+				return Index;
+			}
 		}
-		const bool bIdMatch = !NetId.IsEmpty() && !Record.NetId.IsEmpty() && Record.NetId == NetId;
-		const bool bNameMatch = (NetId.IsEmpty() || Record.NetId.IsEmpty()) && !Name.IsEmpty() && Record.Name == Name;
-		if (bIdMatch || bNameMatch)
+	}
+	if (!Name.IsEmpty())
+	{
+		for (int32 Index = Deaths.Num() - 1; Index >= 0; --Index)
 		{
-			return Index;
+			if (Deaths[Index].IsStillDead() && Deaths[Index].Name == Name)
+			{
+				return Index;
+			}
 		}
 	}
 	return INDEX_NONE;
@@ -138,8 +148,27 @@ void UCrewVitalsRecords::BuildResultsLines(FString& OutCrewLine, TArray<FString>
 			DeadKeys.AddUnique(Record.NetId.IsEmpty() ? Record.Name : Record.NetId);
 		}
 	}
-	const int32 Crew = FMath::Max(CrewSeen.Num(), DeadKeys.Num());
-	OutCrewLine = FString::Printf(TEXT("Crew: %d of %d reported for duty"), FMath::Max(0, Crew - DeadKeys.Num()), Crew);
+	// The last one out (the leave that started the all-dead end) did not report for duty either
+	const bool bLeaverExtra = !LastLeaverName.IsEmpty() && !DeadKeys.Contains(LastLeaverKey);
+	if (!LastLeaverName.IsEmpty())
+	{
+		OutDeathLines.Add(BuildLastLeaverLine(LastLeaverName));
+	}
+	const int32 Missing = DeadKeys.Num() + (bLeaverExtra ? 1 : 0);
+	const int32 Crew = FMath::Max(CrewSeen.Num(), Missing);
+	OutCrewLine = FString::Printf(TEXT("Crew: %d of %d reported for duty"), FMath::Max(0, Crew - Missing), Crew);
+}
+
+void UCrewVitalsRecords::NoteLastLeaver(const FString& NetIdOrName, const FString& Name)
+{
+	LastLeaverKey = NetIdOrName;
+	LastLeaverName = Name.IsEmpty() ? NetIdOrName : Name;
+	NoteCrewMember(NetIdOrName);
+}
+
+FString UCrewVitalsRecords::BuildLastLeaverLine(const FString& Name)
+{
+	return FString::Printf(TEXT("%s: the last one out didn't turn off the lights."), *Name);
 }
 
 int32 UCrewVitalsRecords::AddDeath(const FCrewDeathRecord& Record)

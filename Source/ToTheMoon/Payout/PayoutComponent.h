@@ -46,6 +46,10 @@ public:
 	/** Finds the payout on the world's game state. Works on server and clients. */
 	static UPayoutComponent* Get(const UObject* WorldContextObject);
 
+	/** Server (stage 17 V3): a late change the delegates do not cover (the all-dead end reached during Payout): rebuild
+	 *  next tick while in Payout. bRefreshCrewLines: take the CREW row from the death records again. */
+	void ServerRebuildSummary(const TCHAR* Why, bool bRefreshCrewLines = false);
+
 	// ---- Any side ----
 
 	UFUNCTION(BlueprintPure, Category = "Payout")
@@ -137,6 +141,9 @@ protected:
 	float SourceWaitSeconds = 1.0f;
 
 private:
+
+	/** Server: the next BuildSummary takes the CREW row again (ServerRebuildSummary). */
+	bool bRefreshCrewLinesNext = false;
 
 	// Server: event handlers
 	UFUNCTION()

@@ -1359,6 +1359,12 @@ void UCrewVitalsComponent::ServerApplyLoneCrewPolicy(const TCHAR* Why)
 	{
 		Records->SetLoneCrewPolicy(DeathRecordIndex);
 	}
+	// [Claude, 25 Dec 2026] (review V3): died adrift: the tug brings them in first, with its normal tow fee (no free tow,
+	// and never a rescue or its bonus: back inside through the tug pickup, not by walking in)
+	if (UOutsideStateComponent* Outside = UOutsideStateComponent::Get(Character); Outside && Outside->IsAdrift())
+	{
+		Outside->ServerCallTug(TEXT("Gibby's Lone Crew Policy"), true);
+	}
 	// No suit (the policy's uniform respawn): it goes back to its locker
 	if (UEvaSuitComponent* Suit = UEvaSuitComponent::Get(Character); Suit && Suit->IsSuited())
 	{

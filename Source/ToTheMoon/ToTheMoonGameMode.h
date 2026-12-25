@@ -29,6 +29,9 @@ public:
 	/** Stage 17 V3.6: a player on this mission's dead list spectates at once with no pawn; everyone else as usual. */
 	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
 
+	/** Stage 17 V3: spectators and the dead list never restart through ServerRestartPlayer (UCrewLossSubsystem). */
+	virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
+
 	/** Server: starts a mission of this run type with its template (or the built-in fallback). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
 	bool StartMission(EMissionRunType RunType);
@@ -81,8 +84,9 @@ private:
 	 *  already elapsed. Once loading has started the timer stays as it is. */
 	void RescaleBoardingTimerForCrew();
 
-	/** Server, the tick after a leave: stage 17 V3.8's last-leaver check (UCrewLossSubsystem::ServerNoteLeave). */
-	void NoteCrewLeaveNextTick();
+	/** Server, the tick after a leave: the last living crew member leaving starts the all-dead end
+	 *  (UCrewLossSubsystem::ServerNoteLeave). */
+	void NoteCrewLeaveNextTick(FString LeaverKey, FString LeaverName);
 	FTimerHandle AutoStartTimer;
 	double AutoStartBeganTime = 0.0;
 	static constexpr double AutoStartTimeoutSeconds = 10.0;

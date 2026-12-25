@@ -26,6 +26,7 @@
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "Misc/ScopeExit.h"
 
 DEFINE_LOG_CATEGORY(LogPayout);
 
@@ -570,6 +571,17 @@ void UPayoutComponent::FinaliseRun()
 // ---------------------------------------------------------------------------------------------------------------
 // Server: the summary
 
+void UPayoutComponent::ServerRebuildSummary(const TCHAR* Why, bool bRefreshCrewLines)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	bRefreshCrewLinesNext |= bRefreshCrewLines;
+	UE_LOG(LogPayout, Log, TEXT("Payout: rebuild asked (%s)."), Why ? Why : TEXT(""));
+	HandleSourceChanged();
+}
+
 void UPayoutComponent::BuildSummary()
 {
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
@@ -577,6 +589,7 @@ void UPayoutComponent::BuildSummary()
 	{
 		return;
 	}
+	ON_SCOPE_EXIT { bRefreshCrewLinesNext = false; };
 
 	const UMissionTemplate* FoundTemplate = FindCurrentTemplate();
 	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(FoundTemplate);
@@ -605,6 +618,14 @@ void UPayoutComponent::BuildSummary()
 		Summary.HostName = RunSummary.HostName;
 		Summary.CrewLine = RunSummary.CrewLine;
 		Summary.CrewDeathLines = RunSummary.CrewDeathLines;
+		// Stage 17 V3 (review): the all-dead end reached during Payout (a last leaver) takes the CREW row once more
+		if (bRefreshCrewLinesNext)
+		{
+			if (const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+			{
+				Records->BuildResultsLines(Summary.CrewLine, Summary.CrewDeathLines);
+			}
+		}
 	}
 	else
 	{

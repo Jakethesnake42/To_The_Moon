@@ -195,9 +195,11 @@ included):
   `Docs/Gotchas.md`). Gopher Recovery Tug #7 tows the ship home (the existing hull-0 `bTowed` path: TOWED stamp and its
   tow fee), cargo still aboard is delivered Late and Damaged as it stands, passengers aboard are delivered Furious, and
   the results get a red **TOTAL LOSS** stamp (V4) and a "Crew: 0 of 3 reported for duty" line.
-- This never happens because a player *left*. If the last living player leaves and only dead players are connected,
-  the dead respawn alive in the crew quarters ("HR found your paperwork.") and the mission goes on; the deaths stay on
-  the bill [Claude, 24 Dec 2026].
+- ~~This never happens because a player *left*: the dead respawn ("HR found your paperwork.")~~ [Claude, 24 Dec 2026],
+  replaced [Claude, 25 Dec 2026]: quitting and rejoining must never dodge TOTAL LOSS. If the last living player leaves
+  while dead players are still connected, before Payout, that is the all-dead end too, the same as a death (TOTAL LOSS,
+  towed if in flight), with the leaver's line "Kit: the last one out didn't turn off the lights." "HR found your
+  paperwork." is now only the `MissionStart` notice when the dead come back.
 
 ## Money and the results (V4) [Claude, 19 Dec 2026, PLACEHOLDERS for economy-designer]
 
@@ -436,7 +438,7 @@ and outside (tow, crank, tug). The ring auto-catch, the drag and the pilot tag a
 | **BlackedOut** | Air or Warmth reaches 0 during a server step, the person is Fine or Low, drains are on, not woozy | Wakes (V2.3) or dies (V2.5) |
 | **Waking** (a sub-phase of Fine/Low, not a new enum value) | The wake rule fires | 2 s later: control comes back, woozy starts |
 | **Woozy** (sub-phase) | 2 s after waking | 3 s later |
-| **Dead** | The blackout clock runs out, or Health reaches 0 from any state | Only `MissionStart` (and V3's last-leaver rule) |
+| **Dead** | The blackout clock runs out, or Health reaches 0 from any state | Only `MissionStart` (or a debug Revive) |
 
 - **The blackout clock:** 15 s (`BlackoutSeconds`). It counts down on the server in real time, **except while a rescue
   is in progress** (V2.4), when it stops. The total stopped time in one blackout is capped at 30 s
@@ -938,7 +940,7 @@ count **connected crew who are alive** (have a pawn and are not Dead; blacked ou
 | --- | --- | --- |
 | **All-dead end** | A **death** leaves 0 alive and the mission is running and before Payout | The end below |
 | **Solo near-death** (default, see open question 4) | The mission has exactly one connected crew member and they die for the first time this mission | Gibby's Lone Crew Policy, below. A second solo death is the all-dead end. |
-| **Last leaver** | A **leave** leaves 0 alive while at least one dead player is connected, before Payout | The dead respawn alive in the crew quarters (V3.9 respawn), full vitals: notice `[Ship] HR found your paperwork. Back to work.` The death records stay (V4 still bills them); `bIsDead` clears. |
+| **Last leaver** [Claude, 25 Dec 2026, replaces the respawn] | A **leave** leaves 0 alive while at least one dead player is connected, before Payout | The all-dead end below, the same as a death (TOTAL LOSS, towed if in flight). The results add "Kit: the last one out didn't turn off the lights." and the leaver does not count as reporting for duty. A rejoin during the end or its Payout spectates until `MissionStart`. |
 | Nobody connected | A leave leaves no one | Nothing (the session ends as today) |
 | Payout or later | Any | Nothing: no deaths happen then (drains are off; Health hits are not built) |
 
@@ -1067,8 +1069,8 @@ Inside the V2 `OnMissionStarting` handler (before the airlock's set-downs), for 
 **3 players (listen server + 2 clients)**
 - [ ] Two die: the survivor finishes the run; the dead cycle the survivor and the ship cameras only (not each other).
 - [ ] The survivor blacks out: the dead see `BLACKED OUT 0:09` on the watching line; the survivor dies: the all-dead end.
-- [ ] Client A dead, client B (the only living client) leaves while the host is dead: the last-leaver rule respawns the
-  host and A alive ("HR found your paperwork"), the run goes on, the deaths are still in the results.
+- [ ] Client A dead, client B (the only living client) leaves while the host is dead: the all-dead end (CREW LOST card,
+  TOTAL LOSS, towed if in flight), B's "last one out" line in the results; B rejoins as a spectator.
 - [ ] A new player joins while two are dead: alive in the crew quarters, added to the dead players' watch lists.
 - [ ] `MissionStart` with one body carried, one body outside and one dead player whose body fell out of the world:
   all three alive in the crew quarters, nobody inside anyone.
@@ -1100,7 +1102,7 @@ Inside the V2 `OnMissionStarting` handler (before the airlock's set-downs), for 
   recover, and nothing has to re-possess. Its PA line is a notice (`[Gibby] ...`) until the PA has a server path.
 - [Claude, 25 Dec 2026] The CREW row reads `Crew: X of N reported for duty` in both cases (the spec had `Crew 2/3` for
   the normal run). N is everyone seen this mission (MissionStart, a join, a death); X leaves out the dead list. A debug
-  Revive or the last-leaver rule takes a player off the dead list, and their line then ends "Revived.".
+  Revive takes a player off the dead list, and their line then ends "Revived.".
 - Stand-in money: `bCrewLost` sets no contract pay and refunds fares (as the refused berth). Before the unload in flight,
   everything aboard is returned to sender (`UDockingControlComponent::ServerBillReturnedToSender`, extracted from
   `FinishRefusal`), even when towed, plus the tow line. A crew loss is always SEE ME.
@@ -1110,6 +1112,31 @@ Inside the V2 `OnMissionStarting` handler (before the airlock's set-downs), for 
 - Headless: `ttm.VitalsTest` V3 cases. The solo first death triggers the Lone Crew Policy. The second death in Cruise
   gives spectating, CREW LOST, TOWED and Payout. The results line is checked, then MissionStart, with the body back in
   first person, the ship at the home dock and the nav Parked.
+
+**Review fixes (gameplay-coder, 25 Dec 2026):**
+- [Claude, 25 Dec 2026] Last leaver: the respawn is gone (see V3.8). `UCrewLossSubsystem::ServerNoteLeave(Key, Name)`
+  (the game mode takes the key and name at `Logout`, runs it the next tick) starts the same 3 s wait as a death; the
+  records keep the leaver (`NoteLastLeaver`) for the results line and the crew count. Death and leave in one frame both
+  start that one wait, in either order.
+- Pending steps are never dropped before they run (no reset on a leave). A debug Revive of someone still in their dead
+  body (the 2 s delay, or a pending Lone Crew Policy) resets that body (`ServerRepossessBody(PC, PC->GetPawn())`) and
+  drops only their own pending step. `MissionStart` does the same for anyone still in a dead body. The all-dead end
+  turns a pending Lone Crew Policy into spectating.
+- The 3 s wait recounts at its end: anyone alive again (a debug Revive) cancels the end.
+- Berth refusal and crew loss bill returned-to-sender once: `FinishRefusal` does nothing once the run has left Arrival
+  (the crew-lost end has jumped and billed). If the refusal reaches Payout first, the crew-lost end still marks TOTAL
+  LOSS (no second jump, tow or bill) and asks `UPayoutComponent::ServerRebuildSummary(Why, true)`, which also takes the
+  CREW row again. The card still shows for 3 s.
+- `AToTheMoonGameMode::PlayerCanRestart` refuses a spectator, anyone on the dead list, and anyone who joined during the
+  end; spectating clears `bPlayerIsWaiting`. `MissionStart` and a debug Revive call `RestartPlayer` directly.
+- The dead-list lookup tries the net id, then the name whenever the id misses (name collisions accepted on a listen
+  server).
+- [Claude, 25 Dec 2026] A Lone Crew Policy death while adrift calls the tug at once first (`ServerCallTug(.., true)`):
+  the normal crew tow fee, never a rescue or its bonus.
+- Headless additions in `ttm.VitalsTest`: revive inside the spectate delay (back in the own body, off the dead list),
+  the wait's recount cancels the end, the last-leaver start (with the death's wait dropped first) and its results line
+  (`Crew: 0 of 2`), `PlayerCanRestart` false for a spectator, the name fallback, a join during the end's Payout
+  spectates. Not covered headless (needs 2 players or a dock): the refusal plus crew-lost single bill, a real leave.
 
 ### V3 playtest checklist (reviewer-qa, 25 Dec 2026)
 
@@ -1233,7 +1260,9 @@ replayed for a late joiner; art-director review against `Docs/ArtStyle.md`.
     berth-refusal rules until V4.
 33. V3: solo gets Gibby's Lone Crew Policy by default (the first solo death respawns you at 25/25/50; the second ends
     the run). Flagged for Jake (open question 4).
-34. V3: the last leaver rule respawns the connected dead and keeps their deaths on the bill.
+34. V3: ~~the last leaver rule respawns the connected dead and keeps their deaths on the bill.~~ Replaced [Claude, 25 Dec
+    2026]: the last living player leaving with dead crew connected is the all-dead end ("the last one out didn't turn
+    off the lights"); a rejoin during it spectates.
 
 ## Open questions for Jake
 

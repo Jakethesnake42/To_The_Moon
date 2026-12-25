@@ -196,7 +196,8 @@ public:
  *  - A death: after SpectateDelaySeconds the player becomes a spectator, or (solo, once per mission) Gibby's Lone Crew
  *    Policy puts them back up in the crew quarters; a death that leaves nobody alive starts the all-dead end after
  *    CrewLostDelaySeconds (bCrewLost, the tow in flight, JumpToPhase(Payout)).
- *  - A leave: the last-leaver rule (nobody alive, a dead player still here: the dead are respawned).
+ *  - A leave: the last living crew member leaving with dead crew still here is the all-dead end too (a rejoin during
+ *    it, or its Payout, spectates until MissionStart).
  *  - A join: on the dead list, straight to spectating with no pawn (AToTheMoonGameMode::HandleStartingNewPlayer).
  *  - MissionStart (OnMissionStarting): every dead controller back in its own body, or RestartPlayer; bodies of players
  *    who are gone are destroyed.
@@ -224,7 +225,7 @@ public:
 	/** Right after a dead player's controller let go of the body (spectating starts). */
 	FTTMCrewPossessionChanged OnCrewUnpossessed;
 
-	/** Right after a controller took its body back (MissionStart, a debug Revive, the last-leaver rule). */
+	/** Right after a controller took its body back (MissionStart, a debug Revive). */
 	FTTMCrewPossessionChanged OnCrewRepossessed;
 
 	// ---- Server ----
@@ -232,8 +233,17 @@ public:
 	/** UCrewVitalsComponent::ServerDie, after the record. */
 	void ServerNoteDeath(UCrewVitalsComponent* Vitals);
 
-	/** AToTheMoonGameMode::Logout, the tick after (the leaver is gone from the controller list). */
-	void ServerNoteLeave();
+	/** AToTheMoonGameMode::Logout, the tick after (the leaver is gone from the controller list). The last living crew member
+	 *  leaving with dead crew still here starts the all-dead end, as a death does. */
+	void ServerNoteLeave(const FString& LeaverKey, const FString& LeaverName);
+
+	/** Server: this player may not be (re)started now: spectating, on the dead list, or joined during the all-dead end
+	 *  (AToTheMoonGameMode::PlayerCanRestart). */
+	bool IsBarredFromRestart(const APlayerController* PC) const;
+
+	/** Tests: drop a pending all-dead wait (to start it another way). */
+	void TestCancelCrewLostWait() { CrewLostDueTime = -1.0; }
+	bool IsCrewLostWaitPending() const { return CrewLostDueTime >= 0.0; }
 
 	/** AToTheMoonGameMode::HandleStartingNewPlayer: true when the player is on the dead list and now spectates with no
 	 *  pawn (the caller must not spawn one). */
@@ -243,7 +253,7 @@ public:
 	void ServerRepossessBody(APlayerController* PC, APawn* Body, const TCHAR* Why);
 
 	/** The all-dead end now (the debug CrewLostNow skips the delay and the check). False if not allowed now. */
-	bool ServerBeginCrewLost(const TCHAR* Why);
+	bool ServerBeginCrewLost(const TCHAR* Why, bool bFromWait = false);
 
 	/** Connected crew who are alive (a pawn and not Dead; blacked out counts). OutDeadConnected: connected and dead. */
 	int32 CountAliveCrew(int32* OutDeadConnected = nullptr, int32* OutConnected = nullptr) const;
@@ -279,6 +289,7 @@ private:
 	void ServerBeginSpectatingNow(APlayerController* PC, APawn* Body, bool bAnnounce, ECrewDeathCause Cause);
 	void ServerApplyLoneCrewPolicy(APlayerController* PC, APawn* Body);
 	void CheckAllDeadAfterDeath(const FCrewVitalsTuning& Tuning);
+	void StartCrewLostWait(const FCrewVitalsTuning& Tuning);
 	void HandleMissionStarting();
 	void TryBindMission();
 	double GetServerNow() const;

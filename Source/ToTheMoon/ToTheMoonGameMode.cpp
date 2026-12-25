@@ -58,21 +58,41 @@ void AToTheMoonGameMode::PostLogin(APlayerController* NewPlayer)
 
 void AToTheMoonGameMode::Logout(AController* Exiting)
 {
+	// Who left, taken now: the player state is gone by the next tick
+	FString LeaverKey;
+	FString LeaverName;
+	if (Exiting && Exiting->PlayerState)
+	{
+		LeaverKey = UCrewLossSubsystem::GetPlayerKey(Exiting->PlayerState);
+		LeaverName = Exiting->PlayerState->GetPlayerName();
+	}
 	Super::Logout(Exiting);
 	// The leaving player's state leaves the player array after Logout: count next tick (no world during teardown)
 	if (GetWorld())
 	{
 		GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::RescaleBoardingTimerForCrew);
-		GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::NoteCrewLeaveNextTick);
+		GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &AToTheMoonGameMode::NoteCrewLeaveNextTick,
+			LeaverKey, LeaverName));
 	}
 }
 
-void AToTheMoonGameMode::NoteCrewLeaveNextTick()
+void AToTheMoonGameMode::NoteCrewLeaveNextTick(FString LeaverKey, FString LeaverName)
 {
 	if (UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(this))
 	{
-		Loss->ServerNoteLeave();
+		Loss->ServerNoteLeave(LeaverKey, LeaverName);
 	}
+}
+
+bool AToTheMoonGameMode::PlayerCanRestart_Implementation(APlayerController* Player)
+{
+	// Stage 17 V3 (review): a spectator or anyone on the dead list stays dead until MissionStart (no ServerRestartPlayer
+	// from a rejoined client). MissionStart and a debug Revive call RestartPlayer directly, past this check.
+	if (const UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(this); Loss && Loss->IsBarredFromRestart(Player))
+	{
+		return false;
+	}
+	return Super::PlayerCanRestart_Implementation(Player);
 }
 
 void AToTheMoonGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)

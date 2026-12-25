@@ -164,7 +164,8 @@ namespace TTMVitalsTestLocal
 			}
 			APlayerController* PC = W->GetFirstPlayerController();
 			ACharacter* Character = PC ? Cast<ACharacter>(PC->GetPawn()) : nullptr;
-			if (W->GetTimeSeconds() < 5.0 || !Character)
+			// Once the V3 steps run the host may spectate with no pawn (the all-dead end): only the start needs one
+			if (V3Step < 0 && (W->GetTimeSeconds() < 5.0 || !Character))
 			{
 				if (W->GetTimeSeconds() > 60.0)
 				{
@@ -259,10 +260,29 @@ namespace TTMVitalsTestLocal
 			}
 			if (Step == 2)
 			{
-				// Second solo death: the all-dead end, mid-flight
+				// Review V3 (blocker, recount): dead and still in the body (inside the spectate delay), the all-dead wait running:
+				// a debug Revive resets that body, and the end of the wait recounts and cancels
+				Vitals->ServerApplyHit(1000.0f, FName(TEXT("Debug")));
+				Check(Vitals->GetVitalState() == EVitalState::Dead && PC->GetPawn() == V3Body.Get() && Loss->IsCrewLostWaitPending(),
+					FString::Printf(TEXT("V3: solo death 2: in the body, the all-dead wait running (%s)"), *Loss->Describe()));
+				Check(Loss->ServerReviveSpectator(PC, TEXT("test revive in the delay")), TEXT("V3: revive inside the spectate delay"));
+				Check(PC->GetPawn() == V3Body.Get() && Vitals->GetVitalState() == EVitalState::Fine && !Spectate->IsSpectating() && !PS->IsCrewDead()
+					&& !Records->IsDeadThisMission(Records->GetDeaths().Last().NetId, Records->GetDeaths().Last().Name),
+					FString::Printf(TEXT("V3: revive inside the delay: back up in the own body, off the dead list (%s)"), *Vitals->DescribeForDebug()));
+				Loss->TestFlushPending();
+				Check(!Director->IsCrewLost() && Director->GetCurrentPhase() == EMissionPhase::Cruise && !Loss->IsCrewLostWaitPending() && !Spectate->IsSpectating(),
+					FString::Printf(TEXT("V3: the wait's end recounts: someone is alive, no CREW LOST (phase %s)"),
+						*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString()));
+
+				// Third solo death, then the last living crew member "leaves" (review V3 item 4): the all-dead end, mid-flight.
+				// The death's own wait is dropped first, so the leave has to start it.
 				Vitals->ServerApplyHit(1000.0f, FName(TEXT("Debug")));
 				Check(Vitals->GetVitalState() == EVitalState::Dead && Loss->Describe().Contains(TEXT("crew lost in")),
-					FString::Printf(TEXT("V3: solo death 2: the all-dead end pending (%s)"), *Loss->Describe()));
+					FString::Printf(TEXT("V3: solo death 3: the all-dead end pending (%s)"), *Loss->Describe()));
+				Loss->TestCancelCrewLostWait();
+				Loss->ServerNoteLeave(TEXT("TestLeaverKey"), TEXT("Kit"));
+				Check(Loss->IsCrewLostWaitPending() && Records->GetLastLeaverName() == TEXT("Kit"),
+					FString::Printf(TEXT("V3: the last living leaver starts the all-dead wait (%s)"), *Loss->Describe()));
 				Loss->TestFlushPending();
 				TArray<AActor*> List;
 				Spectate->BuildWatchList(List);
@@ -276,6 +296,8 @@ namespace TTMVitalsTestLocal
 				Spectate->ServerStepWatch(-1);
 				Check(Spectate->GetWatchTarget() == Before, TEXT("V3: step back returns"));
 				Check(!Spectate->ServerDoHecklePing(), TEXT("V3: no heckle ping without a crewmate to watch"));
+				// Review V3 item 3: no ServerRestartPlayer out of spectating
+				Check(!GameMode->PlayerCanRestart(PC) && !PC->bPlayerIsWaiting, TEXT("V3: a spectator cannot restart (PlayerCanRestart false, not waiting)"));
 				Check(Director->IsCrewLost() && Director->GetCurrentPhase() == EMissionPhase::Payout
 					&& Director->GetPhaseState().CrewLostWhere == static_cast<uint8>(ECrewLostWhere::Towed) && Damage && Damage->IsTowed(),
 					FString::Printf(TEXT("V3: CREW LOST in flight: Payout, towed (phase %s, where %d)"),
@@ -291,12 +313,21 @@ namespace TTMVitalsTestLocal
 				Records->BuildResultsLines(CrewLine, DeathLines);
 				Check(Summary && Summary->bBuilt && Summary->bCrewLost && Summary->bTowed && Summary->Rating == ECrewRating::SeeMe,
 					TEXT("V3: results: built, TOTAL LOSS, TOWED, SEE ME"));
-				Check(Summary && Summary->CrewLine == TEXT("Crew: 0 of 1 reported for duty") && Summary->CrewDeathLines.Num() == 2
-					&& Summary->CrewDeathLines[0].Contains(TEXT("Lone Crew Policy")) && Summary->CrewDeathLines[1].Contains(TEXT("deleted by management"))
-					&& Summary->CrewDeathLines[1].Contains(TEXT("Body")),
+				// Deaths: the Lone Crew Policy one, the revived one, the last one; then the last leaver's line
+				Check(Summary && Summary->CrewLine == TEXT("Crew: 0 of 2 reported for duty") && Summary->CrewDeathLines.Num() == 4
+					&& Summary->CrewDeathLines[0].Contains(TEXT("Lone Crew Policy")) && Summary->CrewDeathLines[2].Contains(TEXT("deleted by management"))
+					&& Summary->CrewDeathLines[2].Contains(TEXT("Body"))
+					&& Summary->CrewDeathLines[3] == TEXT("Kit: the last one out didn't turn off the lights."),
 					FString::Printf(TEXT("V3: CREW row \"%s\" | %s"), Summary ? *Summary->CrewLine : TEXT(""),
 						Summary ? *FString::Join(Summary->CrewDeathLines, TEXT(" | ")) : TEXT("")));
 				Check(Summary && Summary->CrewLine == CrewLine && Summary->CrewDeathLines == DeathLines, TEXT("V3: the CREW row builds the same text again"));
+				// Review V3 nit: the name whenever the id misses (a rejoin with another id)
+				const FCrewDeathRecord& LastDeath = Records->GetDeaths().Last();
+				Check(Records->IsDeadThisMission(TEXT("some-other-net-id"), LastDeath.Name) && !Records->IsDeadThisMission(TEXT("some-other-net-id"), TEXT("Nobody Here")),
+					FString::Printf(TEXT("V3: dead-list lookup falls back to the name (%s)"), *LastDeath.Name));
+				// Review V3 item 4: a join during the all-dead end's Payout spectates (the host stands in for the joiner)
+				Check(Loss->ServerHandleJoin(PC) && !PC->GetPawn() && Spectate->IsSpectating() && !GameMode->PlayerCanRestart(PC),
+					TEXT("V3: a join during the all-dead end's Payout spectates"));
 				FCrewDeathRecord Nap;
 				Nap.Name = TEXT("Zib");
 				Nap.bLeftWhileDown = true;

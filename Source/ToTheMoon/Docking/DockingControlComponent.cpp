@@ -898,6 +898,14 @@ void UDockingControlComponent::FinishRefusal()
 	{
 		return;
 	}
+	// Stage 17 V3 (review): something else left Arrival during the 6 s (the all-dead end jumps to Payout and bills
+	// returned-to-sender itself): no second bill, no second jump
+	if (!IsInArrival())
+	{
+		UE_LOG(LogDocking, Log, TEXT("Docking: the refusal ended after the run left Arrival (%s): nothing more to bill."),
+			*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString());
+		return;
+	}
 
 	// Everything aboard is returned to sender with its existing fine (economy-designer, rule D5b). Crates: the skipped
 	// unload freezes the receipt with every crate Undelivered (UCargoDeliveryComponent). Bags and passengers: here.

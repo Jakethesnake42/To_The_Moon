@@ -42,15 +42,14 @@ public:
 
 	// ---- Stage 17 V3 (Docs/Vitals_Plan.md V3.5, V3.6, V3.8) ----
 
-	/** Server, V3.5: is this player on the dead list (a death this mission, not brought back)? NetId first; with no id on
-	 *  either side, the name. */
+	/** Server, V3.5: is this player on the dead list (a death this mission, not brought back)? NetId first, then the name
+	 *  whenever the id misses. */
 	bool IsDeadThisMission(const FString& NetId, const FString& Name) const;
 
 	/** Server: the record index of this player's last death still on the dead list, or INDEX_NONE. */
 	int32 FindStillDead(const FString& NetId, const FString& Name) const;
 
-	/** Server: the record at Index is off the dead list (a debug Revive, a re-possess at MissionStart, the last-leaver
-	 *  rule). The record stays for the results. */
+	/** Server: the record at Index is off the dead list (a debug Revive, a re-possess at MissionStart). The record stays for the results. */
 	void SetRevived(int32 Index);
 	void SetLoneCrewPolicy(int32 Index);
 
@@ -67,6 +66,12 @@ public:
 	 *  recovered."). */
 	void BuildResultsLines(FString& OutCrewLine, TArray<FString>& OutDeathLines) const;
 
+	/** Server (review V3): the last living crew member left with dead crew still here and started the all-dead end. The
+	 *  results add "Kit: the last one out didn't turn off the lights." and count them as not reporting for duty. */
+	void NoteLastLeaver(const FString& NetIdOrName, const FString& Name);
+	const FString& GetLastLeaverName() const { return LastLeaverName; }
+	static FString BuildLastLeaverLine(const FString& Name);
+
 	/** One death's results line. */
 	static FString BuildDeathLine(const FCrewDeathRecord& Record);
 	const TArray<FString>& GetLeftWhileDown() const { return LeftWhileDown; }
@@ -81,4 +86,6 @@ private:
 	double MissionStartTime = -1.0;
 	TArray<FString> CrewSeen;
 	bool bLoneCrewPolicyUsed = false;
+	FString LastLeaverKey;
+	FString LastLeaverName;
 };

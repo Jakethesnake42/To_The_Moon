@@ -11,6 +11,7 @@
 #include "EVA/EvaPhysicsBridge.h"
 #include "Flight/HullCamMount.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Payout/PayoutComponent.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "ToTheMoonPlayerState.h"
@@ -893,8 +894,18 @@ void UCrewLossSubsystem::CheckAllDeadAfterDeath(const FCrewVitalsTuning& Tuning)
 	{
 		return;
 	}
+	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] Nobody is left alive."));
+	StartCrewLostWait(Tuning);
+}
+
+void UCrewLossSubsystem::StartCrewLostWait(const FCrewVitalsTuning& Tuning)
+{
+	if (CrewLostDueTime >= 0.0)
+	{
+		return;
+	}
 	CrewLostDueTime = GetServerNow() + Tuning.CrewLostDelaySeconds;
-	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] Nobody is left alive: the all-dead end in %.1f s."), Tuning.CrewLostDelaySeconds);
+	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] The all-dead end in %.1f s."), Tuning.CrewLostDelaySeconds);
 	// physics-netcode: a pilotless ship calms at once, so the wait never flings bodies off a lane wall
 	if (AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this))
 	{
@@ -902,7 +913,7 @@ void UCrewLossSubsystem::CheckAllDeadAfterDeath(const FCrewVitalsTuning& Tuning)
 	}
 }
 
-void UCrewLossSubsystem::ServerNoteLeave()
+void UCrewLossSubsystem::ServerNoteLeave(const FString& LeaverKey, const FString& LeaverName)
 {
 	using namespace TTMCrewSpectateLocal;
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
@@ -917,24 +928,34 @@ void UCrewLossSubsystem::ServerNoteLeave()
 	{
 		return;
 	}
-	// V3.8 the last leaver: nobody alive, the dead still here: back to work
-	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] The last living crew member left: the last-leaver rule respawns %d."), Dead);
-	TArray<APlayerController*> DeadPCs;
-	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	// [Claude, 25 Dec 2026] (review V3): the last living crew member left with dead crew still here: the all-dead end, as a
+	// death would (quitting and rejoining never dodges TOTAL LOSS). The leaver's line: "the last one out ..."
+	if (UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
 	{
-		APlayerController* PC = It->Get();
-		if (PC && PC->PlayerState)
-		{
-			DeadPCs.Add(PC);
-		}
+		Records->NoteLastLeaver(LeaverKey, LeaverName);
 	}
-	// Pending spectate steps for them are moot now
-	Pending.Reset();
-	for (APlayerController* PC : DeadPCs)
+	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] The last living crew member (%s) left with %d dead aboard: the all-dead end."), *LeaverName, Dead);
+	StartCrewLostWait(FindTuning(this));
+}
+
+bool UCrewLossSubsystem::IsBarredFromRestart(const APlayerController* PC) const
+{
+	if (!PC || !PC->PlayerState)
 	{
-		ServerReviveSpectator(PC, TEXT("last-leaver rule"));
+		return false;
 	}
-	CrewSpectateNotifyAll(GetWorld(), TEXT("[Ship] HR found your paperwork. Back to work."));
+	if (const UCrewSpectateComponent* Spectate = UCrewSpectateComponent::Get(PC); Spectate && Spectate->IsSpectating())
+	{
+		return true;
+	}
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this);
+	if (!Director || !Director->IsMissionActive() || !Records)
+	{
+		return false;
+	}
+	const FUniqueNetIdRepl& Id = PC->PlayerState->GetUniqueId();
+	return Records->IsDeadThisMission(Id.IsValid() ? Id.ToString() : FString(), PC->PlayerState->GetPlayerName());
 }
 
 bool UCrewLossSubsystem::ServerHandleJoin(APlayerController* PC)
@@ -954,7 +975,9 @@ bool UCrewLossSubsystem::ServerHandleJoin(APlayerController* PC)
 	const FUniqueNetIdRepl& Id = PC->PlayerState->GetUniqueId();
 	const FString NetId = Id.IsValid() ? Id.ToString() : FString();
 	const FString Name = PC->PlayerState->GetPlayerName();
-	if (!Records->IsDeadThisMission(NetId, Name))
+	// [Claude, 25 Dec 2026] (review V3): a join during the all-dead end (its wait, or its Payout) spectates until MissionStart
+	const bool bDuringEnd = CrewLostDueTime >= 0.0 || Director->IsCrewLost();
+	if (!bDuringEnd && !Records->IsDeadThisMission(NetId, Name))
 	{
 		// V3.7: a new player joins alive and is crew from now on
 		Records->NoteCrewMember(GetPlayerKey(PC->PlayerState));
@@ -962,7 +985,8 @@ bool UCrewLossSubsystem::ServerHandleJoin(APlayerController* PC)
 	}
 	// V3.6: dead this mission: no pawn, spectating at once (no delay), the old body as remains if it is still there
 	APawn* Body = TTMCrewSpectateLocal::CrewSpectateFindBodyOf(World, Name);
-	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] %s rejoins dead: spectating%s."), *Name, Body ? TEXT(" (their body is still here)") : TEXT(""));
+	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] %s joins %s: spectating%s."), *Name, bDuringEnd ? TEXT("during the all-dead end") : TEXT("dead"),
+		Body ? TEXT(" (their body is still here)") : TEXT(""));
 	ServerBeginSpectatingNow(PC, Body, false, ECrewDeathCause::None);
 	return true;
 }
@@ -984,6 +1008,8 @@ void UCrewLossSubsystem::ServerBeginSpectatingNow(APlayerController* PC, APawn* 
 	{
 		PS->ServerSetCrewDead(true);
 	}
+	// No ServerRestartPlayer back into a free body (AToTheMoonGameMode::PlayerCanRestart refuses spectators too)
+	PC->bPlayerIsWaiting = false;
 	Spectate->ServerBeginSpectating(Body, bAnnounce ? TEXT("died") : TEXT("rejoined dead"));
 	if (bAnnounce)
 	{
@@ -1049,7 +1075,13 @@ bool UCrewLossSubsystem::ServerReviveSpectator(APlayerController* PC, const TCHA
 		return false;
 	}
 	UCrewSpectateComponent* Spectate = UCrewSpectateComponent::Get(PC);
-	APawn* Body = Spectate ? Spectate->GetRemains() : nullptr;
+	// Still in the body (the spectate delay, a pending Lone Crew Policy): that body, and its pending step is moot
+	APawn* Body = PC->GetPawn();
+	Pending.RemoveAll([PC](const FPendingDeath& Entry) { return Entry.PC.Get() == PC; });
+	if (!IsValid(Body))
+	{
+		Body = Spectate ? Spectate->GetRemains() : nullptr;
+	}
 	if (!IsValid(Body) || (Body->GetController() && Body->GetController() != PC))
 	{
 		Body = TTMCrewSpectateLocal::CrewSpectateFindBodyOf(World, PC->PlayerState->GetPlayerName());
@@ -1085,16 +1117,41 @@ bool UCrewLossSubsystem::ServerReviveSpectator(APlayerController* PC, const TCHA
 	return PC->GetPawn() != nullptr;
 }
 
-bool UCrewLossSubsystem::ServerBeginCrewLost(const TCHAR* Why)
+bool UCrewLossSubsystem::ServerBeginCrewLost(const TCHAR* Why, bool bFromWait)
 {
 	using namespace TTMCrewSpectateLocal;
 	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
 	CrewLostDueTime = -1.0;
-	if (!IsServer() || !Director || !Director->IsMissionActive() || !CrewSpectateIsRunPhase(Director->GetCurrentPhase()) || Director->IsCrewLost())
+	if (!IsServer() || !Director || !Director->IsMissionActive() || Director->IsCrewLost())
 	{
 		return false;
 	}
 	const EMissionPhase Phase = Director->GetCurrentPhase();
+	if (bFromWait)
+	{
+		// The wait is over: a debug Revive (or anyone back up) meanwhile cancels it. Joiners during the wait spectate, so
+		// they never count here
+		if (CountAliveCrew() > 0)
+		{
+			UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] The all-dead end is cancelled: someone is alive again."));
+			return false;
+		}
+		// Something else reached Payout during the wait (the F7D.5b refusal): still a TOTAL LOSS, no second jump or bill
+		if (Phase == EMissionPhase::Payout)
+		{
+			Director->ServerSetCrewLost(static_cast<uint8>(ECrewLostWhere::Docked));
+			if (UPayoutComponent* Payout = UPayoutComponent::Get(this))
+			{
+				Payout->ServerRebuildSummary(TEXT("crew lost"), true);
+			}
+			UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] CREW LOST (%s) after the run reached Payout: TOTAL LOSS on the results."), Why ? Why : TEXT(""));
+			return true;
+		}
+	}
+	if (!CrewSpectateIsRunPhase(Phase))
+	{
+		return false;
+	}
 	const bool bDockedPhase = Phase == EMissionPhase::CargoUnload || Phase == EMissionPhase::ShoreLeave || Phase == EMissionPhase::Refuel;
 	UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
 	ECrewLostWhere Where = !ULaunchSequenceComponent::IsShipInFlight(this) ? ECrewLostWhere::Pad
@@ -1109,13 +1166,19 @@ bool UCrewLossSubsystem::ServerBeginCrewLost(const TCHAR* Why)
 	}
 	Director->ServerSetCrewLost(static_cast<uint8>(Where));
 	// Money until V4 (V3.8 point 7): the F7D.5b berth-refusal rules (no contract pay, fares refunded: UPayoutComponent
-	// reads bCrewLost) and, in flight before the unload, everything aboard returned to sender; plus the tow when towed
+	// reads bCrewLost) and, in flight before the unload, everything aboard returned to sender (once: a refusal still
+	// counting down never bills after this jump, UDockingControlComponent::FinishRefusal checks the phase); plus the tow
 	if (Where != ECrewLostWhere::Pad && !bDockedPhase)
 	{
 		if (UDockingControlComponent* Docking = UDockingControlComponent::Get(this))
 		{
 			Docking->ServerBillReturnedToSender(NSLOCTEXT("CrewSpectate", "CrewLostWhy", "crew lost"));
 		}
+	}
+	// A Lone Crew Policy still pending (the debug CrewLostNow) spectates instead: nobody is left dead in their body
+	for (FPendingDeath& Entry : Pending)
+	{
+		Entry.bLoneCrewPolicy = false;
 	}
 	// Forward only, from any phase between Boarding and Refuel: systems that act on leaving their phase see an ordinary
 	// jump, as with the F7D.5b berth refusal (the nav docks at once on Payout and calms the ship)
@@ -1124,7 +1187,6 @@ bool UCrewLossSubsystem::ServerBeginCrewLost(const TCHAR* Why)
 		UE_LOG(LogCrewSpectate, Warning, TEXT("[Spectate] The all-dead jump to Payout failed (phase %s)."),
 			*UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString());
 	}
-	Pending.RemoveAll([](const FPendingDeath& Entry) { return Entry.bLoneCrewPolicy; });
 	return true;
 }
 
@@ -1186,7 +1248,7 @@ void UCrewLossSubsystem::RunPending(bool bFlushAll)
 	}
 	if (CrewLostDueTime >= 0.0 && (bFlushAll || Now >= CrewLostDueTime))
 	{
-		ServerBeginCrewLost(TEXT("nobody is left alive"));
+		ServerBeginCrewLost(TEXT("nobody is left alive"), true);
 	}
 }
 
@@ -1228,12 +1290,21 @@ void UCrewLossSubsystem::HandleMissionStarting()
 			Claimed.Add(PC->GetPawn());
 		}
 	}
+	int32 Restored = 0;
 	for (APlayerController* PC : Controllers)
 	{
-		if (PC->GetPawn())
+		if (APawn* Own = PC->GetPawn())
 		{
+			// Died inside the spectate delay (its pending entry is dropped above): still in that body, so reset it here
+			const UCrewVitalsComponent* OwnVitals = UCrewVitalsComponent::Get(Own);
+			if (OwnVitals && OwnVitals->GetVitalState() == EVitalState::Dead)
+			{
+				ServerRepossessBody(PC, Own, TEXT("MissionStart"));
+				++Restored;
+			}
 			continue;
 		}
+		++Restored;
 		UCrewSpectateComponent* Spectate = UCrewSpectateComponent::Get(PC);
 		APawn* Body = Spectate ? Spectate->GetRemains() : nullptr;
 		if (!IsValid(Body) || Body->GetController())
@@ -1272,6 +1343,11 @@ void UCrewLossSubsystem::HandleMissionStarting()
 		{
 			Records->NoteCrewMember(GetPlayerKey(PC->PlayerState));
 		}
+	}
+	// [Claude, 25 Dec 2026] (review V3): the only place the dead come back without a debug Revive
+	if (Restored > 0)
+	{
+		TTMCrewSpectateLocal::CrewSpectateNotifyAll(World, TEXT("[Ship] HR found your paperwork. Back to work."));
 	}
 	// The bodies of players who are gone: reset first (no left-while-down record for the new mission), then destroyed
 	TArray<ACharacter*> Orphans;
