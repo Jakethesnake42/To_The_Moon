@@ -5,6 +5,7 @@
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaTypes.h"
+#include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -15,6 +16,8 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "HAL/IConsoleManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 
 #define LOCTEXT_NAMESPACE "EvaJetTopUpValve"
@@ -29,6 +32,21 @@ namespace TTMEvaValveLocal
 
 	/** The pawn counts as inside the door plane only this far in from it (cm): standing in the doorway is not inside. */
 	constexpr float EvaValveInsideMarginCm = 10.0f;
+
+	/** The hand wheel's socket on SM_JetValve_Base, and where it sits without the socket (the brief's spot). */
+	const FName EvaValveKnobSocket(TEXT("Knob"));
+	const FVector EvaValveKnobFallback(0.0f, -3.0f, 9.0f);
+
+	/** The dial ticks this many times over a tank's fill time (every 10 %). */
+	constexpr int32 EvaValveDialTicksPerTank = 10;
+
+	/** The hiss fades out over this when the hold ends (s). */
+	constexpr float EvaValveHissFadeSeconds = 0.15f;
+
+	bool EvaValveDraws(const UWorld* World)
+	{
+		return World && World->IsGameWorld() && World->GetNetMode() != NM_DedicatedServer;
+	}
 
 	ACharacter* EvaValvePawnOf(const APlayerController* User)
 	{
@@ -50,7 +68,8 @@ AEvaJetTopUpValve::AEvaJetTopUpValve()
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 
-	// Placeholder look (F6e-3 brings the brass bib): a plate and a knob. Controls face +Z, +X is down.
+	// Placeholder look (BeginPlay swaps in SM_JetValve_Base / _Knob when imported): a plate and a knob. Controls face
+	// +Z, +X is down.
 	static ConstructorHelpers::FObjectFinderOptional<UStaticMesh> ValveCube(EvaValveCubePath);
 	static ConstructorHelpers::FObjectFinderOptional<UStaticMesh> ValveCylinder(EvaValveCylinderPath);
 	BaseMesh->SetStaticMesh(ValveCube.Get());
@@ -77,6 +96,122 @@ AEvaJetTopUpValve::AEvaJetTopUpValve()
 	Label->SetTextRenderColor(FColor(0xF2, 0x6B, 0x1D));
 	Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Label->SetCanEverAffectNavigation(false);
+}
+
+void AEvaJetTopUpValve::BeginPlay()
+{
+	// The art first: the base records the knob's rest spot in its BeginPlay
+	ApplyValveArt();
+	if (!HissSound) { HissSound = TTMEva::LoadEvaSfx(TEXT("SFX_ValveHissLoop")); }
+	if (!DialTickSound) { DialTickSound = TTMEva::LoadEvaSfx(TEXT("SFX_ValveDialTick")); }
+	if (!FullSound) { FullSound = TTMEva::LoadEvaSfx(TEXT("SFX_FullDing")); }
+	Super::BeginPlay();
+	// A late joiner: someone was already holding it (the PressedCount OnRep came before the sounds were loaded)
+	if (IsPressed())
+	{
+		bValveSoundPressed = false;
+		OnPressedChanged();
+	}
+}
+
+void AEvaJetTopUpValve::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (HissAudio)
+	{
+		HissAudio->Stop();
+		HissAudio = nullptr;
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void AEvaJetTopUpValve::ApplyValveArt()
+{
+	using namespace TTMEvaValveLocal;
+	UStaticMesh* Base = TTMEva::LoadEvaArt(TEXT("SM_JetValve_Base"));
+	if (Base && BaseMesh)
+	{
+		BaseMesh->SetStaticMesh(Base);
+		BaseMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+		BaseMesh->SetRelativeScale3D(FVector::OneVector);
+		// The plaque on the mesh says JET TOP-UP
+		if (Label)
+		{
+			Label->SetVisibility(false);
+		}
+	}
+	UStaticMesh* Knob = TTMEva::LoadEvaArt(TEXT("SM_JetValve_Knob"));
+	if (Knob && MovingMesh)
+	{
+		MovingMesh->SetStaticMesh(Knob);
+		MovingMesh->SetRelativeScale3D(FVector::OneVector);
+		if (Base && BaseMesh)
+		{
+			// On the base's Knob socket, turning about its +Z (MovingActiveRotation)
+			TTMEva::AttachEvaArt(MovingMesh, BaseMesh, EvaValveKnobSocket, FTransform(EvaValveKnobFallback));
+		}
+		else
+		{
+			MovingMesh->SetRelativeLocationAndRotation(EvaValveKnobFallback, FRotator::ZeroRotator);
+		}
+	}
+}
+
+void AEvaJetTopUpValve::OnPressedChanged()
+{
+	Super::OnPressedChanged();
+	if (!TTMEvaValveLocal::EvaValveDraws(GetWorld()))
+	{
+		return;
+	}
+	const bool bPressed = IsPressed();
+	if (bPressed && !bValveSoundPressed)
+	{
+		// The first holder: a fresh dial clock (a second holder joining or leaving keeps it)
+		HeldSoundSeconds = 0.0f;
+		DialTicksPlayed = 0;
+		if (!HissAudio && HissSound)
+		{
+			HissAudio = UGameplayStatics::SpawnSoundAttached(HissSound, GetRootComponent(), NAME_None, FVector::ZeroVector,
+				EAttachLocation::SnapToTarget, /*bStopWhenAttachedToDestroyed*/ true, 1.0f, 1.0f, 0.0f, nullptr, nullptr,
+				/*bAutoDestroy*/ false);
+		}
+		else if (HissAudio)
+		{
+			// Always from the top: a re-press inside the last hold's fade-out would otherwise stay silent
+			HissAudio->Play();
+		}
+		// The dial ticks are timed in Tick (clients too)
+		SetActorTickEnabled(true);
+	}
+	else if (!bPressed && bValveSoundPressed && HissAudio)
+	{
+		HissAudio->FadeOut(TTMEvaValveLocal::EvaValveHissFadeSeconds, 0.0f);
+	}
+	bValveSoundPressed = bPressed;
+}
+
+void AEvaJetTopUpValve::UpdateValveSound(float DeltaSeconds)
+{
+	const float TickSeconds = FMath::Max(0.5f, AEvaAirlock::GetTuningFor(this).ValveRefillSeconds)
+		/ static_cast<float>(TTMEvaValveLocal::EvaValveDialTicksPerTank);
+	HeldSoundSeconds += DeltaSeconds;
+	const int32 Due = FMath::FloorToInt(HeldSoundSeconds / TickSeconds);
+	if (Due > DialTicksPlayed)
+	{
+		DialTicksPlayed = Due;
+		if (DialTickSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, DialTickSound, GetActorLocation());
+		}
+	}
+}
+
+void AEvaJetTopUpValve::MulticastFullDing_Implementation()
+{
+	if (FullSound && TTMEvaValveLocal::EvaValveDraws(GetWorld()))
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, FullSound, GetActorLocation());
+	}
 }
 
 AEvaAirlock* AEvaJetTopUpValve::GetAirlock() const
@@ -194,7 +329,12 @@ void AEvaJetTopUpValve::OnUseStopped(APlayerController* User, bool bCompleted)
 	if (Filling.RemoveAndCopyValue(User, Fill) && User && Fill.PendingPercent > 0.0f)
 	{
 		// The last bit since the previous flush counts too
-		FlushFill(User, Fill.PendingPercent);
+		bool bFilledUp = false;
+		FlushFill(User, Fill.PendingPercent, bFilledUp);
+		if (bFilledUp)
+		{
+			MulticastFullDing();
+		}
 	}
 	if (User)
 	{
@@ -205,8 +345,9 @@ void AEvaJetTopUpValve::OnUseStopped(APlayerController* User, bool bCompleted)
 	}
 }
 
-bool AEvaJetTopUpValve::FlushFill(APlayerController* User, float& InOutPendingPercent) const
+bool AEvaJetTopUpValve::FlushFill(APlayerController* User, float& InOutPendingPercent, bool& bOutFilledUp) const
 {
+	bOutFilledUp = false;
 	ACharacter* Character = TTMEvaValveLocal::EvaValvePawnOf(User);
 	float Percent = 0.0f;
 	bool bInfinite = false;
@@ -221,6 +362,7 @@ bool AEvaJetTopUpValve::FlushFill(APlayerController* User, float& InOutPendingPe
 	{
 		// Quiet: every 0.25 s flush would log a line; OnUseStarted / OnUseStopped log the fill's start and stop
 		TTMEvaPhysicsBridge::SetJetTank(Character, NewPercent / 100.0f, nullptr);
+		bOutFilledUp = Percent < TTMEvaValveLocal::EvaValveFullPercent && NewPercent >= TTMEvaValveLocal::EvaValveFullPercent;
 	}
 	return NewPercent < TTMEvaValveLocal::EvaValveFullPercent;
 }
@@ -228,9 +370,18 @@ bool AEvaJetTopUpValve::FlushFill(APlayerController* User, float& InOutPendingPe
 void AEvaJetTopUpValve::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	// Every machine but a dedicated server: the dial ticks while anyone holds it
+	const bool bSounding = IsPressed() && TTMEvaValveLocal::EvaValveDraws(GetWorld());
+	if (bSounding)
+	{
+		UpdateValveSound(DeltaSeconds);
+	}
 	if (!HasAuthority())
 	{
-		SetActorTickEnabled(false);
+		if (!bSounding)
+		{
+			SetActorTickEnabled(false);
+		}
 		return;
 	}
 	const float RatePerSecond = 100.0f / FMath::Max(0.5f, AEvaAirlock::GetTuningFor(this).ValveRefillSeconds);
@@ -249,10 +400,15 @@ void AEvaJetTopUpValve::Tick(float DeltaSeconds)
 		{
 			Fill.UntilFlush += FMath::Max(0.05f, FlushSeconds);
 			// Full: the hold ends on the controller's next CanContinueUse poll
-			FlushFill(User, Fill.PendingPercent);
+			bool bFilledUp = false;
+			FlushFill(User, Fill.PendingPercent, bFilledUp);
+			if (bFilledUp)
+			{
+				MulticastFullDing();
+			}
 		}
 	}
-	if (Filling.Num() == 0)
+	if (Filling.Num() == 0 && !bSounding)
 	{
 		SetActorTickEnabled(false);
 	}

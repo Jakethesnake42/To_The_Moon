@@ -619,24 +619,118 @@ def build_helmet(a, F, glints=True, player=False):
               mat=F, mat_index=mi)
 
 
-def build_backpack(a, F, player=False):
+# ---------------------------------------------------------------- F6e-3: the Gibby Jets backpack
+# Brief Docs/Art/Brief_F6e_GibbyJets.md section 1. The mesh frame is today's: pivot = the frame's FRONT face centre (on
+# the wearer's back), +X FORWARD (toward the wearer's front), +Y = the wearer's LEFT (Blender; UE Y = -Blender Y, so
+# in UE the left nozzles have negative Y), +Z up. The brief's table is in cm from the frame's back-face centre with
+# +X backward: here X = -0.08 - x_brief. Each nozzle: (name, mouth centre, gas direction).
+GJ_A, GJ_B, GJ_X0 = 0.24, 0.21, -0.08         # the cowl: superellipse (power 4) behind the frame, a back, b across
+GJ_Z0, GJ_Z1 = -0.225, -0.005                 # the cowl's bottom and top (22 tall: the Number disc sits above it)
+GJ_STUB, GJ_BELL = 0.015, 0.04
+
+
+def gj_cowl_x(y):
+    t = max(0.0, 1.0 - (abs(y) / GJ_B) ** 4) ** 0.25
+    return GJ_X0 - GJ_A * t
+
+
+def gj_nozzles():
+    """(socket, base on the pack, unit gas direction, socket +Z); the mouth = base + dir * (stub + bell)."""
+    s2 = 1 / math.sqrt(2)
+    c10, s10 = math.cos(math.radians(10)), math.sin(math.radians(10))
+    c30, s30 = math.cos(math.radians(30)), math.sin(math.radians(30))
+    out = []
+    for L, sy in (('L', 1), ('R', -1)):
+        ya = 0.17 * sy
+        fd = Vector((c10 * c30, sy * c10 * s30, -s10))        # Review 1 J4: 30 deg out, 10 deg down (was 45 out, level)
+        fu = (Vector((0, 0, 1)) - fd * fd.z).normalized()     # socket +Z: up, square to the gas direction
+        out += [(f'Jet_Aft_{L}', Vector((gj_cowl_x(ya) + 0.004, ya, -0.15)), Vector((-s2, sy * s2, 0)), Vector((0, 0, 1))),
+                (f'Jet_Fwd_{L}', Vector((-0.045, 0.27 * sy, 0.17)), fd, fu),
+                (f'Jet_Up_{L}', Vector((-0.10, 0.185 * sy, 0.262)), Vector((0, 0, 1)), Vector((-1, 0, 0))),
+                (f'Jet_Down_{L}', Vector((-0.17, 0.10 * sy, -0.236)), Vector((0, 0, -1)), Vector((-1, 0, 0)))]
+    return out
+
+
+def gj_mouth(base, d):
+    return base + d * (GJ_STUB + GJ_BELL)
+
+
+def _gj_decal(a, F):
+    """The GIBBY JETS oval and the TETHERED USE ONLY plate on the cowl's back (frames x = the reader's right, y up)."""
+    OV = F @ T(gj_cowl_x(0.0), 0, -0.07) @ FACE['-X']
+    oval = [(0.09 * math.cos(math.radians(22.5 * k)), 0.055 * math.sin(math.radians(22.5 * k))) for k in range(16)]
+    a.add(bm_flat_polys([oval], 0.002), 'HullCream', mat=OV)
+    R_ = OV @ T(-0.008, 0.024, 0.003) @ R(0, 0, 20)                 # the rocket, flying up and right
+    body = [(-0.050, -0.010), (0.030, -0.010), (0.050, 0.0), (0.030, 0.010), (-0.050, 0.010)]
+    a.add(bm_flat_tri([offset_poly(ccw(body), 0.0025)], 0.0), 'Ink', mat=R_)
+    a.add(bm_flat_tri([body], 0.001), 'HullCream', mat=R_)
+    a.add(bm_flat_tri([[(0.030, -0.010), (0.050, 0.0), (0.030, 0.010)]], 0.002), 'ShuttleOrange', mat=R_)
+    for sy in (1, -1):
+        a.add(bm_flat_tri([[(-0.050, 0.010 * sy), (-0.030, 0.010 * sy), (-0.058, 0.022 * sy)]], 0.0), 'ShuttleOrange', mat=R_)
+    a.add(bm_flat_tri([[(-0.010, 0.012), (-0.034, 0.030), (-0.040, 0.022), (-0.016, 0.010)]], 0.001), 'CabinTeal', mat=R_)
+    badge_lite(a, 0.017, R_ @ T(0.0, 0.020, 0.002))                # the G badge astride it, the teal scarf behind
+    for k in range(3):                                               # speed lines behind
+        a.add(bm_flat_polys([rect(-0.088 + 0.006 * k, -0.004 + 0.008 * k, -0.068 + 0.006 * k, -0.002 + 0.008 * k)], 0.0),
+              'Ink', mat=R_)
+    text(a, 'GIBBY JETS', 0.024, 'Ink', OV, 0, -0.020, 0.004, max_w=0.15, res=1)
+    text(a, 'Go Further, Faster, Free-er!', 0.012, 'Ink', OV, 0, -0.041, 0.004, max_w=0.13, res=1)
+    PL = F @ T(gj_cowl_x(0.08), 0, -0.152) @ FACE['-X']     # Review 1 J5: plate 16 x 3.6, stencil cap 1.8 bold
+    a.add(bm_flat_polys([rect(-0.08, -0.018, 0.08, 0.018)], 0.002), 'Starlight', mat=PL)
+    tri = [(-0.068 + 0.011 * math.cos(math.radians(90 + 120 * k)), -0.002 + 0.011 * math.sin(math.radians(90 + 120 * k)))
+           for k in range(3)]
+    a.add(bm_flat_polys([tri], 0.004), 'HazardRed', mat=PL)
+    # one line at a true 1.8 cap is ~20 cm wide: condense it across (stencil letters) instead of shrinking the cap
+    tw = 0.132
+    nat = bm_text('TETHERED USE ONLY', 0.018, res=1, bold=0.0006)
+    w_ = max(v.co.x for v in nat.verts) - min(v.co.x for v in nat.verts)
+    nat.free()
+    k_ = min(1.0, tw / w_)
+    text(a, 'TETHERED USE ONLY', 0.018, 'Ink', PL @ T(0.011, 0, 0) @ Matrix.Diagonal((k_, 1, 1, 1)), 0, 0, 0.004, res=1,
+         bold=0.0006)
+    print(f'GJ STENCIL TETHERED USE ONLY: cap 1.8 cm, natural width {w_ * 100:.1f} cm, condensed x{k_:.2f} to {w_ * k_ * 100:.1f}')
+
+
+def build_backpack(a, F, player=False, stowed=False):
+    """The Gibby Jets (F6e-3): chrome rocket bottles with orange fins, an orange scooter cowl over the lower half with a
+    teal lip, the GIBBY JETS decal and TETHERED USE ONLY plate, eight chrome nozzle bells (four corners, two shoulder
+    outriggers, two bottle tails); the frame, player stripes, rescue handle, number strap and beacon saddle as before.
+    stowed (the locker suit): no shoulder outriggers or forward nozzles (they fold away), so it fits its bay."""
     a.add(bm_box(0.08, 0.38, 0.52, 0.012, 1), 'PanelSlate', mat=F @ T(-0.04, 0, 0), sil='pack')
     for sy in (-1, 1):                   # the player stripe (F6d: slot PlayerColour on SM_Suit_Backpack)
         a.add(bm_box(0.06, 0.004, 0.48), 'ShuttleOrange' if player else 'CabinTeal', mat=F @ T(-0.04, sy * 0.1915, 0),
               mat_index=1 if player else 0)
-        a.add(bm_capsule(0.09, 0.48, 16), 'HullCream', mat=F @ T(-0.17, sy * 0.10, 0), sil='pack')
-        a.add(lathe_wind([(0.0925, -0.02), (0.0925, 0.02)], 16), 'ShuttleOrange', mat=F @ T(-0.17, sy * 0.10, 0))
-    a.add(bm_box(0.08, 0.20, 0.10, 0.01, 1), 'PanelSlate', mat=F @ T(-0.13, 0, -0.30), sil='pack')
-    for sy in (-1, 1):
-        for sz in (-1, 1):
-            m = F @ T(-0.17, sy * 0.07, -0.30 + sz * 0.03) @ R(0, -135, 0)
-            a.add(lathe_wind([(0.015, 0.0), (0.025, 0.04), (0.02, 0.04)], 8), 'ChromeTrim', mat=m)
+        a.add(bm_capsule(0.09, 0.48, 16), 'ChromeTrim', mat=F @ T(-0.17, sy * 0.10, 0), sil='pack', smooth_angle=50)
+        for az in ((90, 210, 330) if sy > 0 else (270, 150, 30)):  # three swept fins at each bottle's foot
+            c, s_ = math.cos(math.radians(az)), math.sin(math.radians(az))
+            fin = [(0.062, -0.195), (0.064, -0.255), (0.115, -0.300), (0.115, -0.262)]
+            bm = bm_extrude(ccw(fin), -0.004, 0.004)
+            a.add(bm, 'ShuttleOrange', mat=F @ T(-0.17, sy * 0.10, 0) @ R(0, 0, az) @ R(90, 0, 0), sil='pack')
+    # the cowl: the back half of a power-4 superellipse behind the frame, Z -22.5..-0.5, a teal lip 3 tall at its foot
+    half = [(gj_cowl_x(GJ_B * math.cos(math.radians(g))), GJ_B * math.cos(math.radians(g))) for g in range(0, 181, 10)]
+    a.add(bm_extrude(ccw(half), GJ_Z0 + 0.028, GJ_Z1, cham=0.008), 'ShuttleOrange', mat=F, sil='pack', smooth_angle=40)
+    lip = [(GJ_X0 - (GJ_X0 - x) * 1.02, y * 1.02) for x, y in half]
+    a.add(bm_extrude(ccw(lip), GJ_Z0, GJ_Z0 + 0.030), 'CabinTeal', mat=F, sil='pack', smooth_angle=40)
+    _gj_decal(a, F)
+    # the nozzles: a slate stub and a chrome bell (throat r 1.6, r 2.5 at the lip, flared to 2.8) along the gas direction
+    for nm, base, d, up in gj_nozzles():
+        if stowed and nm.startswith('Jet_Fwd'):
+            continue
+        mb = F @ sock_xz(base, up.cross(d) if abs(up.dot(d)) < 0.9 else Vector((0, 1, 0)), d)
+        a.add(lathe_wind([(0.015, -0.004), (0.015, GJ_STUB)], 6), 'PanelSlate', mat=mb)        # open stub (its root
+        a.add(lathe_wind([(0.016, GJ_STUB), (0.025, GJ_STUB + 0.034), (0.028, GJ_STUB + GJ_BELL)], 8), 'ChromeTrim',
+              mat=mb, smooth_angle=50)                                                          # sinks in the pack)
+    for sy in (-1, 1):                   # the shoulder outriggers, 15 deg down, to the forward nozzles
+        tip = Vector((-0.045, 0.27 * sy, 0.17))
+        m, L_ = along(Vector((-0.04, 0.175 * sy, 0.195)), tip)
+        if not stowed:
+            a.add(lathe_wind([(0.015, -L_ / 2), (0.015, L_ / 2)], 6), 'PanelSlate', mat=F @ m)
+        a.add(bm_box(0.03, 0.02, 0.02), 'PanelSlate', mat=F @ T(-0.09, 0.185 * sy, 0.252))      # the up nozzle's mount
     a.add(bm_cyl(0.02, 0.22, 8), 'HiVisYellow', mat=F @ T(-0.04, 0, 0.31) @ R(90, 0, 0), sil='pack')
     for sy in (-1, 1):
         a.add(bm_cyl(0.012, 0.05, 6), 'HiVisYellow', mat=F @ T(-0.04, sy * 0.09, 0.285))
-    a.add(bm_box(0.012, 0.26, 0.18), 'PanelSlate', mat=F @ T(-0.268, 0, 0.08))           # number strap across the tanks
+    a.add(bm_box(0.012, 0.26, 0.18), 'PanelSlate', mat=F @ T(-0.268, 0, 0.08))           # number strap across the bottles
     a.add(bm_disc(0.085, 16), 'HullCream', mat=F @ T(-0.2745, 0, 0.08) @ R(0, -90, 0))
-    a.add(bm_box(0.08, 0.12, 0.014), 'PanelSlate', mat=F @ T(-0.17, 0, 0.243))           # beacon saddle on the tank tops
+    a.add(bm_box(0.08, 0.12, 0.014), 'PanelSlate', mat=F @ T(-0.17, 0, 0.243))           # beacon saddle on the bottle tops
 
 
 def _eva_suit_parts():
@@ -646,15 +740,17 @@ def _eva_suit_parts():
     build_helmet(he, Matrix.Identity(4), player=True)
     for nm, sy in (('Number_L', 1), ('Number_R', -1)):
         he.socket(nm, mat=m_on((0, sy * (HELMET_EGG[1] + 0.0255), 0), (0, sy, 0), (0, 0, 1)))
-    bp = Tool('SM_Suit_Backpack', 'Twin-tank backpack: slate back frame 38 W x 52 H x 8 with Cabin Teal side edges (player stripe), two Hull Cream tanks r 9 x 48 with domed ends and Shuttle Orange bands, slate jet block 20 x 8 x 10 with four chrome nozzles pointing back and down, Hi-Vis rescue handle (bar r 2 x 22 on posts 5 proud) across the top, slate strap with a cream number disc r 8.5 across the tanks (the number sits there, not on the frame between the tank tops: the tanks leave a 2 cm gap), slate beacon saddle on the tank tops. F6d: the frame\'s side edges (the player stripe) on MATERIAL SLOT PlayerColour (slot 1). Pivot = the frame\'s front face centre (attach at BackpackSocket on spine_05, on the back), +X forward, +Z up. Sockets TetherPoint (between the tanks at the top, +X backward), Beacon, Puff (jet block, +X backward), Grab (rescue handle), Number (the strap disc, +X backward: SM_Suit_Number_1 / _2). No collision; owner-no-see.', nocol=True)
+    bp = Tool('SM_Suit_Backpack', 'The Gibby Jets backpack (F6e-3, Docs/Art/Brief_F6e_GibbyJets.md; it replaced the twin-tank pack, same name, pivot and sockets): slate back frame 38 W x 52 H x 8 with the player stripe side edges, two chrome rocket bottles r 9 x 48 with three orange swept fins each at the foot, an orange scooter cowl (40 W x 22 H, 6 past the bottles) over the lower half with a Cabin Teal lip, the GIBBY JETS decal (cream oval, a cream rocket ridden by the G badge, GIBBY JETS / Go Further, Faster, Free-er!) and the TETHERED USE ONLY plate on its back, eight chrome nozzle bells on slate stubs (two at the cowl\'s lower back corners canted 45 deg out, two on shoulder outriggers pointing forward canted 45 deg out, two up at the frame\'s top outer corners, two down at the bottle tails), the Hi-Vis rescue handle across the top, slate strap with a cream number disc across the bottles, slate beacon saddle on the bottle tops. The frame\'s side edges (the player stripe) on MATERIAL SLOT PlayerColour (slot 1). Pivot = the frame\'s front face centre (attach at BackpackSocket on spine_05, on the back), +X forward, +Z up. Sockets TetherPoint (between the bottles at the top, +X backward), Beacon, Puff (under the cowl between the bottle tails, +X backward), Grab (rescue handle), Number (the strap disc, +X backward: SM_Suit_Number_1 / _2), Jet_Aft_L/R, Jet_Fwd_L/R, Jet_Up_L/R, Jet_Down_L/R (each nozzle\'s mouth centre, +X = the way the gas leaves; L = the wearer\'s left = UE -Y). No collision; owner-no-see.', nocol=True)
     bp.mats = [MAT, MAT_PC]
-    bp.also = ('F6d',)
+    bp.also = ('F6d', 'F6e')
     build_backpack(bp, Matrix.Identity(4), player=True)
     bp.socket('TetherPoint', mat=m_on((-0.17, 0, 0.17), (-1, 0, 0), (0, 0, 1)))
     bp.socket('Beacon', (-0.17, 0, 0.25))
     bp.socket('Puff', mat=m_on((-0.17, 0, -0.30), (-1, 0, 0), (0, 0, 1)))
     bp.socket('Grab', (-0.04, 0, 0.31))
     bp.socket('Number', mat=m_on((-0.2755, 0, 0.08), (-1, 0, 0), (0, 0, 1)))
+    for nm, base, d, up in gj_nozzles():              # F6e-3: +X = the gas direction, on the bell's mouth centre
+        bp.socket(nm, mat=sock_xz(gj_mouth(base, d), d, up))
     for st, sw in (('Off', 'Ink'), ('On', 'HazardRed_Glow')):
         bc = Asset(f'SM_Suit_Beacon_{st}', f'Suit beacon, {"lit: Hazard Red glow on MI_Palette_Lamp (1 Hz 0.7 / 0.3 while adrift)" if st == "On" else "off: Ink (a dead bulb)"}: triangular prism lens side 7, 5 deep, pointing up, on a slate base. Pivot at the backpack socket Beacon, +X forward, +Z up. No collision.', nocol=True)
         bc.add(bm_box(0.06, 0.08, 0.012), 'PanelSlate', (0, 0, 0.006))
@@ -726,15 +822,17 @@ def _reel_dial(a, F):
 
 
 def _eva_locker_and_reels():
-    hs = Tool('SM_SuitLocker_Suit', 'A suit at home in its bay: the real SM_Suit_Helmet (glass on MATERIAL SLOT 1, glints) facing out on a chrome hook, above the real SM_Suit_Backpack hung with its tanks out (merged). Pivot at the bay\'s Home_Suit_n socket (locker axes). Shown while the suit is in the locker, hidden while worn. No collision.', nocol=True)
+    hs = Tool('SM_SuitLocker_Suit', 'A suit at home in its bay: the real SM_Suit_Helmet (glass on MATERIAL SLOT 1, glints) facing out on a chrome hook, above the real SM_Suit_Backpack (F6e-3: the Gibby Jets, stowed: the shoulder outriggers and forward nozzles folded away, so it fits its bay) hung with its bottles out (merged). Pivot at the bay\'s Home_Suit_n socket (locker axes). Shown while the suit is in the locker, hidden while worn. No collision.', nocol=True)
     hs.mats = [MAT, MAT_GLASS]
+    hs.also = ('F6e',)                   # F6e-3: it carries the Gibby Jets backpack
     FH, FB = suit_on_hook_frames()
     build_helmet(hs, FH)
-    build_backpack(hs, FB)
+    build_backpack(hs, FB, stowed=True)
     hs.add(bm_cyl(0.012, 0.24, 8), 'ChromeTrim', mat=T(0, -0.13, 0.03) @ R(90, 0, 0))
     hs.add(bm_cyl(0.012, 0.05, 8), 'ChromeTrim', (0, -0.245, 0.045))
 
     lk = Asset('SM_SuitLocker', 'Suit locker (bay -700, port, floor-standing): a 60s display cabinet 110 W x 45 D x 135 H, walnut sides and top (front corners r 8, 2 cm chamfer) and plinth, slate back and divider, two open bays with filled Hull Cream halos of the helmet-over-backpack home pose (1.2 cm bigger), bay numbers 1 (aft) / 2 (fore) on cream discs, Hi-Vis pull bars across each bay front at Z 70, cream header SPACE SUITS / ONE SIZE FITS ALL ALIENS.*, *MOST small print on the fore side, taped WINDOW BEHIND LOCKER. card on the top against the wall, slate reel mounts 30 x 30 on both end faces (Z 90), chrome line conduits from both reels along the top into the wall at AF X +130, Z 160. Pivot = floor level on the wall face at the cabinet centre (AF X +210), +X toward the nose, front toward the hold (-Y here), +Z up. Sockets Home_Suit_1, Home_Suit_2 (bay back centres: SM_SuitLocker_Suit), UsePoint_1, UsePoint_2 (pull bars, +X toward the hold), Reel_Aft, Reel_Fore (mount faces, +X along the reel axle away from the cabinet). One UCX box.')
+    lk.also = ('F6e',)                   # F6e-3: its bay halos follow the Gibby Jets backpack's outline
     FY = R(90, 0, 0)                     # drawing (x, y) -> (X, Z), drawing z -> -Y
     lk.add(bm_box(1.04, 0.015, 1.27), 'PanelSlate', (0, -0.0075, 0.635))     # inside the walnut (no shared faces: Review 1 item 7)
     # walnut sides and top as three convex pieces (one concave U cap triangulates across the opening)

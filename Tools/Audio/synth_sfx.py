@@ -2483,6 +2483,90 @@ def s_oversize_canoe_thunk(rng, n):
     return out
 
 
+# --- F6e-3 the Gibby Jets (Docs/Art/Brief_F6e_GibbyJets.md section 5) -------------------------------------------
+
+def s_jet_fwip_loop(rng, n):
+    # a soft breathy hiss: wide band-pass noise round 2.5 kHz, an 8 Hz flutter of +-15 % (the brief's 7 Hz, rounded to
+    # whole cycles per 0.5 s loop), low-passed at 6 kHz
+    air = lp(bp(noise(rng, n), 2500.0, 0.45), 6000.0)
+    return [v * (1.0 + 0.15 * math.sin(TAU * 8.0 * i / SR)) for i, v in enumerate(air)]
+
+
+def _jet_fwip(take):
+    def gen(rng, n):
+        # a short "fwip": a noise burst through a band-pass sweeping up 1.2 -> 3.5 kHz over 60 ms
+        f0, f1 = (1200.0, 3500.0) if take == 1 else (1100.0, 3200.0) if take == 2 else (1300.0, 3800.0)
+        dur = (0.060, 0.055, 0.068)[take - 1]
+        x = mul(noise(rng, n), env_perc(n, 0.002, 0.030))
+        return bp(x, lambda t: f0 * (f1 / f0) ** min(1.0, t / dur), 1.6)
+    return gen
+
+
+def s_jet_sputter(rng, n):
+    # a "pft": a noise burst through a band-pass dropping 2 kHz -> 700 Hz, a tiny 120 Hz thump
+    out = bp(mul(noise(rng, n), env_perc(n, 0.001, 0.035)), lambda t: 2000.0 * (700.0 / 2000.0) ** min(1.0, t / 0.08), 1.4)
+    add_into(out, thump(ns(0.12), 140.0, 110.0, 0.02, 0.03), 0.0, 0.5)
+    return out
+
+
+def s_jet_cut_out(rng, n):
+    # a cough (two noise bursts 80 ms apart), then a sad descending whistle 1,200 -> 380 Hz over 0.9 s, 5 Hz vibrato
+    out = zeros(n)
+    for k, at in enumerate((0.0, 0.08)):
+        c = bp(burst(rng, ns(0.09), 0.025 if k == 0 else 0.035), 900.0 - 200.0 * k, 1.1)
+        add_into(out, c, at, 1.0 - 0.2 * k)
+        add_into(out, thump(ns(0.08), 150.0, 100.0, 0.02, 0.025), at, 0.35)
+    m = ns(0.9)
+    f = [1200.0 * (380.0 / 1200.0) ** (i / m) * (1.0 + 0.025 * math.sin(TAU * 5.0 * i / SR)) for i in range(m)]
+    wh = mul(osc(f, m), env_gate(m, 0.04, 0.45, 0.41))
+    wh = [a + 0.05 * b for a, b in zip(wh, lp(noise(rng, m), 3000.0))]
+    add_into(out, wh, 0.2, 0.55)
+    return out
+
+
+def s_jet_empty_click(rng, n):
+    # two dry valve clicks 110 ms apart, a faint 50 ms hiss tail
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.05), 3000.0, 1.0, 0.006), 0.0, 1.0)
+    add_into(out, click(rng, ns(0.05), 2850.0, 1.0, 0.006), 0.11, 0.9)
+    add_into(out, mul(hp(noise(rng, ns(0.05)), 3000.0), env_gate(ns(0.05), 0.005, 0.01, 0.035)), 0.13, 0.12)
+    return out
+
+
+def _jet_hold(up):
+    def gen(rng, n):
+        # "ding-ding": two pings a major third apart, E6 -> G#6 for on, G#6 -> E6 for off
+        a, b = (1318.5, 1661.2) if up else (1661.2, 1318.5)
+        out = zeros(n)
+        add_into(out, ping(ns(0.3), a, 0.12, 1.0), 0.0, 1.0)
+        add_into(out, ping(ns(0.3), b, 0.14, 1.0), 0.13, 1.0)
+        return out
+    return gen
+
+
+def s_jet_low_beep(rng, n):
+    # one soft round beep: 880 Hz sine with its 2nd harmonic at -18 dB, 120 ms
+    m = ns(0.12)
+    tone = [a + 10.0 ** (-18.0 / 20.0) * b for a, b in zip(osc(880.0, m), osc(1760.0, m))]
+    out = zeros(n)
+    add_into(out, mul(tone, env_gate(m, 0.008, 0.08, 0.032)), 0.0, 1.0)
+    return out
+
+
+def s_valve_hiss_loop(rng, n):
+    # a brighter, steadier hiss than the jets: noise high-passed at 2 kHz, a gentle swell once per 1 s loop (the
+    # brief's 0.5 Hz, rounded to a whole cycle per loop)
+    air = lp(hp(noise(rng, n), 2000.0), 9000.0)
+    return [v * (0.85 + 0.15 * math.sin(TAU * 1.0 * i / SR)) for i, v in enumerate(air)]
+
+
+def s_valve_dial_tick(rng, n):
+    # a small dial tick
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.04), 4000.0, 1.0, 0.004), 0.0, 1.0)
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -2978,6 +3062,40 @@ SOUNDS = [
     ("OversizeCanoeThunk", s_oversize_canoe_thunk, 0.6, False, 0.08,
      "Placeholder: a hollow aluminium canoe 'thunk' with a short ring",
      "`UCargoCrateType::DamageSound` on the canoe's crate type (14d; volume 0.8). ATT_SFX_Medium"),
+    # F6e-3 the Gibby Jets (Docs/Art/Brief_F6e_GibbyJets.md section 5)
+    ("JetFwipLoop", s_jet_fwip_loop, 0.5, True, 0.0,
+     "Gibby Jets firing: a soft breathy hiss (band-pass 2.5 kHz, 8 Hz flutter, low-passed 6 kHz)",
+     "F6e-3: one looping component per suit while any nozzle fires; +3 dB and pitch +5 % per extra firing direction. Wearer: 2D at -6 dB low-passed 3 kHz; others: 3D ATT_SFX_Small"),
+    ("JetFwipStart_01", _jet_fwip(1), 0.12, False, 0.02,
+     "A short jet 'fwip' (band-pass sweeping 1.2 to 3.5 kHz), take 1",
+     "F6e-3: on each firing bit's rising edge (a direction starts), a random take. ATT_SFX_Small"),
+    ("JetFwipStart_02", _jet_fwip(2), 0.12, False, 0.02,
+     "Jet 'fwip', take 2", "F6e-3: as JetFwipStart_01"),
+    ("JetFwipStart_03", _jet_fwip(3), 0.12, False, 0.02,
+     "Jet 'fwip', take 3", "F6e-3: as JetFwipStart_01"),
+    ("JetSputter", s_jet_sputter, 0.15, False, 0.03,
+     "A jet 'pft' (band-pass falling 2 kHz to 700 Hz, a tiny thump)",
+     "F6e-3: each sputter on-pulse. ATT_SFX_Small"),
+    ("JetCutOut", s_jet_cut_out, 1.2, False, 0.1,
+     "The jets cutting out: a two-part cough, then a sad whistle falling 1,200 to 380 Hz with vibrato",
+     "F6e-3: once when the jets cut out on unclip. ATT_SFX_Small"),
+    ("JetEmptyClick", s_jet_empty_click, 0.3, False, 0.04,
+     "Empty tank: two dry valve clicks and a faint hiss",
+     "F6e-3: jets pressed on an empty tank, owner only (PlaySound2D)"),
+    ("JetHoldOn", _jet_hold(True), 0.45, False, 0.1,
+     "Station hold on: 'ding-ding' up a major third (E6, G#6)",
+     "F6e-3: hold bit rising edge. Wearer 2D, others quiet 3D ATT_SFX_Small"),
+    ("JetHoldOff", _jet_hold(False), 0.45, False, 0.1,
+     "Station hold off: 'ding-ding' down a major third (G#6, E6)",
+     "F6e-3: hold bit falling edge. Wearer 2D, others quiet 3D ATT_SFX_Small"),
+    ("JetLowBeep", s_jet_low_beep, 0.15, False, 0.02,
+     "Low tank: one soft round 880 Hz beep",
+     "F6e-3: every 2 s while the jet tank is Low (the code times it). Wearer 2D, others quiet 3D ATT_SFX_Small"),
+    ("ValveHissLoop", s_valve_hiss_loop, 1.0, True, 0.0,
+     "The JET TOP-UP valve filling: a bright steady hiss (high-passed 2 kHz) with a gentle swell",
+     "F6e-3: AEvaJetTopUpValve, looping while the valve is held. ATT_SFX_Small"),
+    ("ValveDialTick", s_valve_dial_tick, 0.05, False, 0.01,
+     "The valve's dial tick", "F6e-3: AEvaJetTopUpValve, every 10 % filled. ATT_SFX_Small"),
 ]
 
 

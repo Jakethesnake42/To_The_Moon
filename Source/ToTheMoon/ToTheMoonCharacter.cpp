@@ -14,6 +14,7 @@
 #include "Engine/LocalPlayer.h"
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaCrewLook.h"
+#include "EVA/EvaJetsFXComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaToolBelt.h"
@@ -212,6 +213,9 @@ AToTheMoonCharacter::AToTheMoonCharacter(const FObjectInitializer& ObjectInitial
 
 	// F6d: the player's suit colour on the body, suit parts, tether and uniform bands (every machine, cosmetic)
 	CreateDefaultSubobject<UEvaCrewLookComponent>(TEXT("EvaCrewLook"));
+
+	// F6e-3: the Gibby Jets' plumes and sounds (every machine but a dedicated server, cosmetic, nothing replicated)
+	CreateDefaultSubobject<UEvaJetsFXComponent>(TEXT("EvaJetsFX"));
 
 	// The suit belt's tool lanyards (F6b, physics-netcode): the clipped tools, replicated; found with UEvaToolBeltComponent::Get
 	CreateDefaultSubobject<UEvaToolBeltComponent>(TEXT("EvaToolBelt"));

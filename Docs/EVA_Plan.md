@@ -1040,7 +1040,8 @@ full build):**
 ## F6e: Suit thrusters, the Gibby Jets (Jake, 20 Dec 2026)
 
 **Status (24 Dec 2026): F6e-1 built, needs playtest (reviewed by reading at 9915c6d; checklist at the end of this doc);
-F6e-2 (refills, pilot line) built, needs playtest (reviewed by reading at dd0f72c); F6e-3 not started.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
+F6e-2 (refills, pilot line) built, needs playtest (reviewed by reading at dd0f72c); F6e-3 (look and sound) built, needs
+playtest (reviewed by reading at 180334b).** Owner: game-designer. Built after the Earth launch (E1-E6) and the
 dome terminal (T1-T4); the main session slots it in `Docs/Roadmap.md`. Every number is a PLACEHOLDER for playtest.
 Design calls are marked **[Claude, 20 Dec 2026]**; change any.
 
@@ -1363,6 +1364,35 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
       - 3 m outside the door refused, 3 m inside allowed.
 - **F6e-3. The look and sound (Should).** art-director brief, pipeline-artist backpack, VFX and sounds; editor-operator
   hooks them up. Until then the nozzles are invisible and the HUD carries it.
+  - **F6e-3 gameplay side, as built (gameplay-coder, 24 Dec 2026; since built and tested in 2P).** Brief: `Docs/Art/Brief_F6e_GibbyJets.md`.
+    - `UEvaJetsFXComponent` (`EVA/EvaJetsFXComponent.h`) on every character. Cosmetic, every machine but a dedicated server, nothing replicated. It reads `TTMEvaPhysicsBridge::GetJets` (mask, sputter) and `GetJetCues` (the counters; the first look only learns them, so a late joiner hears no old cues).
+    - **VFX:** one `NS_GibbyJet` per backpack `Jet_*` socket, made on first fire and kept for the suit (8 a suit at most). Active while its bits fire; `User.Thin` = 1 while sputtering, and each pulse re-activates it (the onset burst). `NS_GibbyJetCutOut` once at `Jet_Down_L` / `_R`. The wearer doesn't see the nozzles behind them; the `Jet_Fwd` pair stays visible.
+    - **Sound:** one `SFX_JetFwipLoop` a suit (+3 dB and +5 % pitch per extra direction; none while sputtering). On a direction starting, a random `SFX_JetFwipStart` take, or `SFX_JetSputter` on a sputter pulse (one per 60 ms at most). Also `SFX_JetCutOut`, `SFX_JetHoldOn` / `Off` (none on the cut-out frame, where the hold goes off too), `SFX_JetLowBeep`, and `SFX_JetEmptyClick` for the wearer only.
+      - The wearer hears their own jets 2D at -6 dB, low-passed at 3 kHz, and the beep and dings 2D.
+      - Others hear everything 3D on the sound's attenuation, with the beep and dings at 0.4 volume.
+      - All of it is tunable on the component.
+    - **Valve:** BeginPlay swaps in `SM_JetValve_Base` and `SM_JetValve_Knob` (on the `Knob` socket) when they are imported, and hides the floating label.
+      - Sounds: `SFX_ValveHissLoop` while anyone holds it (every machine). `SFX_ValveDialTick` every `ValveRefillSeconds` / 10 held, timed locally rather than from the tank.
+      - `SFX_FullDing` when a tank fills, multicast from the server (unreliable).
+      - **[Claude, 24 Dec 2026]** The ticks follow hold time, not the tank, so other players hear them without the tank being replicated finely.
+    - The suit locker's refill plays `SFX_FullDing` at the locker too (`MulticastJetsFullDing`, every machine).
+    - A late joiner hears the valve's hiss if someone is already holding it (BeginPlay replays the press).
+    - **Backpack yaw:** ABP_Unarmed holds the Manny torso about 23 deg off the actor's facing at idle, and less in the walk blend (the pack swings -33 to 0 deg), and the pack inherits it.
+      - A -23 deg socket offset (180334b) squared the pack but broke its fit (one edge 7 cm into the torso) and swung while walking. **[Coordinator, 24 Dec 2026]** It is undone: `BackpackSocketYawDeg` is 0 and the pack sits flush on the torso.
+      - **[Coordinator, 24 Dec 2026]** The plumes aim in the actor's frame, because the thrust does. Each nozzle's Niagara component follows its socket's place, with absolute rotation set every tick to the actor's rotation times its design direction:
+        - Aft_L/R yaw -/+135.
+        - Fwd_L/R yaw -/+30, pitch -10.
+        - Up pitch +90, Down pitch -90 (L = -Y).
+        - The cut-out wisp spawns the same way.
+      - Headless `ttm.EvaSuitYawTest` (`Tools/Tests/eva/suit_yaw_headless.sh`, `-RenderOffscreen` because Niagara won't spawn under -nullrhi): all 8 plumes within 3 deg of design, standing 3 s and walking 4 s (12 m). PASS at 0.00 deg. The pack's own yaw is logged as information.
+    - **The wearer's braking cue [Coordinator, 24 Dec 2026]:** the wearer sees none of their real nozzles. While the Back bit fires, two NS_GibbyJet puffs sit in camera space for the wearer only, at the edges of a 90 deg FOV and never over the centre:
+      - each 70 cm ahead, 35 cm out and 15 cm down, turned 15 deg out, with User.LifeScale 1.5;
+      - the offsets are editable on the component (`WearerBrakePuff*`).
+    - **Review nits:**
+      - The valve hiss replays on a fresh press, even inside the last fade, and the dial clock resets only on the first holder.
+      - The low-beep clock survives a rail grab and let-go; only a refill above Low resets it (EvaJets.cpp, physics-netcode's file, a one-line change).
+      - A nozzle bit counts as stopped only after `StopHoldOffSeconds` (0.1 s), not while sputtering, so a hovering hold's mask flicker is one burn and one fwip.
+    - The wearer's muffle sets the audio component's `bEnableLowPassFilter` / `LowPassFilterFrequency` before `Play()`: the setters only reach a sound already playing.
 
 ### Test checklist (2-player PIE, listen server + 1 client; the client is the spacewalker unless it says otherwise)
 
@@ -1479,3 +1509,29 @@ Use real keys, not only the debug commands. `EvaJets <0-100>` sets the tank.
 - [ ] Fill at the valve and drift out past the rear door: the hold ends.
 - [ ] Try the valve from outside the hull, through a wall or porthole.
 - [ ] Catch the life ring, then clip on: note Space, HOLD and the strip.
+
+### F6e-3 playtest checklist (reviewer-qa, 24 Dec 2026)
+
+**Solo**
+- [ ] Fire each direction and diagonals: the hiss rises, stops cleanly, and the braking puffs show at the edges of the view with S.
+- [ ] STATION HOLD on and off, then anchored for 30 s while cargo or the ship moves you: no chatter of fwips.
+- [ ] `EvaJets 26`, then fly: beep every 2 s under 25 %, coughing pulses under 10 %, one click per press when empty.
+- [ ] Unclip while thrusting: one cough and wisp, no hold ding on top.
+- [ ] Valve: hiss, ticks, one ding at full. Let go and press again very fast: does the hiss stay? Locker refill: one ding.
+
+**2 players** (host watches client, then swap)
+- [ ] Nozzles match the direction, seen from behind, the side and above. The pack sits flat on the back from above, standing, walking, jumping and floating.
+- [ ] Each cue plays once on each machine; the muffle is on your own jets only.
+- [ ] Both on the valve at once; one lets go: the other keeps the hiss.
+- [ ] Join while the other player is holding the valve, flying, or low on gas: hiss and plumes right, no burst of old cues.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Sputtering crewmate: coughs still read as pulses, not a steady stream or silence.
+- [ ] No doubled cut-out or hold dings; no plume left on after they stop.
+
+**Try to break it**
+- [ ] Take the suit off, die or drift out of sight, leave the game while firing: no hiss left playing, no puffs left in the air.
+- [ ] Mash WASD, Space and the valve.
+- [ ] Unclip and clip on again several times fast.
+- [ ] 4 players all thrusting at once: listen for dropped or piled-up sounds, watch the frame time.
+- [ ] Package the game once: plumes, valve art and sounds are all there.

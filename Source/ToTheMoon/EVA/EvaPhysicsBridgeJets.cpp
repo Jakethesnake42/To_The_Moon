@@ -52,6 +52,20 @@ bool TTMEvaPhysicsBridge::GetJets(const ACharacter* Character, FEvaJetReadout& O
 	OutJets.ThrustWorldCmS2 = OutJets.bLive ? Move->GetEvaJetPushNow() : FVector::ZeroVector;
 	OutJets.Spool01 = OutJets.bLive ? Move->GetEvaJetSpool() : 0.0f;
 	OutJets.FiringMask = Move->GetEvaJetFiringMask();
+	OutJets.bSputtering = OutJets.bLive && Move->IsEvaJetSputtering();
+	OutJets.Cues = Move->GetEvaJetCues();
+	return true;
+}
+
+bool TTMEvaPhysicsBridge::GetJetCues(const ACharacter* Character, FTTMEvaJetCues& OutCues)
+{
+	OutCues = FTTMEvaJetCues();
+	const UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeJetsLocal::EvaJetsMove(Character);
+	if (!Move)
+	{
+		return false;
+	}
+	OutCues = Move->GetEvaJetCues();
 	return true;
 }
 

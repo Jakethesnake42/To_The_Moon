@@ -49,7 +49,7 @@ Milestones and what's next. The main session keeps this current with Jake.
    MotionIllusion V4 (climb-out); E5 builds V1's Origin Earth layer if it isn't in yet.
 4J. **EVA suit thrusters, the Gibby Jets (Jake, 20 Dec 2026)** — spec written (`Docs/EVA_Plan.md`, F6e): omnidirectional
    thrust for floating spacewalkers (Left Shift up, Left Ctrl down, Space toggles a station hold for repair work), a
-   40 s tank refilled free at the suit locker or a hold valve. Stages F6e-1 to F6e-3. **In progress (22 Dec 2026), F6e-1 first;** 4N still waits on Jake's review [Claude].
+   40 s tank refilled free at the suit locker or a hold valve. Stages F6e-1 to F6e-3. **Done (24 Dec 2026): F6e-1 PR 60, F6e-2 PR 61, F6e-3 look and sound in its PR; needs a playtest.** Next: milestone 5 resumes with stage 17 (vitals and death); 4N still waits on Jake's review [Claude].
 4N. **Freer flying: navigation that matters (Jake, 20 Dec 2026)** — spec written, waiting for Jake's review; **not to
    be started until he approves the plan.** Queued right after 4E (the Earth launch and the dome terminal) [Claude,
    20 Dec 2026; Jake to confirm it goes before milestone 5 resumes, open question 1]. Jake kept the flight model (the

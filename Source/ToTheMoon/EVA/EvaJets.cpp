@@ -496,6 +496,65 @@ uint8 UToTheMoonCharacterMovementComponent::GetEvaJetFiringMask() const
 	return AreEvaJetsLive() ? EvaJetFiringMaskNow : 0;
 }
 
+bool UToTheMoonCharacterMovementComponent::IsEvaJetSputtering() const
+{
+	if (IsEvaSimulatedProxy())
+	{
+		return (ReplicatedEvaJetMask & TTMEvaJetNozzle::SputterBit) != 0;
+	}
+	return GetEvaJetState() == ETTMEvaJetState::Sputter;
+}
+
+void UToTheMoonCharacterMovementComponent::UpdateEvaJetCues(float DeltaTime)
+{
+	// F6e-3, every machine (proxies from the replicated state and hold bit): edges of the jets' state as cue counters
+	using namespace TTMEvaJetsLocal;
+	const ETTMEvaJetState State = GetEvaJetState();
+	const bool bHold = IsEvaStationHoldOn();
+	if (bEvaCuePrimed)
+	{
+		if (TTMEvaJetsIsLiveState(EvaCueLastState) && State == ETTMEvaJetState::TetheredOnly)
+		{
+			++EvaJetCues.CutOut;
+		}
+		if (bHold != EvaJetCues.bHoldOn)
+		{
+			++EvaJetCues.HoldChanged;
+		}
+	}
+	EvaJetCues.bHoldOn = bHold;
+	EvaCueLastState = State;
+	bEvaCuePrimed = true;
+
+	// The beep: the first on entering Low, then every JetLowBeepSeconds (a local clock: cosmetic, not in step)
+	if (State == ETTMEvaJetState::Low || State == ETTMEvaJetState::Sputter)
+	{
+		EvaCueBeepLeft -= DeltaTime;
+		if (EvaCueBeepLeft <= 0.0f)
+		{
+			++EvaJetCues.LowBeep;
+			EvaCueBeepLeft = FMath::Max(0.2f, UEvaPhysicsSettings::GetTuning().JetLowBeepSeconds);
+		}
+	}
+	else if (IsEvaJetsInfinite() || GetEvaJetTankPercent() >= UEvaPhysicsSettings::GetTuning().JetLowPercent)
+	{
+		// Only a refill above Low restarts the clock: a rail grab and let-go (Standby and back) keeps its place
+		EvaCueBeepLeft = 0.0f;
+	}
+
+	// The owner only: a thrust press on an empty tank (Space is the puff then, not a press)
+	if (CharacterOwner && CharacterOwner->IsLocallyControlled())
+	{
+		const bool bPress = State == ETTMEvaJetState::Empty
+			&& (GetCurrentAcceleration().SizeSquared() > 1.0 || FMath::Abs(EvaJetVerticalInput) > 0.5f);
+		if (bPress && !bEvaCueLastPress)
+		{
+			++EvaJetCues.EmptyPress;
+		}
+		bEvaCueLastPress = bPress;
+	}
+}
+
 float UToTheMoonCharacterMovementComponent::GetEvaJetSpool() const
 {
 	return FMath::Clamp(EvaJetSpool.Size() / FMath::Max(UEvaPhysicsSettings::GetTuning().JetThrustCmS2, 1.0f), 0.0f, 1.0f);
@@ -697,7 +756,9 @@ void UToTheMoonCharacterMovementComponent::ServerUpdateEvaJets(bool bSuitJustOn)
 			*GetNameSafe(CharacterOwner), EvaKickNet.Id, T.KickAckTimeoutSeconds);
 	}
 	// What other players' machines show (the nozzles, HOLD, the pilot's jets figure)
-	const uint8 Mask = AreEvaJetsLive() ? static_cast<uint8>(EvaJetFiringMaskNow | (IsEvaStationHoldOn() ? TTMEvaJetsLocal::TTMEvaJetsHoldBit : 0)) : 0;
+	// (bit 7, F6e-3: sputtering, for the coughing look)
+	const uint8 Mask = AreEvaJetsLive() ? static_cast<uint8>(EvaJetFiringMaskNow | (IsEvaStationHoldOn() ? TTMEvaJetsLocal::TTMEvaJetsHoldBit : 0)
+		| (GetEvaJetState() == ETTMEvaJetState::Sputter ? TTMEvaJetNozzle::SputterBit : 0)) : 0;
 	if (ReplicatedEvaJetMask != Mask)
 	{
 		ReplicatedEvaJetMask = Mask;

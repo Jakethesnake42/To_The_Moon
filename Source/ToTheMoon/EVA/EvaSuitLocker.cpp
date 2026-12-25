@@ -265,6 +265,10 @@ void AEvaSuitLocker::BeginPlay()
 	{
 		SuitOffSound = TTMEva::LoadEvaSfx(TEXT("SFX_SuitOff"));
 	}
+	if (!JetsFullSound)
+	{
+		JetsFullSound = TTMEva::LoadEvaSfx(TEXT("SFX_FullDing"));
+	}
 	ApplyArt();
 	Super::BeginPlay();
 
@@ -443,6 +447,15 @@ void AEvaSuitLocker::MulticastSuitHoldSound_Implementation(uint8 Mode)
 	if (Sound)
 	{
 		HoldAudio = UGameplayStatics::SpawnSoundAtLocation(this, Sound, GetActorLocation() + GetActorUpVector() * 120.0f);
+	}
+}
+
+void AEvaSuitLocker::MulticastJetsFullDing_Implementation()
+{
+	const UWorld* World = GetWorld();
+	if (World && World->GetNetMode() != NM_DedicatedServer && JetsFullSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, JetsFullSound, GetActorLocation() + GetActorUpVector() * 150.0f);
 	}
 }
 
@@ -636,6 +649,7 @@ void AEvaSuitLocker::OnUseCompleted(APlayerController* User)
 		{
 			UE_LOG(LogEVA, Log, TEXT("[EVA] %s refilled their Gibby Jets at %s."), *GetNameSafe(User->PlayerState.Get()), *GetName());
 			User->ClientMessage(LOCTEXT("Refilled", "[Ship] Gibby Jets full. Go Further, Faster, Free-er!").ToString());
+			MulticastJetsFullDing();
 		}
 		return;
 	}

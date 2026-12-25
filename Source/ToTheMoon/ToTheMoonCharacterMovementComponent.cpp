@@ -1258,6 +1258,7 @@ void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevel
 	UpdateClientCrateStandIgnores();
 	UpdateAttachedPawnIgnores();
 	UpdateEvaTowIgnores();
+	UpdateEvaJetCues(DeltaTime);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

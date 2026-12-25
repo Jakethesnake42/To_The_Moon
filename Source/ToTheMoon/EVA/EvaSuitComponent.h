@@ -106,8 +106,10 @@ protected:
 	/** Every machine: the bay number meshes from SuitNumber. */
 	void ApplySuitNumber();
 
-	/** Every machine: Part on the body's Socket, else at FromFeet (actor frame, cm above the feet) on the body. */
-	void AttachSuitPart(UStaticMeshComponent* Part, FName Socket, const FVector& FromFeet) const;
+	/** Every machine: Part on the body's Socket (turned by SocketRotation there), else at FromFeet (actor frame, cm above
+	 *  the feet) on the body. */
+	void AttachSuitPart(UStaticMeshComponent* Part, FName Socket, const FVector& FromFeet,
+		const FRotator& SocketRotation = FRotator::ZeroRotator) const;
 
 	/** Every machine: the lamp, the helmet, the tick, the cached walk factor from bSuited. */
 	void ApplySuited();
@@ -131,6 +133,12 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Look")
 	FName BackpackSocketName = TEXT("BackpackSocket");
+
+	/** F6e-3: an extra turn of the backpack on BackpackSocket (deg, about its own up). 0: the pack sits flush on the
+	 *  animated torso, which ABP_Unarmed holds 0 to 33 deg off the actor's facing; the jet plumes aim in the actor's frame
+	 *  instead (UEvaJetsFXComponent), so they need no turn here. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Look")
+	float BackpackSocketYawDeg = 0.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Look")
 	FName ChestSocketName = TEXT("ChestSocket");

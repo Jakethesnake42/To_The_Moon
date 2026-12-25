@@ -4572,6 +4572,11 @@ DOME_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_dome.p
 if os.path.isfile(DOME_PY) and 'earthsky_meshes' in globals():
     exec(compile(open(DOME_PY, encoding='utf-8').read(), DOME_PY, 'exec'))
     dome_meshes()
+# ================================================================ 28. F6e-3 the Gibby Jets (look): build_f6e.py
+F6E_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_f6e.py')
+if os.path.isfile(F6E_PY):
+    exec(compile(open(F6E_PY, encoding='utf-8').read(), F6E_PY, 'exec'))
+    f6e_meshes()
 
 SECTION = 'Kit'
 
@@ -4603,7 +4608,9 @@ if 'earthfield_post_build' in globals():
 if 'earthsky_post_build' in globals():
     earthsky_post_build()                       # Earth launch E5: tris, bounds, the Earth's facet colours
 if 'dome_post_build' in globals():
-    dome_post_build()                           # dome terminal T2: tris, bounds, sockets (UE), arch fit, tube end
+    dome_post_build()
+if 'f6e_post_build' in globals():
+    f6e_post_build()                            # F6e-3: tris, bounds, sockets (UE), the valve's Use box                           # dome terminal T2: tris, bounds, sockets (UE), arch fit, tube end
 
 # ================================================================ preview layouts
 
@@ -5771,7 +5778,9 @@ stage14d_previews()                             # mixed runs 14d: the oversize i
 if 'earthfield_previews' in globals():
     earthfield_previews()                       # Earth launch E2: Gibby Field assembled at X -20 km (render-hidden)
 if 'dome_previews' in globals():
-    dome_previews()                             # dome terminal T2: the berth, gangway and dome at Y +20 km (render-hidden)
+    dome_previews()
+if 'f6e_previews' in globals():
+    f6e_previews()                              # F6e-3: suits with the Gibby Jets, mock jet puffs, the valve (Y -20 km)                             # dome terminal T2: the berth, gangway and dome at Y +20 km (render-hidden)
 if 'earthsky_previews' in globals():
     earthsky_previews()                         # Earth launch E5: puffs, the punch shell, the Origin Earth, the cloud deck
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
@@ -6413,6 +6422,8 @@ if (not ONLY or ONLY == 'EarthSky') and 'earthsky_renders' in globals():
     earthsky_renders()                      # Earth launch E5: 52_EarthSky, 52_EarthSky_Keyframes
 if (not ONLY or ONLY == 'Dome') and 'dome_renders' in globals():
     dome_renders()                          # dome terminal T2: 53_Dome_Assets, 54_Dome_Layout
+if (not ONLY or ONLY == 'F6e') and 'f6e_renders' in globals():
+    f6e_renders()                           # F6e-3: 55_GibbyJets_Pack, 56_GibbyJets_FX
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

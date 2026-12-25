@@ -66,6 +66,20 @@ SETTINGS = {
     'OversizeTubaParp': ('M', 0.8, False),
     'OversizeClockBong': ('M', 0.8, False),
     'OversizeCanoeThunk': ('M', 0.8, False),
+    # F6e-3 the Gibby Jets (Docs/Art/Brief_F6e_GibbyJets.md section 5). 3D Small for the other players; the wearer's
+    # copy is PlaySound2D (attenuation ignored), -6 dB and low-passed in code. The empty click is owner-only (2D).
+    'JetFwipLoop': ('S', 0.5, True),
+    'JetFwipStart_01': ('S', 0.5, False),
+    'JetFwipStart_02': ('S', 0.5, False),
+    'JetFwipStart_03': ('S', 0.5, False),
+    'JetSputter': ('S', 0.6, False),
+    'JetCutOut': ('S', 0.7, False),
+    'JetEmptyClick': (None, 0.5, False),
+    'JetHoldOn': ('S', 0.5, False),
+    'JetHoldOff': ('S', 0.5, False),
+    'JetLowBeep': ('S', 0.4, False),
+    'ValveHissLoop': ('S', 0.5, True),
+    'ValveDialTick': ('S', 0.35, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large'}
 

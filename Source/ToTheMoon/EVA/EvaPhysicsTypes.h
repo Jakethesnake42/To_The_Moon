@@ -68,7 +68,55 @@ namespace TTMEvaJetNozzle
 	constexpr uint8 PushUp = 1 << 4;
 	constexpr uint8 PushDown = 1 << 5;
 	constexpr uint8 All = 0x3F;
+
+	/** F6e-3: the replicated mask's bit 7 (bit 6 is STATION HOLD): the jets are sputtering (under JetSputterPercent), so
+	 *  other players draw the thin, coughing look. UToTheMoonCharacterMovementComponent::IsEvaJetSputtering reads it. */
+	constexpr uint8 SputterBit = 1 << 7;
+
+	/** F6e-3: one nozzle socket on SM_Suit_Backpack (Docs/Art/Brief_F6e_GibbyJets.md, section 1) and the firing bits that
+	 *  light it: a socket is active if any of its bits is set. */
+	struct FSocket
+	{
+		const TCHAR* Name;
+		uint8 Bits;
+	};
+
+	/** The bit-to-socket table, the one place in code (the presentation reads it). */
+	inline constexpr FSocket Sockets[] = {
+		{ TEXT("Jet_Aft_L"), PushForward | PushRight },
+		{ TEXT("Jet_Aft_R"), PushForward | PushLeft },
+		{ TEXT("Jet_Fwd_L"), PushBack | PushRight },
+		{ TEXT("Jet_Fwd_R"), PushBack | PushLeft },
+		{ TEXT("Jet_Up_L"), PushDown },
+		{ TEXT("Jet_Up_R"), PushDown },
+		{ TEXT("Jet_Down_L"), PushUp },
+		{ TEXT("Jet_Down_R"), PushUp },
+	};
+	inline constexpr int32 SocketCount = static_cast<int32>(sizeof(Sockets) / sizeof(Sockets[0]));
+
+	/** Socket i of Sockets fires for this firing mask (bits 0-5; bits 6 and 7 are ignored). */
+	constexpr bool IsSocketFiring(int32 SocketIndex, uint8 FiringMask)
+	{
+		return SocketIndex >= 0 && SocketIndex < SocketCount && (Sockets[SocketIndex].Bits & FiringMask & All) != 0;
+	}
 }
+
+/** F6e-3: the jets' cosmetic cues as polled counters, on any machine (owner, server, other players' proxies, from
+ *  replicated state; no RPC). A counter that changed since the caller last looked = that cue fired (once per step, so
+ *  poll at least every frame or compare by difference). Any side. UToTheMoonCharacterMovementComponent::GetEvaJetCues. */
+struct FTTMEvaJetCues
+{
+	/** The jets cut out because the spacewalker unclipped (a live state to TetheredOnly). Not on an empty tank. */
+	uint32 CutOut = 0;
+	/** STATION HOLD went on or off (the hold bit's edge; it also goes off with the cut-out, in the same frame). */
+	uint32 HoldChanged = 0;
+	/** The low-tank beep, every JetLowBeepSeconds while the jets are Low or Sputter (the first on entering Low). */
+	uint32 LowBeep = 0;
+	/** Owner only (zero elsewhere): a thrust press (W/S/A/D, Shift/Ctrl) with the tank empty, the dry click. */
+	uint32 EmptyPress = 0;
+	/** STATION HOLD is on now, for HoldChanged's direction. */
+	bool bHoldOn = false;
+};
 
 /** F6e: what the suit's Gibby Jets can do right now (UToTheMoonCharacterMovementComponent::GetEvaJetState). Any side. */
 UENUM(BlueprintType)
@@ -307,6 +355,10 @@ struct FEvaPhysicsTuning
 	/** Low tank (%): the gauge goes amber and the backpack beeps (gameplay's wrist strip). Plan: 25. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "100"))
 	float JetLowPercent = 25.0f;
+
+	/** F6e-3: the low-tank beep's period (s) while Low or Sputter (FTTMEvaJetCues::LowBeep). Plan: every 2 s. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0.2", Units = "Seconds"))
+	float JetLowBeepSeconds = 2.0f;
 
 	/** Under this (%) the jets sputter: thrust in JetSputterOnSeconds / JetSputterOffSeconds pulses from the press. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "100"))

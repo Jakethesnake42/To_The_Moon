@@ -286,7 +286,7 @@ void UEvaSuitComponent::ApplySuitNumber()
 	Show(EarNumberRMesh, Ear);
 }
 
-void UEvaSuitComponent::AttachSuitPart(UStaticMeshComponent* Part, FName Socket, const FVector& FromFeet) const
+void UEvaSuitComponent::AttachSuitPart(UStaticMeshComponent* Part, FName Socket, const FVector& FromFeet, const FRotator& SocketRotation) const
 {
 	ACharacter* Character = Cast<ACharacter>(GetOwner());
 	if (!Part || !Character)
@@ -297,7 +297,7 @@ void UEvaSuitComponent::AttachSuitPart(UStaticMeshComponent* Part, FName Socket,
 	if (Body && !Socket.IsNone() && Body->DoesSocketExist(Socket))
 	{
 		Part->AttachToComponent(Body, FAttachmentTransformRules::KeepRelativeTransform, Socket);
-		Part->SetRelativeTransform(FTransform::Identity);
+		Part->SetRelativeTransform(FTransform(SocketRotation));
 		return;
 	}
 	// No skeleton socket: the art's stand-in spot (from the feet, actor frame), on the body so it follows a crouch
@@ -410,7 +410,7 @@ void UEvaSuitComponent::EnsureVisuals()
 		if (UStaticMesh* Pack = TTMEva::LoadEvaArt(TEXT("SM_Suit_Backpack")))
 		{
 			BackpackMesh = MakePart(TEXT("EvaBackpack"), Pack);
-			AttachSuitPart(BackpackMesh, BackpackSocketName, BackpackFallback);
+			AttachSuitPart(BackpackMesh, BackpackSocketName, BackpackFallback, FRotator(0.0f, BackpackSocketYawDeg, 0.0f));
 		}
 	}
 	if (!ChestBoxMesh)

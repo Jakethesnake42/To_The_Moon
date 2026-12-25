@@ -2617,6 +2617,38 @@ up the face, leaning out 3.9 degrees) faces GATE 1. The arches use the bottom tr
   berth's stub, the chrome sign pylon on the starboard rim with GIBBY'S / ORBITAL DEPOT both ways. `LAMPS`. No
   collision. It replaces `SM_Depot_Station` (hide that one).
 
+## F6e-3: the Gibby Jets (built 24 Dec 2026; not imported yet, import `--set F6e` with the editor closed)
+
+Brief: `Docs/Art/Brief_F6e_GibbyJets.md`. Build: `blender -b --factory-startup --python build_first_playable.py -- <out> --only F6e`
+(`F6E_NORENDER=1` skips the sheets). The backpack is `build_backpack()` / `gj_nozzles()` in `build_eva.py` (shared with the
+locker suit, built stowed); the valve, the post-build checks and the sheets are in `build_f6e.py`.
+
+| Asset | Tris (budget) | Notes |
+| --- | --- | --- |
+| SM_Suit_Backpack | 1769 (1800) | Same name, pivot and sockets TetherPoint, Beacon, Puff, Grab, Number. Two chrome bottles with Shuttle Orange fins, an orange cowl with a teal lip, the GIBBY JETS oval decal and the TETHERED USE ONLY plate, 8 chrome nozzle bells. Sockets Jet_Aft_L/R, Jet_Fwd_L/R, Jet_Up_L/R, Jet_Down_L/R at each bell's mouth, +X = where the gas leaves. L = the wearer's left = UE -Y. |
+| SM_SuitLocker_Suit | 2789 | The locker suit carries the pack stowed: no shoulder outriggers or forward nozzles, so it fits its bay (X +-22.9 cm vs the bay's +-25.2). |
+| SM_SuitLocker | 1236 | Only its bay halos change (they follow the pack outline). Same sockets. |
+| SM_JetValve_Base | 880 (900) | Pivot = the plate's back centre on the wall, +Z out of the wall, +X down. Socket Knob at UE (0, -3, 9). Inside the Use box (X, Y +-13, Z -4..12). |
+| SM_JetValve_Knob | 148 (150) | Pivot on its axis; turns about +Z. |
+
+Sounds (Tools/Audio/synth_sfx.py, settings in Tools/Audio/import_sfx.py, imported by the same `--set F6e`): SFX_JetFwipLoop and
+SFX_ValveHissLoop loop; SFX_JetFwipStart_01-03, SFX_JetSputter, SFX_JetCutOut, SFX_JetEmptyClick (2D), SFX_JetHoldOn,
+SFX_JetHoldOff, SFX_JetLowBeep, SFX_ValveDialTick.
+
+Niagara (NS_GibbyJet with User.Thin for the sputter, NS_GibbyJetCutOut): `fx_f6e_build.py` runs in the OPEN editor through
+the NiagaraToolsets bridge (`python Tools/Tests/mcp_call.py script Art/FirstPlayable/fx_f6e_build.py`), like
+`Tools/Tests/fx/f6_fx_build.py`. Niagara has no headless authoring API.
+
+Sheets: `Renders/55_GibbyJets_Pack(_Gray).png` (the pack from behind, the side, 3/4 with the nozzle arrows, the decal; 10 m on Deep
+Space and on a cream hull; the valve head-on and beside the CYCLE panel), `Renders/56_GibbyJets_FX(_Gray).png` (mock puffs:
+forward, strafe right, up, sputter, cut-out, strafe side-on).
+
+Review 1 (24 Dec 2026, imported headless with `--set F6eR1`): J4 Jet_Fwd_L/R aimed 30 deg out and 10 deg down (UE rot
+P -10, Y -+30; loc (0.2, -+29.7, 16.0)); J5 the TETHERED USE ONLY plate 16 x 3.6 with the stencil at cap 1.8, bold, condensed
+x0.5 across to fit one line; the valve's JET TOP-UP plaque 2 mm proud of the hazard border (top Z 2.2), letters at Z 2.3.
+fx_f6e_build.py carries the J1-J3 values, `User.LifeScale` (float, 1: multiplies every life) and kick(), which rewrites one
+HLSL input per emitter after the stack is built so the compile is not stale.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
