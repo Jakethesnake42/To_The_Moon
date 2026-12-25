@@ -1246,6 +1246,10 @@ private:
 	bool bCrewRagdollGravity = true;
 	FVector CrewLeashLastTarget = FVector::ZeroVector;
 	bool bCrewLeashTargetValid = false;
+	/** The leash rests (no force, so the ragdoll can sleep) once the capsule and the pelvis have been still a while. */
+	bool bCrewLeashResting = false;
+	float CrewLeashStillSeconds = 0.f;
+	FVector CrewLeashRestOffset = FVector::ZeroVector;
 	bool bCrewRagdollWarned = false;
 	/** Last seen (to log transitions once per machine). */
 	uint8 CrewLastSeenState = 0;

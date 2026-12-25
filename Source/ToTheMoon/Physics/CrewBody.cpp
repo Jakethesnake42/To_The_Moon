@@ -55,6 +55,12 @@ namespace TTMCrewBodyLocal
 
 	/** The pelvis rests this far above the bottom of a lying (crouched) capsule. */
 	constexpr float TTMCrewBodyPelvisRestCm = 20.0f;
+	/** The leash rests after the capsule and the pelvis have been still (under these speeds, cm/s) this long (s), and
+	 *  wakes when the capsule moves or the pelvis is pushed this far (cm) from where it came to rest. */
+	constexpr float TTMCrewBodyLeashStillTargetCmS = 2.0f;
+	constexpr float TTMCrewBodyLeashStillPelvisCmS = 4.0f;
+	constexpr float TTMCrewBodyLeashStillSeconds = 0.5f;
+	constexpr float TTMCrewBodyLeashWakeOffsetCm = 8.0f;
 	/** The leash's acceleration cap (cm/s^2): a big jump is a snap, not a launch. */
 	constexpr float TTMCrewBodyLeashMaxAccel = 6000.0f;
 }
@@ -391,6 +397,10 @@ bool UToTheMoonCharacterMovementComponent::CanServerBeginCrewCarry(const ACharac
 	{
 		return Fail(TEXT("the carrier is floating"));
 	}
+	if (IsSeatAnchored(Carrier))
+	{
+		return Fail(TEXT("the carrier is seated"));
+	}
 	if (GetCarriedCrew() != nullptr || GetPassengerCarryMode() != ETTMPassengerCarryMode::None || IsAnchoredToHandle())
 	{
 		return Fail(TEXT("the carrier's hands are full"));
@@ -616,7 +626,8 @@ void UToTheMoonCharacterMovementComponent::ServerUpdateCrewCarry()
 		ServerEndCrewCarry(ECarryEnd::DropInPlace, FVector::ZeroVector);
 		return;
 	}
-	if (GetCrewBodyState() == EBodyState::Normal || CarrierMove->IsCrewInputLocked())
+	// (A carrier who sits down sets the body down first: seats hold their occupant at MOVE_None, IsSeatAnchored)
+	if (GetCrewBodyState() == EBodyState::Normal || CarrierMove->IsCrewInputLocked() || IsSeatAnchored(Carrier))
 	{
 		ServerEndCrewCarry(ECarryEnd::SetDown, FVector::ZeroVector);
 		return;
@@ -820,6 +831,8 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 			Mesh->WakeAllRigidBodies();
 			Mesh->SetAllPhysicsLinearVelocity(Velocity);
 			bCrewLeashTargetValid = false;
+			bCrewLeashResting = false;
+			CrewLeashStillSeconds = 0.0f;
 			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on (%d bodies)."), *GetNameSafe(CharacterOwner), Mesh->Bodies.Num());
 		}
 		Mesh->SetAllBodiesPhysicsBlendWeight(1.0f);
@@ -889,6 +902,36 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 
 	const FVector Pos = Pelvis->GetUnrealWorldTransform().GetLocation();
 	const FVector Offset = Target - Pos;
+	// At rest (lying still, the capsule still): no force, so the bodies can sleep. A capsule move (a jolt, a carry, a pull)
+	// or the pelvis knocked off its rest spot wakes it.
+	using namespace TTMCrewBodyLocal;
+	const bool bTargetStill = TargetVelocity.SizeSquared() < FMath::Square(TTMCrewBodyLeashStillTargetCmS);
+	if (bCrewLeashResting)
+	{
+		if (bTargetStill && FVector::DistSquared(Offset, CrewLeashRestOffset) < FMath::Square(TTMCrewBodyLeashWakeOffsetCm))
+		{
+			return;
+		}
+		bCrewLeashResting = false;
+		CrewLeashStillSeconds = 0.0f;
+		Mesh->WakeAllRigidBodies();
+	}
+	if (bTargetStill && Pelvis->GetUnrealWorldVelocity().SizeSquared() < FMath::Square(TTMCrewBodyLeashStillPelvisCmS))
+	{
+		CrewLeashStillSeconds += DeltaTime;
+		if (CrewLeashStillSeconds >= TTMCrewBodyLeashStillSeconds)
+		{
+			bCrewLeashResting = true;
+			CrewLeashRestOffset = Offset;
+			Mesh->PutAllRigidBodiesToSleep();
+			return;
+		}
+	}
+	else
+	{
+		CrewLeashStillSeconds = 0.0f;
+	}
+
 	if (Offset.SizeSquared() > FMath::Square(RagdollSnapDistanceCm))
 	{
 		// Too far (a teleport, a set-down, the carry start): move the whole ragdoll over
