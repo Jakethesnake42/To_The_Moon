@@ -403,6 +403,12 @@ public:
 	/** Any side: the nozzles firing now (TTMEvaJetNozzle bits, the body's frame). Replicated to other players. */
 	uint8 GetEvaJetFiringMask() const;
 
+	/** Any side (F6e-3): the jets are sputtering, for the coughing look (other players: the replicated mask's bit 7). */
+	bool IsEvaJetSputtering() const;
+
+	/** Any side (F6e-3): the jets' cosmetic cue counters (FTTMEvaJetCues), updated every tick on every machine. */
+	const FTTMEvaJetCues& GetEvaJetCues() const { return EvaJetCues; }
+
 	/** Owner and server: the jets' push now (world cm/s^2, thrust and hold braking) and the thrust spool 0..1. */
 	FVector GetEvaJetPushNow() const { return EvaJetPushNow; }
 	float GetEvaJetSpool() const;
@@ -522,6 +528,14 @@ public:
 	/** The latest move (not replayed; cosmetic and debug): the jets' whole push, the nozzles firing. */
 	FVector EvaJetPushNow = FVector::ZeroVector;
 	uint8 EvaJetFiringMaskNow = 0;
+
+	/** F6e-3 cosmetic cues (any machine, every tick: UpdateEvaJetCues) and what they were last seen as. */
+	FTTMEvaJetCues EvaJetCues;
+	ETTMEvaJetState EvaCueLastState = ETTMEvaJetState::None;
+	bool bEvaCuePrimed = false;
+	bool bEvaCueLastPress = false;
+	float EvaCueBeepLeft = 0.f;
+	void UpdateEvaJetCues(float DeltaTime);
 
 	/** The view as the server gets it (pitch and yaw through 16-bit shorts, no roll). */
 	static FRotator QuantizeEvaView(const FRotator& View);

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "EVA/EvaPhysicsTypes.h"	// F6e-3: FTTMEvaJetCues, TTMEvaJetNozzle::Sockets
 
 class ACharacter;
 class AEvaTetherReel;
@@ -163,12 +164,19 @@ namespace TTMEvaPhysicsBridge
 		/** The thrust being applied now, world (cm/s^2; zero when none), and the spool 0 to 1. */
 		FVector ThrustWorldCmS2 = FVector::ZeroVector;
 		float Spool01 = 0.0f;
-		/** The nozzle firing mask (for the VFX later; F6e-3). */
+		/** The nozzle firing mask, TTMEvaJetNozzle bits 0-5 (sockets: TTMEvaJetNozzle::Sockets / IsSocketFiring). */
 		uint8 FiringMask = 0;
+		/** F6e-3: sputtering now, the thin coughing look (every machine; other players from the replicated mask's bit 7). */
+		bool bSputtering = false;
+		/** F6e-3: the cosmetic cue counters (see FTTMEvaJetCues; also GetJetCues, which works inside too). */
+		FTTMEvaJetCues Cues;
 	};
 
 	/** The jets of Character. False when it has none to show (inside, or unsuited). */
 	bool GetJets(const ACharacter* Character, FEvaJetReadout& OutJets);
+
+	/** F6e-3: the jets' cosmetic cue counters anywhere (inside too, unlike GetJets). False without our movement. Any side. */
+	bool GetJetCues(const ACharacter* Character, FTTMEvaJetCues& OutCues);
 
 	/** F6e-2: the suit's tank anywhere, inside too (GetJets is outside only): percent 0..100 (whole on the owner and the
 	 *  server, 5 % steps elsewhere) and the debug infinite tank. False without a suit. Any side. Gameplay's
