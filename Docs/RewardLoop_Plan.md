@@ -1,6 +1,6 @@
 # Reward Loop Plan: the bank, the catalogue, cosmetics and ship upgrades (milestone 5)
 
-**Status (18 Dec 2026): spec only, nothing built.** Owner: game-designer, numbers by economy-designer. The build spec for
+**Status (25 Dec 2026): R1 built (company save and bank); R2 build spec ready ("R2 build spec" under section 12); R3-R5 spec only.** Owner: game-designer, numbers by economy-designer. The build spec for
 the part of milestone 5 that `Docs/Roadmap.md` said "still needs a spec": the company bank, the shop, cosmetics and ship
 upgrades, with the roof pillbox asteroid blaster (`Docs/ShipLayout_Plan.md` section 11) as the first big upgrade. Every
 design call here was made by Claude while Jake was away and is marked **[Claude, 18 Dec 2026]**; the full list is in
@@ -89,6 +89,8 @@ Nothing in a run changes because of the reward loop except what you bought.
 ## 2. The Hangar (between runs)
 
 **[Claude, 18 Dec 2026]**
+
+> Updated for the build in "R2 build spec" (section 12, 25 Dec 2026): the Hangar is held on the Gate 3 deck at Gibby Field, crates are locked until the gate opens, and the debug `MissionStart` skips it.
 - After CONTINUE the next run's level loads (as today) but holds in **the Hangar**: no clock, no passengers or freight
   at the gate yet, the boarding gate's shutter down. Players spawn on the pad. Everything they bought is already on the
   ship.
@@ -115,6 +117,8 @@ Nothing in a run changes because of the reward loop except what you bought.
 ## 3. Gibby's Wish Book (the catalogue)
 
 **[Claude, 18 Dec 2026]**
+
+> R2 builds the team side with two items (lava lamp, bobblehead), one pending order at a time, returns by the requester or host, and no vouchers; see "R2 build spec" (25 Dec 2026).
 
 **How it looks:** a fat catalogue on the lectern. Use it and the camera settles on the open pages (the rest of the crew
 sees you leafing through it, pages flipping). Tabs on the side: **SHIP** (upgrades), **LIVERY & CABIN** (ship
@@ -342,7 +346,7 @@ prop that wobbles with felt motion (it may fall off; it costs nothing and goes b
 | Stage | What | Owners | Test |
 | --- | --- | --- | --- |
 | **R1. Company save and bank** | `UTTMCompanySave` (3 slots), `UCompanyComponent` (replicated bank, record, owned ids), Payout writes the net, Easy Credit and the floor, the ledger strip, the company menu (or a debug default company) | gameplay-coder | 2 players: run, ledger matches the statement; quit at results and reload, bank kept; force a -4,000 run: Easy Credit line, floor, CREDIT HOLD |
-| **R2. The Hangar and the Wish Book** | The Hangar hold before Boarding (`bInHangar`, the gate lever, `TTM.SkipHangar`), `DT_Catalogue` from `Data/Catalogue.csv`, requisition, countersign, cancel, returns, vouchers, unlocks from the record, the Fit-Out Crew for decor and the bobblehead | gameplay-coder; editor-operator places the kiosk and lever; pipeline-artist the props | 2 players: order, countersign from the client, item fitted on both screens; a lapsed order spends nothing; return before the gate; refused in debt; solo needs no countersign |
+| **R2. The Hangar and the Wish Book** | The Hangar hold on the Gate 3 deck (`bInHangar`, the gate lever, crates locked, debug skips), `DT_Catalogue` with an `InShop` column, the Wish Book with the lava lamp and the bobblehead, requisition, countersign, cancel, returns, CREDIT HOLD refusal, decor sockets. No vouchers (25 Dec 2026). Full spec: "R2 build spec" below | economy-designer (CSV), art-director (brief), gameplay-coder, pipeline-artist (import, placeholders), editor-operator (placement, tests) | See "R2 build spec", test list |
 | **R3. First upgrades and the pillbox in the shop (P3)** | Quick-Ratchet, Long-Reach Hose, Padded Seats; the pillbox bought (after P1 and P2), `bHasPillbox` read from the company | gameplay-coder, physics-netcode (hose, straps); economy-designer re-runs the sims with each fitted | Each upgrade does its one thing for host and client; the pillbox appears after purchase only |
 | **R4. Personal cosmetics and the allowance** | Allowance at Payout, the YOU tab, the locker mirror, equipped ids replicated, suit colour at the mirror, jumpsuit collar and cuffs, the colour rules in the materials | gameplay-coder; pipeline-artist the items | 3 players: each sees the others' hats and colours; a joiner with a taken colour gets the next free one; GB saved per machine |
 | **R5. Ship cosmetics and commendations** | Paint booth and liveries, decor sockets, the five commendations | gameplay-coder; editor-operator; pipeline-artist | Paint seen by a late joiner; Welcome Aboard after run 1 |
@@ -456,6 +460,199 @@ Try to break it:
 - [ ] `CompanyLoad 2` while on the results screen, then end the run: the new company is not charged for the old run.
 - [ ] Kill the process during the results screen: the bank is the closing, not the opening (saved at Payout start).
 
+### R2 build spec: the Hangar and Gibby's Wish Book (25 Dec 2026, ready to build)
+
+Every call here is **[Claude, 25 Dec 2026]** unless marked. It updates sections 2, 3 and 9 to what has been built since
+18 Dec (R1, the Earth launch at Gibby Field, the dome terminal, mixed runs, stage 17 V1-V5); where they differ, this
+section wins. One PR.
+
+#### What changed since 18 Dec, and what it means for R2
+
+| Built since | What R2 does with it |
+| --- | --- |
+| **R1** (`Company/`): `UCompanyComponent` on the game state, `FCompanyNetState` replicates the whole `FCompanyData` (bank, record, `OwnedIds`, `PaintId`, `Vouchers`, Easy Credit, pending flight) plus `bCreditHold`, `bSaveFailed`, the run ledger and `ChangeSerial`; host-only company edits (`IsLocalController()`); `WriteSave` with the NOT SAVED path | The Wish Book reads all of it from the replicated state. Purchases write the save through `WriteSave` and show NOT SAVED the same way. `OwnedIds` already exists, saves and replicates: R2 adds **no new saved field**. |
+| **Earth launch E1-E6:** home is **Gibby Field**, the ship parked at **Gate 3** (exterior HomeDock), the Gate 3 deck at hold-floor height holds the departure board, passenger queue, BAG DROP and the crate pallets; "Start engines" is off-block, then the taxi | The Hangar is held **on the Gate 3 deck at Gibby Field**, before off-block. Nothing about the taxi changes. |
+| **Dome terminal (T1-T4):** the arrival end at the depot, a flip board and horn | Not the Hangar: the dome is where runs end, the Hangar is where they start. R2 doesn't touch it. |
+| **Mixed runs, the Turnaround (14b):** shore leave inside Cargo Unload at the depot | Nothing in R2. A mixed run's CONTINUE goes to the Hangar like any other; the run type carries over as today. |
+| **Stage 17 V4:** death fees (250, +150 no body, Lone Crew Policy 500), TOTAL LOSS bills everything (in flight usually ends on the floor), the abandoned flight billed on load | A crew after a TOTAL LOSS reaches the Hangar on the debt floor and **on CREDIT HOLD**: the Wish Book is closed for them, the gate still opens. An abandoned flight is applied on load before the first Hangar, so the book shows the real bank. |
+
+#### Where the Hangar is, and how it fits the phase flow
+
+**Place:** Gibby Field, the **Gate 3 deck**, with the ship at the gate (exterior HomeDock, nav Parked, rear cargo door
+open as `MissionStart` leaves it). Not the pad or the dome. Players walk out of the hold onto the deck.
+- **The Wish Book lectern** (with its pneumatic tube) stands on the deck by the departure board, clear of the passenger
+  queue, BAG DROP and the crate pallets. editor-operator picks the spot in `Lvl_CargoRun` and `Lvl_PassengerRun`.
+- **The OPEN THE GATE lever** stands at the deck's passenger entrance (where the queue comes in from the terminal), on
+  a yellow-and-black post, with a GATE CLOSED shutter or rope across the entrance while the Hangar holds.
+- **The fitted decor** is aboard: the lava lamp on the cockpit shelf, the bobblehead on the pilot's dash.
+
+**Flow (server):**
+
+```
+Payout  --host CONTINUE (ServerRequestNextRun)-->  StartMission(run type)
+   StartMission: phase list, run type, OnMissionStarting + OnMissionStarted (every reset as today:
+   exterior HomeDock, crates on pallets, suits back, vitals full, the dead respawn)
+   then, NEW: if the Hangar is on, stop here:  phase None + bInHangar = true   <-- THE HANGAR (untimed)
+   host pulls OPEN THE GATE  -->  bInHangar = false, EnterPhaseAtIndex(0)  -->  Boarding (full clock) --> as today
+```
+
+- The Hangar is **not a new `EMissionPhase`** (phase ordinals are compared all over the code, `Docs/Gotchas.md`). The
+  phase stays **None** with a new replicated `bInHangar` on the director's `PhaseState`. `StartMission` is split: all of
+  today's work, then either `EnterPhaseAtIndex(0)` (no Hangar) or the hold. `ServerOpenGate` does the
+  `EnterPhaseAtIndex(0)` later.
+- Because the phase is None, `IsMissionActive()` is false in the Hangar: no timers, no fees, no vitals drains, no
+  checklist, "Start engines" refused, the V3 all-dead check off. The solo x1.25 timer is read when the gate opens (the
+  crew size then counts), and the join/leave rescale of Boarding works as today.
+- **When the Hangar runs:** after every CONTINUE, and at the first auto-start of a session (`bAutoStartMission`), so a
+  crew can shop before their first run.
+- **When it doesn't:** the debug `MissionStart [type]` command skips it (so every existing test script keeps working);
+  `MissionStart <type> hangar` enters it. A console variable `ttm.SkipHangar 1` skips it everywhere (scripts that use
+  `NextRun` or auto-start).
+- **Crates in the Hangar** sit on their pallets but cannot be grabbed ("Freight is still being counted. Open the gate
+  first."), so nobody loads the hold before the Boarding clock starts. Passengers and their bags arrive when Boarding
+  starts, as today (the manifest opens on the Boarding phase change).
+- **The departure board** (Gate 3) reads `GATE 3  CLOSED  /  BOARDING SOON`; the Next step line reads "Hangar: shop at
+  the Wish Book. Host: pull OPEN THE GATE to start boarding." (non-host: "... <host name> opens the gate."). The bank
+  shows in the top corner while in the Hangar.
+
+#### R2 scope (one PR): the smallest version worth playtesting
+
+**Must**
+1. **The Hangar hold** as above: `bInHangar`, `ServerOpenGate`, the split `StartMission`, crates locked, the debug skips,
+   the HUD line and bank readout, the board text.
+2. **The gate lever** (`AHangarGateLever`): host holds Use 1 s. Others get "Only the host can open the gate (<name>)."
+   Solo: you. Pulling it cancels any pending order and ends the return window.
+3. **The catalogue data:** a row struct matching `Data/Catalogue.csv`, imported as `DT_Catalogue` (headless import), with
+   a new column **`InShop`** (1 = listed in this build). R2 lists two rows: `DECOR_LavaLamp` (400) and
+   `DECOR_Bobblehead` (0). Every other row stays out of the book until its stage flips `InShop`.
+4. **The Wish Book** (`AWishBookLectern` + a local Slate/UMG panel, mouse UI like the results screen): Use opens it, Esc
+   closes it, the player stands still while reading. One page per listed item: name, price, pitch, and ORDER; owned
+   items show SOLD and (in the window) RETURN; locked items are grey with **COMING SOON TO YOUR DEPOT** and the progress
+   ("Complete your first run: 0/1"). The bank and a red **CREDIT HOLD** stamp across the page in debt. Two or more
+   players can read at once.
+5. **Requisition and countersign** (team items):
+   - ORDER sends `ServerWishBookOrder(ItemId)`. The server checks: in the Hangar; listed and unlocked; not owned; no
+     other order pending (one at a time per company); not CREDIT HOLD; `Bank - Price >= ShopClosedBelow` (0).
+   - **Solo** (exactly one connected player): paid and fitted at once.
+   - **Two or more:** a pending order (`ItemId`, price, requester, server end time) replicates; every HUD shows "Zib
+     wants the Lava lamp (400). Countersign at the Wish Book. 0:17". **Another** player holds Use on the lectern 1 s
+     within **20 s** (`Shop.CountersignSeconds`, `FCompanyTuning::CountersignWindowSeconds`). The server re-checks
+     everything at the countersign, then takes the price, adds the id to `OwnedIds`, writes the save, and plays the
+     tube thunk and the till. The requester can't countersign their own order.
+   - **Lapse:** 20 s with no countersign: "Order lapsed. Nothing was spent."
+6. **Cancel:** the requester or the host can cancel a pending order (CANCEL on the pending page, or Use on the lectern
+   while it is yours). The requester leaving cancels it.
+7. **Return:** "Gibby's 100% Satisfaction Guarantee*. *Until the gate opens." Anything bought in this Hangar visit can
+   be returned at the book for the full price paid: the requester or the host, no countersign (it only puts money
+   back). Returning removes the id, refunds the bank, writes the save. The return list is server-only for this visit
+   and is not saved: a host who quits in the Hangar keeps the purchase.
+8. **Refusal in debt:** with `bCreditHold` the book's ORDER buttons are greyed and the server refuses ("CREDIT HOLD: the
+   team side is closed until the bank is back above 0.") with the "rejected" honk. One rule for every team item,
+   the 0-credit bobblehead too. An order that would take the bank below 0 is refused the same way ("Not enough in the
+   bank: <bank> of <price>."). Returns are always allowed (they only add money).
+9. **Fitting:** `ACompanyDecorSocket` actors placed aboard with an `ItemId` (cockpit shelf: lava lamp; pilot's dash:
+   bobblehead). Each machine shows its decor when the replicated `OwnedIds` holds the id, so late joiners and every
+   later run see it with no new replication. A small smoke puff and a clatter when it appears (local, from the
+   change). Not grabbable in R2.
+10. **Unlocks from the record:** `UnlockType` / `UnlockCount` / `Requires` read against the replicated `FCompanyRecord`
+    and `OwnedIds`. The bobblehead is `RunsCompleted 1` in R2 (economy-designer row change; R5's Welcome Aboard
+    commendation later gives it free).
+11. **Debug (not in Shipping):** `WishBookList` (items, state, unlocks), `WishBookOrder <id>`, `WishBookSign`,
+    `WishBookCancel`, `WishBookReturn <id>`, `HangarOpen` (as the lever), `CompanyGive <id>` / `CompanyTake <id>`
+    (host only, like `CompanyBank`), and a headless `ttm.WishBookTest`.
+
+**Should:** the Fit-Out Crew clipboard sign that falls off when touched; the lava lamp's blobs moving; the
+bobblehead's head wobbling with felt motion (cosmetic, local).
+**Could:** other players see the reader's pages flip; the framed company record by the lectern.
+
+**Not in R2** (later stages): vouchers (no source exists since the side gig redesign; the field stays 0), ship upgrades
+and the pillbox (R3), the YOU tab, Gibby Bucks, the allowance and the locker mirror (R4), the paint booth, liveries,
+commendations and the record counters for plates, spacewalks and rocks (R5), the contract board.
+
+#### Server and client authority
+
+| Piece | Server | Owner client | Every client |
+| --- | --- | --- | --- |
+| Hangar hold, `bInHangar`, gate lever | Decides; `ServerOpenGate` host-only (`IsLocalController()`) | Lever prompt | `bInHangar` on `PhaseState` (replicated) |
+| Crates locked | Refuses the grab | Refusal text | Nothing new |
+| Catalogue rows | Reads `DT_Catalogue` | Reads the same table (static data) | Same |
+| Unlock state | Computes from the record | Computes the same from the replicated record for the page | Same |
+| Order, countersign, cancel, return | Validates every step (Hangar, listed, unlocked, owned, one pending, CREDIT HOLD, bank, different signer, window); moves the bank; writes the save | Sends the request; shows the reply | Pending order on `FCompanyNetState` (new, not saved): item, price, requester, end time, serial; the HUD line |
+| Return list | Server only (this visit) | RETURN shown from a replicated "bought this visit" id list on `FCompanyNetState` (not saved) | Same |
+| Decor shown | Nothing (no actor spawned) | Shows from `OwnedIds` | Same |
+| Save | `WriteSave` after every purchase and return; NOT SAVED path as R1 | Nothing | `bSaveFailed` as R1 |
+
+A client never reads or writes a save, never moves money, and never decides an unlock (R1's rule).
+
+**Save fields:** none new. `OwnedIds` (already `SaveGame` and replicated) gets the item ids. `SaveVersion` stays 2. The
+pending order and this visit's purchase list are replicated but not saved.
+
+#### Touched built systems and their regression checks
+
+| Built system | What R2 does | Check |
+| --- | --- | --- |
+| Mission director `StartMission`, auto-start, `NextRun`, CONTINUE | Split; Hangar hold | A full cargo, passenger and mixed run each through CONTINUE, Hangar, gate, Boarding; the debug `MissionStart` still goes straight to Boarding; Boarding's timer is full and solo x1.25 is read at the gate |
+| Boarding timer rescale on join and leave | Starts at the gate | A friend joins in the Hangar, then at Boarding |
+| Cargo manifest and grab | Crates locked in the Hangar | Crates grabbable at Boarding; carry test headless |
+| Passenger manifest and queue | Opens at Boarding (unchanged) | Passengers arrive only after the gate opens |
+| Pre-flight checklist, Start engines | Refused in the Hangar (phase None) | Start engines works in Pre-flight |
+| R1 banking and the ledger strip | Purchases move the bank between runs | Bank after a run, then a purchase, then the next run's opening matches; quit in the Hangar keeps the purchase |
+| Stage 17 V2/V3 MissionStart (dead respawn, vitals reset) | Runs before the Hangar hold | Two dead at Payout, CONTINUE: both alive in the Hangar |
+| V4 abandoned flight | Applied on load | Quit after lift-off, reload: Hangar shows the billed bank and CREDIT HOLD if below 0 |
+| HUD Next step line, departure board | Hangar text | Boarding text unchanged after the gate |
+| Test scripts (`Tools/Tests/...`) | Skip via the debug `MissionStart` or `ttm.SkipHangar 1` | The headless suites (vitals, crewbody, jets, valve, taxi) still pass |
+
+#### Test list (2 players, listen server + 1 client; then solo)
+
+- [ ] CONTINUE: both land in the Hangar on the Gate 3 deck; phase None, no timer; the board reads GATE 3 CLOSED; the
+  crates won't lift; Start engines is refused.
+- [ ] Client orders the lava lamp: both HUDs show the pending line and timer; the host countersigns: 400 leaves the
+  bank on both screens, the lamp appears in the cockpit on both, the save holds it after a restart.
+- [ ] The client tries to countersign its own order: refused. The order lapses after 20 s: nothing spent.
+- [ ] Host cancels a client's pending order; the client leaves with an order pending: cancelled.
+- [ ] Return the lamp before the gate: bank back to the full price, the lamp gone on both. After the gate: no RETURN.
+- [ ] Bobblehead: COMING SOON 0/1 on a fresh company; after one run, orderable at 0; countersigned; on the dash.
+- [ ] `CompanyBank -500`: CREDIT HOLD stamp, ORDER greyed, a forced order refused with the honk; a return still works.
+- [ ] Bank 300, lamp 400: refused "Not enough in the bank".
+- [ ] Non-host pulls the lever: refused with the host's name. Host pulls it with an order pending: order cancelled,
+  Boarding starts with the full clock, passengers and crates as today.
+- [ ] Late joiner in the Hangar sees the bank, the owned decor and a pending order; late joiner in flight sees the decor.
+- [ ] Two players order at once: one wins, the other is told an order is already pending.
+- [ ] Lag 100 ms / 2 %: countersign near the end of the window resolves once; no double charge.
+- [ ] **Solo:** order the lamp: paid and fitted at once, no countersign; return it; the gate lever is yours.
+- [ ] After a TOTAL LOSS (`Kill` both in flight): CONTINUE to the Hangar on CREDIT HOLD; the gate opens normally.
+- [ ] Regression list above.
+
+#### Build order and owners
+
+1. **economy-designer** (first, small, can run while code starts): the `InShop` column in `Data/Catalogue.csv` (1 for
+   `DECOR_LavaLamp` and `DECOR_Bobblehead`), the bobblehead's R2 unlock (`RunsCompleted 1`), and the price check below.
+2. **art-director:** a short brief `Docs/Art/RewardLoop_Brief.md` for the lectern and tube, the gate lever and shutter,
+   the lava lamp and the bobblehead (none exists yet). Engine-shape placeholders are fine for the code to start.
+3. **gameplay-coder:** everything in the Must list (director split, lever, locked crates, catalogue struct and loader,
+   the book actor and panel, orders, countersign, cancel, return, decor sockets, HUD, debug, `ttm.WishBookTest`).
+4. **pipeline-artist:** the headless `DT_Catalogue` import from the CSV, and the placeholder meshes from the brief.
+5. **editor-operator:** place the lectern, lever and two decor sockets in `Lvl_CargoRun` and `Lvl_PassengerRun`; update
+   test scripts that rely on auto-start or `NextRun` (`ttm.SkipHangar 1`); build; the 2P and solo tests.
+6. **reviewer-qa:** review (no client-trusted money, one charge per countersign, every leave path), `Docs/Mechanics.md`.
+
+physics-netcode has nothing in R2 (the decor is not a physics prop yet).
+
+#### For economy-designer: prices to check against the bank and the V4 fees
+
+- **The lava lamp at 400** against the 1,000 float: is it still the right "day one" buy now that a single death costs
+  250-400? A crew that buys it on day one and has a death on run 1 is still above 0 after a clean-ish run; please
+  confirm with `reward_sim.py` (W1, W2).
+- **The bobblehead at 0 with `RunsCompleted 1`** (until R5's commendation): confirm, and add the `InShop` column (1 for
+  the two R2 items, 0 for the rest).
+- **CREDIT HOLD after a TOTAL LOSS:** most TOTAL LOSS runs land on the floor (-2,500 / -2,000), so the shop is shut for
+  about one clean run. Is that the intended feel for R2's tiny catalogue, or should the floor or the start float move?
+  Re-run W6 (climb out of the floor) with the V4 fees in the mix.
+- **Returns at the full price** inside the Hangar visit: check there is no way to turn a return into money (a purchase
+  and return only move the same amount; vouchers, the only discount, are not in R2).
+- **The order refusal line** "would take the bank below 0" uses `ShopClosedBelow` (0): confirm that is the rule, rather
+  than letting an order take the bank down to exactly the floor.
+
 ## 13. Numbers and the sim
 
 `Tools/EconomySim/reward_sim.py` draws each run's net from the existing sims (ship damage on, the measured starter field
@@ -556,3 +753,19 @@ The catalogue must grow faster than a clean crew's bank, or money stops meaning 
 13. **Gibby's Crew Allowance:** 60 / 40 / 20 GB per player by stamp, x1.5 solo, so a hat comes every 3-4 missions.
 14. **Personal cosmetics:** 150 / 250 / 400 GB bands; no returns.
 15. **The long tail:** destination licences are the big credit sink of the next milestone; no interest on savings.
+
+## Design calls (25 Dec 2026, Claude while Jake was away; change any)
+
+1. The Hangar is held on the Gate 3 deck at Gibby Field (not the pad or the dome), with the phase None and a replicated
+   `bInHangar`; `StartMission` does every reset, then holds; the gate lever starts Boarding.
+2. The Hangar also opens at a session's first auto-start; the debug `MissionStart` and `ttm.SkipHangar 1` skip it.
+3. Crates can't be grabbed in the Hangar, so nobody loads before the Boarding clock.
+4. R2 lists only the lava lamp and the bobblehead (a new `InShop` column); the bobblehead is free after one run until
+   R5's commendation gives it.
+5. One pending order per company at a time; the requester or the host can cancel; the requester leaving cancels it.
+6. Returns by the requester or the host, no countersign, full price, only in this Hangar visit; the return list is not
+   saved.
+7. CREDIT HOLD refuses every team item, the 0-credit one too; an order may not take the bank below 0; returns always work.
+8. Pulling the gate cancels a pending order and ends the return window.
+9. No vouchers in R2 (no source exists since the side gig redesign).
+10. Decor is shown on each machine from the replicated `OwnedIds`; no new saved fields, `SaveVersion` stays 2.
