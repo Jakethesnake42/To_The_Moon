@@ -247,6 +247,49 @@ stamps. Six things must change before merge.
 
 Then the in-game shots from section 9.
 
+
+## Review 2: R2 in game (art-director, 25 Dec 2026)
+
+Shots: `Saved/Shots/RewardR2/` (2P PIE), grey copies in `gray/`. Against section 9 and `59_WishBook_UI.png`. Already
+with gameplay-coder, so not repeated here: the text overlaps in the book, the CREDIT HOLD stamp covering text, and the
+HUD readout overlap.
+
+**Verdict: pass with two fixes.**
+
+Review 1's fixes hold in game:
+- the SOLD ring reads GOPHER SPACELINES, as does the slip;
+- the CREDIT HOLD tag is cream with a red border and triangle;
+- the stamp's triangle is whole;
+- the FREE! flash greys on a locked page.
+
+The 3D set also reads in game:
+- the lever's lamp lights a true green, not cyan;
+- the lava lamp's blobs glow orange on the cockpit wall without reading as a warning light;
+- the fit-out puff shows on both machines;
+- the lectern, bookmark and placard read at arm's length, and the shutter's GATE CLOSED reads from the hold door.
+
+### Must fix before merge
+
+| # | What | Exact change | Who |
+| --- | --- | --- | --- |
+| G1 | **The departure board is blank in the Hangar** (`s1_deck_from_door_clean_server`, `s4_board_server`: an empty black face). It is the deck's biggest object and the spec's Hangar signal | Show `GATE 3  CLOSED  /  BOARDING SOON` on the board while `bInHangar`, and check that it fills normally once Boarding starts | gameplay-coder (board text); editor-operator if the placed board isn't bound |
+| G2 | **A locked page keeps its illustration in colour** (`s5_book_live_client1`: the bobblehead's orange head under COMING SOON). Only the price flash went grey, so the page still looks "available" | Grey the whole item illustration on a locked page (desaturate the image widget, as the flash), per section 5. The progress line keeps its Signal Blue diamond. The same rule covers the R3 pages (R3-1 N5) | gameplay-coder |
+
+### Nice to have
+
+- **Fonts:** the engine font reads cleanly, so it doesn't block R2. The Wish Book is the most font-led screen in the
+  game, though, and its headlines and stamps lose the catalogue feel without Righteous. Ask for UI stage U1's font
+  import before the R3 SHIP tab ships, and swap the book first (pipeline-artist import, gameplay-coder style).
+- **Bobblehead:** it sits on top of the glare shield, so its head pokes into the windshield's lower edge
+  (`s4_pilot_view_server`). It covers no instrument. Move it about 12 cm left, toward the pillar root, so it clears the
+  forward view of the taxi line (editor-operator).
+- **The deck reads as dusk:** in every deck shot the backdrop behind the railings is a flat dark navy, while the
+  pilot's view shows the sunny field. This is not R2 art. editor-operator checks what that surface is (the terminal
+  facade in a dark swatch, or an unlit backdrop). Gibby Field is a sunny day (ArtStyle).
+- **Passengers in the Hangar:** the four passengers already queue at the gate with their mood faces
+  (`s1_deck_from_door_clean_server`). The spec says they arrive at Boarding. This is a gameplay check, flagged for the
+  coordinator, not art.
+
 ---
 
 # Part R3: the first three ship upgrades (art-director, 25 Dec 2026)
