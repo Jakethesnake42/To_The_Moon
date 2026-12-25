@@ -189,3 +189,121 @@ def ed_fx_spawn():
     b.activate(True)
     unreal.NiagaraFunctionLibrary.spawn_system_at_location(w, c, unreal.Vector(0, 0, 9000), unreal.Rotator(0, 0, 0), unreal.Vector(1, 1, 1), True, True)
     log('ED_FX_SPAWN')
+
+def packyaw(tag):
+    """Pack world yaw minus actor yaw for the client's character, as seen on each machine."""
+    for m in MACHINES:
+        ch = walker(m)
+        bp = backpack(ch)
+        a = ch.get_actor_rotation().yaw
+        p = bp.get_world_rotation().yaw
+        dlt = (p - a + 180.0) % 360.0 - 180.0
+        log('%s PACKYAW %s: actor %.1f pack %.1f delta %.1f move %s' % (tag, m, a, p, dlt, ch.get_editor_property('character_movement').get_editor_property('movement_mode')))
+
+def fitcam(view='above', dist=80.0):
+    """Put the host's camera on the client's backpack: 'above' = behind and above, 'side' = to the pack's right,
+    'sideL' = to its left. Uses the server's copy of the client. Camera = pawn + 64 cm."""
+    s = d.server_pawn('client')
+    bp = backpack(s)
+    p = bp.get_world_location()
+    f = bp.get_forward_vector(); r = bp.get_right_vector(); u = bp.get_up_vector()
+    if view == 'above':
+        c = p - f * dist + u * dist * 0.8
+    elif view == 'top':
+        c = p + unreal.Vector(0, 0, dist * 1.2) - f * 15.0
+    elif view == 'back':
+        c = p - f * dist
+    elif view == 'side':
+        c = p + r * dist
+    else:
+        c = p - r * dist
+    d.teleport('server', c.x, c.y, c.z - 64)
+    log('FITCAM %s pack (%.0f, %.0f, %.0f) cam (%.0f, %.0f, %.0f)' % (view, p.x, p.y, p.z, c.x, c.y, c.z))
+
+def fitlook():
+    bp = backpack(d.server_pawn('client'))
+    p = bp.get_world_location()
+    d.look_at('server', (p.x, p.y, p.z))
+
+def fitcap(view, name, dist=110.0, who_world='server'):
+    """Free-camera shot of the client's pack from a SceneCapture2D in one PIE world (no player camera in the way).
+    view: top (straight down), above (behind and above), side (pack's right), sideL (pack's left), back (level, behind).
+    Writes Saved/Shots/F6e3/<name>.png."""
+    s = d.server_pawn('client') if who_world == 'server' else d.pawn('client')
+    w = s.get_world()
+    bp = backpack(s)
+    p = bp.get_world_location()
+    f = bp.get_forward_vector(); r = bp.get_right_vector(); u = bp.get_up_vector()
+    c = {'top': p + unreal.Vector(0, 0, dist) - f * 2.0, 'above': p - f * dist + u * dist * 0.8,
+         'side': p + r * dist, 'sideL': p - r * dist, 'back': p - f * dist}[view]
+    rot = unreal.MathLibrary.find_look_at_rotation(c, p)
+    xf = unreal.Transform(c, rot, unreal.Vector(1, 1, 1))
+    cap = unreal.GameplayStatics.begin_deferred_actor_spawn_from_class(w, unreal.SceneCapture2D, xf)
+    cap = unreal.GameplayStatics.finish_spawning_actor(cap, xf)
+    sc = cap.get_editor_property('capture_component2d')
+    rt = unreal.RenderingLibrary.create_render_target2d(w, 960, 720, unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB)
+    sc.set_editor_property('texture_target', rt)
+    sc.set_editor_property('capture_source', unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR)
+    sc.set_editor_property('fov_angle', 60.0)
+    sc.set_editor_property('capture_every_frame', False)
+    sc.capture_scene()
+    unreal.RenderingLibrary.export_render_target(w, rt, 'C:/Users/Mulli/Projects/To_the_Moon/Saved/Shots/F6e3', name + '.png')
+    cap.destroy_actor()
+    log('FITCAP %s %s pack (%.0f, %.0f, %.0f) cam (%.0f, %.0f, %.0f)' % (name, view, p.x, p.y, p.z, c.x, c.y, c.z))
+
+def hostpack(show):
+    """Show or hide the host's own backpack (and its children) in the host's world, so fit shots see past it."""
+    bp = backpack(d.pawn('server'))
+    if bp:
+        bp.set_visibility(bool(show), True)
+    log('HOSTPACK %s %s' % (show, bp is not None))
+
+def torsofit(tag, machine='server'):
+    """Pack yaw vs the torso: the shoulder line (upperarm_l -> upperarm_r) yaw, the pack's parent bone yaw, and the
+    fore/aft offset of the pack's left and right edges (+-half width along the pack's right vector) from the plane of
+    the shoulders, which shows how far one edge sinks and the other stands off."""
+    ch = walker(machine)
+    bp = backpack(ch)
+    m = bp.get_attach_parent()
+    sock = bp.get_attach_socket_name()
+    bone = m.get_socket_bone_name(sock)
+    def yaw(v):
+        return unreal.MathLibrary.atan2(v.y, v.x) * 57.29578
+    l = m.get_socket_location('upperarm_l'); r = m.get_socket_location('upperarm_r')
+    sh = r - l                                   # shoulder line, left to right
+    sh_yaw = yaw(sh)
+    pr = bp.get_right_vector()
+    pr_yaw = yaw(pr)
+    by = m.get_socket_rotation(bone).yaw
+    a = ch.get_actor_rotation().yaw
+    # fore/aft of pack edges relative to the torso plane: project (edge - pack centre) on the torso back normal
+    n = unreal.Vector(-sh.y, sh.x, 0.0); n = n * (1.0 / max(n.length(), 0.001))   # torso forward (sign checked below)
+    if n.dot(ch.get_actor_forward_vector()) < 0:
+        n = n * -1.0
+    p = bp.get_world_location()
+    offs = []
+    for hw in (20.0, 32.0):
+        el = p - pr * hw; er = p + pr * hw
+        offs.append('hw%.0f L %+.1f R %+.1f' % (hw, (el - p).dot(n), (er - p).dot(n)))
+    d_ = (pr_yaw - sh_yaw + 180.0) % 360.0 - 180.0
+    log('%s TORSO %s: actor %.1f bone %s %.1f shoulders %.1f packRight %.1f pack-vs-shoulders %+.1f | edge fore(+)/aft(-) vs torso: %s' % (
+        tag, machine, a, bone, by, sh_yaw, pr_yaw, d_, ', '.join(offs)))
+
+def tetherend(tag):
+    """Distance from the client's pack TetherPoint socket to the nearest cable / hook instance on each machine."""
+    for m in MACHINES:
+        ch = walker(m)
+        bp = backpack(ch)
+        tp = bp.get_socket_location('TetherPoint')
+        best = []
+        for c in ch.get_components_by_class(unreal.InstancedStaticMeshComponent):
+            n = c.get_instance_count()
+            dmin, at = 1e9, None
+            for i in range(n):
+                p = c.get_instance_transform(i, True).translation
+                dd = (p - tp).length()
+                if dd < dmin:
+                    dmin, at = dd, p
+            if n:
+                best.append('%s n%d nearest %.1f cm' % (c.get_name(), n, dmin))
+        log('%s TETHEREND %s: TetherPoint (%.0f, %.0f, %.0f) | %s' % (tag, m, tp.x, tp.y, tp.z, ' ; '.join(best)))
