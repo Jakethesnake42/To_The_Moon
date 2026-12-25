@@ -32,7 +32,8 @@ FString TTMEvaPhysicsBridge::DescribeJets(const ACharacter* Character)
 	{
 		return FString();
 	}
-	FString Out = FString::Printf(TEXT("jets %d%%%s"), FMath::RoundToInt(FMath::Clamp(Jets.Tank01, 0.0f, 1.0f) * 100.0f),
+	const int32 Whole = FMath::RoundToInt(FMath::Clamp(Jets.Tank01, 0.0f, 1.0f) * 100.0f);
+	FString Out = FString::Printf(TEXT("jets %s%%%s"), *(Whole == 0 && Jets.Tank01 > 0.0f ? FString(TEXT("<1")) : FString::FromInt(Whole)),
 		Jets.bInfinite ? TEXT(" (infinite)") : Jets.bCutOut ? TEXT(" CUT OUT (unclipped)") : Jets.bEmpty ? TEXT(" EMPTY")
 		: Jets.bSputter ? TEXT(" sputter") : Jets.bLow ? TEXT(" low") : !Jets.bLive ? TEXT(" off") : TEXT(""));
 	Out += Jets.bHold ? (Jets.bHasAnchor ? FString::Printf(TEXT(" | hold on (anchor %.0f cm)"), Jets.AnchorOffsetCm) : FString(TEXT(" | hold on (braking)")))

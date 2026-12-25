@@ -2246,10 +2246,13 @@ bool AEvaAirlock::BuildPilotPanelLine(const UObject* WorldContextObject, FString
 				const FString Beacon = Outside ? Outside->BuildBeaconShortText() : FString();
 				// F6e-2: each spacewalker's tank in 5 % steps ("Zib, jets 40%"), so the reel minder can call the pit stop
 				TTMEvaPhysicsBridge::FEvaJetReadout Jets;
-				const FString JetsText = TTMEvaPhysicsBridge::GetJets(*It, Jets) && Jets.bHasJets
-					? (Jets.bInfinite ? FString(TEXT(", jets INF"))
-						: FString::Printf(TEXT(", jets %d%%"), FMath::FloorToInt(Jets.Tank01 * 100.0f / TTMEvaAirlockLocal::EvaAirlockJetsStepPercent) * TTMEvaAirlockLocal::EvaAirlockJetsStepPercent))
-					: FString();
+				// (rounded down; a living tank under the first step shows "<5%", never 0)
+				const bool bHaveJets = TTMEvaPhysicsBridge::GetJets(*It, Jets) && Jets.bHasJets;
+				const int32 JetsStep = bHaveJets ? FMath::FloorToInt(Jets.Tank01 * 100.0f / TTMEvaAirlockLocal::EvaAirlockJetsStepPercent) * TTMEvaAirlockLocal::EvaAirlockJetsStepPercent : 0;
+				const FString JetsText = !bHaveJets ? FString()
+					: Jets.bInfinite ? FString(TEXT(", jets INF"))
+					: JetsStep == 0 && Jets.Tank01 > 0.0f ? FString::Printf(TEXT(", jets <%d%%"), TTMEvaAirlockLocal::EvaAirlockJetsStepPercent)
+					: FString::Printf(TEXT(", jets %d%%"), JetsStep);
 				Names.Add(TTMSuitColours::ChipToken(It->GetPlayerState()) + TTMEvaAirlockLocal::EvaAirlockWho(*It) + JetsText
 					+ (Beacon.IsEmpty() ? FString() : TEXT(" ") + Beacon));
 			}

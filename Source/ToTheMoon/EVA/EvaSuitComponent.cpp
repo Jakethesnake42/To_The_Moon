@@ -57,7 +57,9 @@ namespace TTMEvaSuitLocal
 			bInOutDanger = true;
 			return TEXT("JETS EMPTY") + AndPuffs;
 		}
-		FString Out = FString::Printf(TEXT("JETS %d%%"), FMath::RoundToInt(FMath::Clamp(Jets.Tank01, 0.0f, 1.0f) * 100.0f));
+		// Whole percent; gas left under 0.5 % shows "<1%", never a living 0
+		const int32 Whole = FMath::RoundToInt(FMath::Clamp(Jets.Tank01, 0.0f, 1.0f) * 100.0f);
+		FString Out = Whole == 0 && Jets.Tank01 > 0.0f ? FString(TEXT("JETS <1%")) : FString::Printf(TEXT("JETS %d%%"), Whole);
 		if (Jets.bInfinite)
 		{
 			Out += TEXT(" INF");
@@ -696,8 +698,9 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		}
 		else
 		{
-			OutLine = Beacon.IsEmpty() ? FString(TEXT("ADRIFT: grab a rail or call for a crank"))
-				: FString::Printf(TEXT("ADRIFT  %s: grab a rail or call for a crank"), *Beacon);
+			// Short (11 fewer than "grab a rail or call for a crank"): with the jets and puffs after it, it must fit 960 px
+			OutLine = Beacon.IsEmpty() ? FString(TEXT("ADRIFT: rail or call a crank"))
+				: FString::Printf(TEXT("ADRIFT  %s: rail or call a crank"), *Beacon);
 		}
 		if (!TowHolding.IsEmpty())
 		{

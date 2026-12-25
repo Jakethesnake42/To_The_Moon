@@ -189,8 +189,9 @@ namespace TTMEvaPhysicsBridge
 	 *  the suit puff then (the caller jumps as before). */
 	bool ToggleStationHold(ACharacter* Character);
 
-	/** Server (debug): the tank level (0..1), the infinite tank, STATION HOLD on or off. False when not possible. */
-	bool SetJetTank(ACharacter* Character, float Tank01);
+	/** Server (debug): the tank level (0..1), the infinite tank, STATION HOLD on or off. False when not possible.
+	 *  SetJetTank's Why goes in the log line ("jets tank 40% (Why)"); null logs nothing. */
+	bool SetJetTank(ACharacter* Character, float Tank01, const TCHAR* Why = TEXT("EvaJets"));
 	bool SetJetsInfinite(ACharacter* Character, bool bInfinite);
 	bool SetStationHold(ACharacter* Character, bool bOn);
 

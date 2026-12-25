@@ -219,7 +219,8 @@ bool AEvaJetTopUpValve::FlushFill(APlayerController* User, float& InOutPendingPe
 	InOutPendingPercent = 0.0f;
 	if (NewPercent > Percent)
 	{
-		TTMEvaPhysicsBridge::SetJetTank(Character, NewPercent / 100.0f);
+		// Quiet: every 0.25 s flush would log a line; OnUseStarted / OnUseStopped log the fill's start and stop
+		TTMEvaPhysicsBridge::SetJetTank(Character, NewPercent / 100.0f, nullptr);
 	}
 	return NewPercent < TTMEvaValveLocal::EvaValveFullPercent;
 }

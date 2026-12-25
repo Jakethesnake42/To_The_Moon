@@ -410,7 +410,8 @@ public:
 	/** Any side: leverage for the pry and the mallet: braced, on a rail, or the station hold. */
 	bool HasEvaToolLeverage() const;
 
-	/** Server: set the tank (debug EvaJets, the suit going on, the F6e-2 refills). The owner's prediction jumps with it. */
+	/** Server: set the tank (debug EvaJets, the suit going on, the F6e-2 refills). The owner's prediction jumps with it.
+	 *  Why goes in the log line; null logs nothing (the valve's flushes: it logs the fill's start and stop itself). */
 	void ServerSetEvaJetTank(float Percent, const TCHAR* Why);
 
 	/** Server (debug EvaJetsInfinite): the tank never goes down. */
@@ -945,9 +946,10 @@ private:
 	UPROPERTY(Replicated)
 	uint8 ReplicatedEvaJetMask = 0;
 
-	/** Server -> everyone: the tank in 5 % steps (0..20; the pilot's CREW OUTSIDE line), and the jet state. */
+	/** Server -> everyone: the tank in 5 % steps (the pilot's CREW OUTSIDE line): 0 empty, else 1 + the step rounded down
+	 *  (1 = gas left, under 5 %; 21 = full). And the jet state. */
 	UPROPERTY(Replicated)
-	uint8 ReplicatedEvaJetPercent5 = 20;
+	uint8 ReplicatedEvaJetPercent5 = 21;
 
 	UPROPERTY(Replicated)
 	ETTMEvaJetState ReplicatedEvaJetState = ETTMEvaJetState::None;

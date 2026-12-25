@@ -312,6 +312,7 @@ void AEvaSuitLocker::HandleMissionStarted(EMissionRunType RunType)
 		ForceNetUpdate();
 	}
 	LockedHoldSeconds.Reset();
+	LockedRefills.Reset();
 	RecountSuits();
 }
 
@@ -631,7 +632,7 @@ void AEvaSuitLocker::OnUseCompleted(APlayerController* User)
 	{
 		// F6e-2: the server's tank, full; the owner's prediction jumps with the serial
 		ACharacter* Character = Cast<ACharacter>(User->GetPawn());
-		if (Suit->IsSuited() && TTMEvaPhysicsBridge::SetJetTank(Character, 1.0f))
+		if (Suit->IsSuited() && TTMEvaPhysicsBridge::SetJetTank(Character, 1.0f, TEXT("suit locker refill")))
 		{
 			UE_LOG(LogEVA, Log, TEXT("[EVA] %s refilled their Gibby Jets at %s."), *GetNameSafe(User->PlayerState.Get()), *GetName());
 			User->ClientMessage(LOCTEXT("Refilled", "[Ship] Gibby Jets full. Go Further, Faster, Free-er!").ToString());
