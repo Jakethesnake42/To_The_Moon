@@ -274,8 +274,9 @@ Meshes come from `Art/FirstPlayable/build_reward_r3.py` into `/Game/Art/FirstPla
 2. **The spec's "red LONG-REACH band" becomes Shuttle Orange.** Red is reserved for danger.
 3. **The padded seats need a mesh, not only a material swap.** `SM_Cabin_Seat` is already Cabin Teal, so a teal swap
    shows nothing. The **Must** is a flat cushion overlay, `SM_Cabin_Seat_Padded`, about the cost of a swap: plump teal
-   pads at matte 0.8 (the plastic is satin 0.5), orange piping, and a chrome trim on the back's rear edge. The
-   **Should** is the tufted version, `SM_Cabin_Seat_Tufted`, which replaces it.
+   pads (satin teal, as built and accepted), orange piping, and a chrome trim on the back's rear edge. The tufted
+   version, `SM_Cabin_Seat_Tufted`, replaces it. **Updated after Review R3-1: Tufted ships** (718 tris, under budget);
+   `_Padded` stays only as the code's fallback if `_Tufted` is missing.
 4. **The read comes from where the crew stand:**
    - the ratchets from standing in the hold aisle, 1-3 m away, looking down;
    - the port collar from the pump, 2-4 m away;
@@ -298,7 +299,7 @@ point's origin, the same as `SM_Zone_TieDown_Popped`), with +X along the rail.
 | --- | --- | --- |
 | Body | A chrome ratchet block, 10 L x 6 W x 5 H, rounded r 1, on the rail at **X +11 to +21** (beside the ring, never over it). Two side cheeks with a 12-tooth gear wheel r 2.4 showing between them | `ChromeTrim` |
 | Lever | A short lever, 9 long, r 0.9, lying back along the rail toward the ring, with a Hi-Vis grip 4 long, 1.5x. It is part of the same use point as the ring, so the Hi-Vis says "strap here" twice, side by side | `ChromeTrim`, `HiVisYellow` |
-| Tag | A small orange tab 4 x 2.4 on the body's +Y face: the round G badge r 0.9 and **Q-R** (Righteous, cap 0.9, cream) | `ShuttleOrange`, `HullCream` |
+| Tag | A small orange tab 4 x 2.4 on the body's +Y face: the round G badge r 0.9 and **Q-R** (Righteous, cap 0.9, cream). gameplay-coder yaws the mesh 180 deg on rails where this face would point at the wall (the block then sits at X -11 to -21, still beside the ring). **Review R3-1 adds an orange top plate** (fix R1) | `ShuttleOrange`, `HullCream` |
 
 - **Height:** at most 7 cm, so it stays below the ring's top (14.5 cm). The ring and its slate block are untouched; the
   strap band still leaves from the ring.
@@ -319,14 +320,14 @@ surface, +X out).
 | Part | Build (cm) | Swatch |
 | --- | --- | --- |
 | Collar | A chrome flange ring round the mouth: inner r **9.6** (just clear of the Ink mouth r 9), outer r **13.5**, standing **3 cm** proud of the boss (to X 12). 20 segments, smooth bevels. The ring lamp's tube (r 17, inner edge r 15) stays fully visible outside it | `ChromeTrim` |
-| Band | A Shuttle Orange band, 1.4 wide, round the collar's outer face: **LONG-REACH** twice round it in cream (Righteous, cap 0.9), with the round G badge r 1 between the words | `ShuttleOrange`, `HullCream` |
+| Band | **As built, accepted:** a Shuttle Orange band, 1.4 wide (r 11.25 to 12.65), on the flange's **front face**, because the ring lamp's tube hides the outer face. **LONG-REACH** twice round it in cream (Righteous, cap 0.9, at 12 and 6 o'clock), with the round G badge r 1 at 3 and 9 o'clock | `ShuttleOrange`, `HullCream` |
 | Spring clamp | Two chrome spring clips at 3 and 9 o'clock: a coil r 0.8 x 3 and a jaw 2.5 long reaching over the mouth's edge by **5 mm, no more**. The visible "clamp". The jaws must not enter the seat cone (25 cm, 35 deg) | `ChromeTrim` |
-| Tag | A tiny orange plate below the collar at 6 o'clock, 6 x 2: `CERTIFIED · PLEASE RETURN THE HOSE` (Nunito, cap 0.5). It is a close-up gag | `ShuttleOrange`, `HullCream` |
+| Tag | **As built, accepted:** a tiny orange plate on the boss at 6 o'clock, **below the collar and the ring lamp**, 6 x 2: `CERTIFIED · PLEASE RETURN THE HOSE` (Nunito, cap 0.5). It is a close-up gag | `ShuttleOrange`, `HullCream` |
 
 - **The seat is unchanged:** the nozzle still seats at `DepotSeatPoint`, the mouth's centre, and the collar adds no new
   collision. physics-netcode confirms that the 3 cm flange doesn't touch the seated nozzle's mesh. If it does, the flange
   drops to 2 cm; the seat point never moves.
-- **Tris:** 420. **Collision:** none.
+- **Tris:** **832, accepted** (was 420; the ship has only one). **Collision:** none.
 - **Read test:** from the pump, 3 m away, the orange ring round the mouth reads on the slate plate, inside the green
   ring lamp and the Hi-Vis chevrons. In grey, the orange band (mid grey) separates from the slate plate (dark) and the
   chrome (light).
@@ -346,20 +347,21 @@ These are overlays at `SM_Cabin_Seat`'s pivot (floor centre, passenger faces +X)
 | Rear piping | A Shuttle Orange piping line 0.8 wide, 2 cm inside the chrome trim, on the rear face. **This is the "we bought that" read from behind**: an orange outline on every seat back | `ShuttleOrange` |
 | Shoulder rolls | Two short bolsters r 3 x 16 on the back's top, either side of the belt lamp, with 6 cm of clear gap each side of the lamp dome | `CabinTeal` matte |
 
-- **Matte teal:** the palette has no matte Cabin Teal (cell 3 is satin 0.5). Don't add a cell; pipeline-artist puts the
-  pads on `MI_Palette` with the material's roughness override for this mesh, if the master has one. If not, they stay
-  satin and the piping and chrome carry the read. **No new palette cell either way.**
+- **Satin teal, accepted:** the pads are Cabin Teal satin (cell 3, 0.5), not matte. The piping and chrome carry the
+  read. No new palette cell.
+- **Pad sizes, accepted:** the pads are smaller than the table above, sized as built to clear the cream antimacassar,
+  the belt lamp and the call lamp. The clearances in the table still hold; the sizes are the build's.
 - **SitPoint unchanged:** the seated passenger sinks 2 cm into the pan pad. It is hidden under the body; nothing moves.
   The buckled belt's lap strap sits over the pad (BELT_Z 62 against the pad top at 53).
 - **Tris:** 360 per seat. **Collision:** none.
 
-**Should: `SM_Cabin_Seat_Tufted`** (replaces `_Padded` when it exists; code picks `_Tufted` if found, else `_Padded`)
+**Ships (was Should; Review R3-1): `SM_Cabin_Seat_Tufted`** (code picks `_Tufted` if found, else `_Padded`)
 
 - **Pan and back pads:** diamond tufted. The faces are split into a 4 x 3 (pan) and 4 x 4 (back) diamond grid, and each
   button point is pushed in 0.8 cm, which gives flat facets between buttons (low poly reads well here). Each button is a
   chrome stud r 0.7.
 - **Everything else:** the rear trim, piping and rolls stay as `_Padded`.
-- **Tris:** 900 per seat.
+- **Tris:** 900 per seat budget; **718 as built**. The back's buttons are Starlight dots on a denser grid than 4 x 4: accepted.
 - This is the ref 14 tufted look, and the base that `DECOR_Plaid` (R5) re-skins.
 
 **Read test:** from the rear door end of the aisle, at 6-8 m, the row of seat backs shows orange outlines and chrome
@@ -437,10 +439,10 @@ different: red blinking means "brace it", two green winks mean "held".
 
 **Triangle budget:**
 - about 4,300 in the hold (24 ratchets);
-- 420 on the port;
-- about 4,300 in the cabin with `_Padded` (12 seats; about 10,800 with `_Tufted`).
+- 832 on the port (accepted);
+- about 8,600 in the cabin with `_Tufted`, which ships (12 seats at 718).
 
-The cabin already draws 12 seats at about 1,400 tris each, so `_Tufted` adds about 60 %: acceptable at 12 seats, and
+The cabin already draws 12 seats at about 1,400 tris each, so `_Tufted` adds about 45 %: acceptable at 12 seats, and
 the first thing to drop if the cabin's frame time complains.
 
 **Shots for review** (editor-operator; 2P PIE, upgrades given with `CompanyGive`; each with and without, also in grey):
@@ -451,4 +453,55 @@ the first thing to drop if the cabin's frame time complains.
    passenger seated, and the call lamp lit.
 4. The Wish Book SHIP tab: each page live, and Long-Reach and Padded Seats locked.
 5. The fit-out ripple mid-way down the hold and the cabin, on the client.
+
+## Review R3-1: renders 61 and 62 (art-director, 25 Dec 2026)
+
+Renders: `Art/FirstPlayable/Renders/61_RewardR3.png` and `62_WishBook_R3.png` (+ `_Gray`). The accepted departures
+are folded into R3.0 to R3.8 above:
+- the collar at 832 tris, with its band on the front face and the CERTIFIED plate below the ring lamp;
+- smaller pads, in satin teal;
+- the ratchet's 180 deg yaw where its tag faces the wall.
+
+**Verdict: pass with fixes.**
+- The collar is the best of the three. At the port it reads at once: the orange LONG-REACH ring inside the green lamp,
+  the clamps clear of the seated nozzle.
+- From behind, the seat backs read as new: orange outline, chrome edge, the label and call lamp untouched.
+- The three ads are right on tone: the ZIP!, the 18 m tape, the "Ahhh".
+
+The ratchet does not yet read from where the crew stand, and one ad breaks a character rule.
+
+### Tufted or Padded: ship `SM_Cabin_Seat_Tufted` [Claude, 25 Dec 2026]
+
+- **It reads from the front.** In row 4, panel 3 (base, Padded, Tufted side by side), the flat Padded seat looks like
+  the base seat with its pinstripes taken away, a darker teal and nothing more. The tufted pan's diamond facets and the
+  back's button dots say "deluxe" from the aisle and from the front.
+- **The cost is under budget:** 718 tris against 900, about 8,600 for the cabin.
+- **The ad shows a tufted seat,** so the page now tells the truth about the purchase. The catalogue's lies belong in the
+  fine print, not in what you get.
+- `_Padded` stays in the repo as the code's fallback; nothing else uses it. `DECOR_Plaid` (R5) re-skins `_Tufted`.
+
+### Must fix before merge
+
+| # | What | Exact change | Who |
+| --- | --- | --- | --- |
+| R1 | **The ratchet doesn't read from standing.** Row 1, panels 1 and 2, with and without at about 2 m: the difference is a speck of chrome. The tag is on a side face, and from eye height the crew see the top | Add a **Shuttle Orange top plate** on the block's top face, 8 x 4, 2 mm proud, with a cream G badge r 1.2. Keep the side tag. That makes a row of orange dots along the rail, beside the yellow rings. Stay under 7 cm high and 220 tris. With the top plate, the 180 deg yaw only matters for the side tag | pipeline-artist |
+| R2 | **The passenger in the Padded Seats ad is a green alien.** Passengers are humans only (ArtStyle "Crew characters") | Face and hands in `SunsetHaze` (the passenger placeholder tone), with the hat and the smile kept. The green alien hand in the Quick-Ratchet ad is crew, so it stays | pipeline-artist |
+| R3 | **The catalogue rows are not filled in yet:** Pitch, WhatItDoes and FinePrint are empty and `InShop` is 0 in `Data/Catalogue.csv` | Enter the R3.5 copy, set `InShop` 1 for the three, and drop "lighter" from `UPG_LongHose`'s Removes text | economy-designer |
+| R4 | **No render shows the seat belt with Tufted** (R3.8, shot 3) | Shoot one tufted seat with the belt open and buckled, with a passenger seated, on both machines. Pass: the Hi-Vis tongues hang clear of the pan pad, the Go Green buckle sits on top of the pad (not buried), and the passenger sinks no more than 2 cm. If the buckle is buried, raise only `SM_Cabin_Seat_BeltBuckled`'s strap in the `_Tufted` case by the pad's height | editor-operator (shot); pipeline-artist (if it fails) |
+
+### Nice to have
+
+| # | What | Change | Who |
+| --- | --- | --- | --- |
+| N1 | The collar's orange band is thin from the pump at 3 m (row 2, panels 2 and 3) | Widen the band to 2.0 (r 11.0 to 13.0); the clamps and the words stay inside it | pipeline-artist |
+| N2 | The port's ring lamp renders cyan-white, which is the known `GoGreen_Glow` clip. The clamp's green winks need it to read green | `SM_Fuel_ShipPort`'s ring: `GoGreen_Lamp` on `MI_Palette_Lamp` (the ArtStyle lamp rule). This is pre-existing, so check it in the in-game shot first. If it reads cyan-white there, it becomes a must | pipeline-artist |
+| N3 | The tape measure in the Long-Reach ad is Hi-Vis, used as decoration (UI_Plan rule 9: reserved colours keep their meaning on paper) | Recolour the tape `HullCream` with Ink ticks and a Shuttle Orange case | pipeline-artist |
+| N4 | The seat-back piping is near the teal in grey and reads by hue and the chrome edge | Piping 1.2 wide (was 0.8) | pipeline-artist |
+| N5 | In the sheet's locked thumbnails only the price flash is grey | Confirm the panel greys the whole illustration on a locked page (R2's COMING SOON rule and W5). It is a panel job, not a texture | gameplay-coder |
+
+**Re-shoot after the fixes:**
+- the hold aisle at 2 m, with and without the ratchets (R1);
+- the Padded Seats ad (R2);
+- the tufted belt shot (R4);
+- the in-game shots from R3.8.
 
