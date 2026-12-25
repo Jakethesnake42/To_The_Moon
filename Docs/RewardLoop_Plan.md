@@ -1185,6 +1185,33 @@ As built on `claude/reward-r3`. Where this differs from the spec above, these no
 - **Tests:** `ttm.UpgradeTest [seats] [quit]` (`Tools/Tests/reward/upgrade_headless.sh` runs both maps).
   `ttm.WishBookTest` now expects the 5 InShop rows and clicks the two tabs.
 
+### R3 playtest checklist (reviewer-qa, 25 Dec 2026)
+
+On top of "Test list" in the R3 build spec. Run `rp_make_assets.py` first and set `ttm.Company.TestSaves 1`.
+
+Solo:
+- [ ] Buy and return each upgrade in one visit: bank exact, part gone, old hold times, 12 m hose, no cushion effect.
+- [ ] Lower a crate by a point as gently as you can, five times: it latches each time. Then bump it, step into it, throw it, drop it from the waist, stack it: none latch.
+- [ ] Set a crate down and watch from beside it: one clack, one strap. Unstrap: it does not re-latch.
+- [ ] Refuel, never brace: held, popped, held, popped; the next refuel starts with a hold again.
+- [ ] Lamp without the hose upgrade: dark, green, red blink. Nothing amber, nothing left lit after departure.
+
+2 players:
+- [ ] Client carries and sets down: latches on the host and shows for both. Co-lift: only after the last lets go.
+- [ ] Carry a crate while blacked out by debug near a point: note whether latching there looks right.
+- [ ] Two crates by one point, one crate between two points: one strap each, never two bands on one crate.
+- [ ] Seats bought, rough lift-off: seated passengers lose 6, standing 10; a thrown one loses 20.
+- [ ] Late joiner in the Hangar and in flight: all three parts, no puff.
+
+With lag (200 ms):
+- [ ] Client sets down and re-grabs inside 0.75 s: the grab wins. Client hose at full 18 m: no rubber band.
+
+Try to break it:
+- [ ] Set a crate down in the last second before off-block; strap by hand as the latch timer runs.
+- [ ] Pop a rail with a crate latched on it, weld it, watch for a re-latch.
+- [ ] `CompanyTake UPG_LongHose` mid-refuel and `CompanyTake UPG_QuickRatchet` mid-hold.
+- [ ] Fill every point, then leave 10 crates loose in reach: no hitch.
+
 ## 13. Numbers and the sim
 
 `Tools/EconomySim/reward_sim.py` draws each run's net from the existing sims (ship damage on, the measured starter field
