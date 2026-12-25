@@ -70,6 +70,8 @@ namespace TTMCrewBodyLocal
 	constexpr float TTMCrewBodyLeashMaxAccel = 6000.0f;
 	/** The held camera moving more than this in one frame (cm) is blended instead. */
 	constexpr float TTMCrewBodyCameraJumpCm = 40.0f;
+	/** The ragdoll starts with at most this speed (cm/s) of the capsule's. */
+	constexpr float TTMCrewBodyRagdollStartMaxCmS = 200.0f;
 
 	/** A bone's reference-pose transform in component space (identity when the mesh or bone is missing). */
 	FTransform TTMCrewBodyRefBoneCS(const USkeletalMeshComponent* Mesh, FName Bone)
@@ -953,7 +955,9 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 			Mesh->SetEnableGravity(bCrewRagdollGravity);
 			Mesh->bBlendPhysics = true;
 			Mesh->WakeAllRigidBodies();
-			Mesh->SetAllPhysicsLinearVelocity(Velocity);
+			// A stumble, not a dive: the capsule stops within the blackout's 30 cm, so the limbs keep only part of the speed
+			// (full speed sent a sprinter's ragdoll 1.5 m past its capsule, and it was put to sleep there)
+			Mesh->SetAllPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(TTMCrewBodyLocal::TTMCrewBodyRagdollStartMaxCmS));
 			bCrewLeashTargetValid = false;
 			bCrewLeashResting = false;
 			CrewLeashStillSeconds = 0.0f;

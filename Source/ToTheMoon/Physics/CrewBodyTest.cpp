@@ -330,9 +330,13 @@ namespace CrewBodyTestLocal
 			else if (bClientWasCarried)
 			{
 				++ClientCarryCount;
-				ClientCheck(ClientHeadStep < CrewBodyTestHeadStepCm && ClientCameraStep < CrewBodyTestHeadStepCm,
-					FString::Printf(TEXT("carry %d on the owner: head step max %.0f cm (%.2f s in), camera step max %.0f cm (want < %.0f), head gap max %.0f cm"),
-						ClientCarryCount, ClientHeadStep, ClientHeadStepAt, ClientCameraStep, CrewBodyTestHeadStepCm, ClientMaxHeadGap));
+				// Only the camera is checked here. The owner never draws its own third-person mesh (OwnerNoSee): on its machine
+				// the lift's first attached frame shows that hidden mesh already in the shoulder pose (a 250-340 cm head step
+				// at 0.00 s, every lag), while the camera, the only thing the owner sees, rises over the blend. The pose other
+				// players see is checked on the server (carry: head drift and step). The head step is logged for reference.
+				ClientCheck(ClientCameraStep < CrewBodyTestHeadStepCm,
+					FString::Printf(TEXT("carry %d on the owner: camera step max %.0f cm (want < %.0f); hidden head step max %.0f cm (%.2f s in), head gap max %.0f cm"),
+						ClientCarryCount, ClientCameraStep, CrewBodyTestHeadStepCm, ClientHeadStep, ClientHeadStepAt, ClientMaxHeadGap));
 				ClientCarryEndAt = Now;
 				Move->ResetClientCorrectionMax();
 			}
