@@ -682,8 +682,11 @@ read `FCompanyNetState` (PendingOrder, ReturnableIds, TubeSerial, PaidSerial, Ho
 - **The book's buttons** (`ServerWishBookAction`: ORDER, CANCEL, RETURN) work only within the Use reach of a lectern
   (250 cm plus 100 cm of lag slack, checked on the server), and never countersign: the lectern hold is the only way to
   sign. RETURN shows to the buyer and the host only (`FCompanyNetState::ReturnableBuyerKeys`).
-- **Tests don't touch the save:** `ttm.WishBookTest` and `ttm.VitalsTest` run in the company test sandbox
-  (`UCompanyComponent::BeginTestSandbox` / `EndTestSandbox`: saving off, the company put back in memory at the end).
+- **Tests don't touch the save:** any `-unattended` process, and (not in Shipping) a session with
+  `ttm.Company.TestSaves 1`, uses `TTM_Test_Company_<n>` and never `TTM_Company_<n>`; a missing test save starts as a
+  new company at 1,000; switching the cvar reloads the company at once [Claude, 25 Dec 2026]. `ttm.WishBookTest` and
+  `ttm.VitalsTest` also run in the company test sandbox (`UCompanyComponent::BeginTestSandbox` / `EndTestSandbox`)
+  for repeatable starting values, and their scripts fail if `TTM_Company_1.sav` changes.
 - **Freight is locked in the Hangar** (`TTMHangar::IsFreightLocked`, checked in the grabber on both sides).
 - **HUD:** the Hangar line and the pending line with its countdown; a bank readout top right. The departure board reads
   GATE 3 CLOSED / BOARDING SOON.

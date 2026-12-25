@@ -13,6 +13,11 @@
  *  (the listen-server host) reads or writes it, through UCompanyComponent.
  *  The active company is the one saved most recently (LastSavedUtc): loading a company writes it, so the next session
  *  starts with it. [Claude, 19 Dec 2026]
+ *
+ *  Test saves (R2 review, [Claude, 25 Dec 2026]): any -unattended process (every headless test) and, outside Shipping,
+ *  any session with ttm.Company.TestSaves 1 (PIE rounds) reads and writes "TTM_Test_Company_<Slot>" instead, and never
+ *  touches the real "TTM_Company_<Slot>". A missing test save starts as a new company at the start-up float. Switching
+ *  the cvar reloads the company on every server world at once (UCompanyComponent::ServerReloadForSaveFiles).
  */
 UCLASS()
 class TOTHEMOON_API UTTMCompanySave : public USaveGame
@@ -21,8 +26,20 @@ class TOTHEMOON_API UTTMCompanySave : public USaveGame
 
 public:
 
-	/** "TTM_Company_<Slot>". */
+	/** The active file name: "TTM_Company_<Slot>", or "TTM_Test_Company_<Slot>" with test saves on. */
 	static FString GetSlotName(int32 Slot);
+
+	/** The file name in one set, whichever is active: bTestSet "TTM_Test_Company_<Slot>", else "TTM_Company_<Slot>". */
+	static FString GetSlotNameIn(int32 Slot, bool bTestSet);
+
+	/** The .sav path on disk (<project>/Saved/SaveGames/<name>.sav on Windows). */
+	static FString GetSlotFilePath(int32 Slot, bool bTestSet);
+
+	/** True while the test set is in use: -unattended, or ttm.Company.TestSaves 1 (not in Shipping). */
+	static bool IsUsingTestSaves();
+
+	/** One line for the log: the active files and why ("TTM_Test_Company_<n> (-unattended) in C:/.../SaveGames"). */
+	static FString DescribeSaveFiles();
 
 	static bool IsValidSlot(int32 Slot);
 

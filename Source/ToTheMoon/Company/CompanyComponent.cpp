@@ -658,8 +658,37 @@ bool UCompanyComponent::WriteSave(const TCHAR* Why)
 	return bOk;
 }
 
+void UCompanyComponent::ServerReloadForSaveFiles(const TCHAR* Why)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	if (bTestSandbox)
+	{
+		UE_LOG(LogCompany, Warning, TEXT("[Company] The %s test sandbox is dropped: the save files changed."), *TestSandboxWho);
+		bTestSandbox = false;
+		DebugShopCrewOverride = 0;
+	}
+	if (bLedgerOpen)
+	{
+		UE_LOG(LogCompany, Warning, TEXT("[Company] This run's statement is dropped (%s): it banks into no company."), Why);
+	}
+	ShopResetVisit(Why, false);
+	bLedgerOpen = false;
+	NetState.Ledger = FCompanyRunLedger();
+	NetState.Slot = 0;
+	NetState.Company = FCompanyData();
+	LoadActiveCompany();
+	CommitNetState();
+	TTMCompanyLocal::CompanyTellHost(GetWorld(), FString::Printf(TEXT("[Company] %s: %s, bank %s (%s)."), Why, *NetState.Company.CompanyName,
+		*TTMCompanyLocal::CompanyMoney(NetState.Company.Bank), *UTTMCompanySave::GetSlotName(NetState.Slot)), TTMCompanyLocal::CompanyTellHostTries);
+}
+
 void UCompanyComponent::LoadActiveCompany()
 {
+	// The one line that says which files this session reads and writes
+	UE_LOG(LogCompany, Display, TEXT("[Company] Active %s"), *UTTMCompanySave::DescribeSaveFiles());
 	FString Why;
 	const int32 Slot = UTTMCompanySave::FindMostRecentSlot();
 	if (Slot != 0 && LoadCompany(Slot, Why))

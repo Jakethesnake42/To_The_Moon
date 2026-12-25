@@ -124,6 +124,10 @@ public:
 	 *  to it (a [Company] notice). */
 	bool ServerShopActionBy(APlayerController* By, EWishBookAction Action, FName ItemId, int32 ExpectedRequisitionNo = 0);
 
+	/** Server: the save set changed (ttm.Company.TestSaves): drops this session's company (an open run statement, the
+	 *  shop visit, a test sandbox) and loads the most recent company of the set now in use, or makes a new one. */
+	void ServerReloadForSaveFiles(const TCHAR* Why);
+
 	/** Any side: the buyer's key of a purchase that can still go back (empty if it can't). */
 	FString GetReturnBuyerKey(FName ItemId) const;
 

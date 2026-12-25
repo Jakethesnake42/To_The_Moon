@@ -28,6 +28,9 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/FileManager.h"
+#include "Misc/App.h"
+#include "Company/TTMCompanySave.h"
 
 #if !UE_BUILD_SHIPPING
 
@@ -54,6 +57,9 @@ namespace TTMWishBookTestLocal
 		int32 SavedBank = 0;
 		TArray<FName> SavedOwned;
 		bool bSaved = false;
+		/** The real save TTM_Company_1.sav before the test (size -1 = missing): an unattended run must leave it alone. */
+		int64 RealSaveSize = -1;
+		FDateTime RealSaveTime;
 
 		static TUniquePtr<FWishBookTestRun>& Active()
 		{
@@ -94,6 +100,14 @@ namespace TTMWishBookTestLocal
 				Company->EndTestSandbox();
 				Check(Company->GetNetState().Company.Bank == SavedBank && Company->GetNetState().Company.OwnedIds == SavedOwned && !Company->IsTestSandbox(),
 					FString::Printf(TEXT("the sandbox ends: bank %d and the owned items as before"), Company->GetNetState().Company.Bank));
+			}
+			if (FApp::IsUnattended() && bSaved)
+			{
+				const FString RealPath = UTTMCompanySave::GetSlotFilePath(1, false);
+				const int64 Size = IFileManager::Get().FileSize(*RealPath);
+				const FDateTime Time = IFileManager::Get().GetTimeStamp(*RealPath);
+				Check(Size == RealSaveSize && Time == RealSaveTime, FString::Printf(TEXT("the real save %s is untouched (size %lld, %s)"), *RealPath, Size,
+					Size < 0 ? TEXT("missing") : *Time.ToString()));
 			}
 			const bool bPass = Failures == 0 && Checks > 0;
 			UE_LOG(LogCompany, Display, TEXT("WISHBOOKTEST %s %d checks, %d bad"), bPass ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
@@ -179,6 +193,13 @@ namespace TTMWishBookTestLocal
 				SavedBank = Net.Company.Bank;
 				SavedOwned = Net.Company.OwnedIds;
 				bSaved = true;
+				RealSaveSize = IFileManager::Get().FileSize(*UTTMCompanySave::GetSlotFilePath(1, false));
+				RealSaveTime = IFileManager::Get().GetTimeStamp(*UTTMCompanySave::GetSlotFilePath(1, false));
+				if (FApp::IsUnattended())
+				{
+					WISHBOOKTEST_CHECK(UTTMCompanySave::IsUsingTestSaves() && UTTMCompanySave::GetSlotName(Net.Slot).StartsWith(TEXT("TTM_Test_Company_")),
+						FString::Printf(TEXT("-unattended: the test saves (%s)"), *UTTMCompanySave::GetSlotName(Net.Slot)));
+				}
 				// Nothing below touches the save on disk (a crash midway leaves it as it was)
 				Company->BeginTestSandbox(TEXT("ttm.WishBookTest"));
 				WISHBOOKTEST_CHECK(Company->IsTestSandbox(), TEXT("the test sandbox is on: saving off"));
