@@ -32,6 +32,7 @@ import argparse
 import os
 import statistics
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -139,7 +140,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", type=int, default=3000)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--quick", action="store_true", help="300 paired runs a row (about a minute; noisier numbers)")
     a = ap.parse_args()
+    if a.quick:
+        a.runs = 300
+    t0 = time.time()
+
+    def progress(text):
+        print(f"[upgrade_sim {time.time() - t0:5.0f} s] {text}", file=sys.stderr, flush=True)
     cfg = mix.load(os.path.join(DATA, "Milestone3_Economy.csv"), os.path.join(DATA, "Milestone4_Passengers.csv"),
                    os.path.join(DATA, "Milestone4F_Damage.csv"), os.path.join(DATA, "Milestone5_Mixed.csv"))
     ck = cargo.Checker()
@@ -153,8 +161,9 @@ def main():
     print("=" * 118)
 
     payback, feel = {}, {}
-    for name, (iid, price, sw, kinds, _) in VARIANTS.items():
-        print(f"\n{name}: {iid} {price}")
+    for vi, (name, (iid, price, sw, kinds, _)) in enumerate(VARIANTS.items()):
+        progress(f"variant {vi + 1}/{len(VARIANTS)}: {name}")
+        print(f"\n{name}: {iid} {price}", flush=True)
         print(f"  {'crew':<14} " + "  ".join(f"{k:>10}" for k in KINDS) + f"  {'career a run':>13} {'payback':>8}")
         for players in (1, 2, 3, 4):
             for prof in ("clean", "sloppy", "chaotic"):
@@ -217,6 +226,7 @@ def main():
           + f"  {'price for 20 runs, sloppy pair':>32}")
     sens = {}
     for scale in (0.5, 0.75, 1.0, 1.25, 1.5):
+        progress(f"sensitivity x{scale}")
         cells, sp2 = [], None
         for players in (1, 2, 4):
             for prof in ("clean", "sloppy"):

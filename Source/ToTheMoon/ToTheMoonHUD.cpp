@@ -50,6 +50,8 @@
 #include "Passengers/InFlightEventComponent.h"
 #include "Passengers/TicketCheckComponent.h"
 #include "Company/HangarGate.h"
+#include "Company/UpgradeFit.h"
+#include "Preflight/TieDownPoint.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -806,7 +808,16 @@ void AToTheMoonHUD::DrawHUD()
 			StackBottom = SubtitleBottom;
 		}
 		const bool bSeatedPilot = IsLocalPlayerSeatedPilot();
-		const float PromptBottom = DrawUsePrompt();
+		float PromptBottom = DrawUsePrompt();
+		// R3 editor round: carrying a cargo crate with the Quick-Ratchet fitted, how to let go so it straps itself
+		// ("Look down and let go" from too high a hold); under the use prompt, in its style (local, from the crate's height)
+		FText LatchHint;
+		if (!bSeatedPilot && ATieDownPoint::GetLatchHintFor(GetOwningPawn(), LatchHint))
+		{
+			const float PromptTop = Canvas->ClipY * 0.55f;
+			PromptBottom = TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { LatchHint.ToString() },
+				{ TTMHudDrawLocal::HudCream() }, Canvas->ClipX * 0.5f, PromptBottom > PromptTop ? PromptBottom + Gap : PromptTop, -1.0f);
+		}
 		if (bSeatedPilot)
 		{
 			const float NoticeTop = (StackBottom > 0.0f ? StackBottom : 0.02f * Canvas->ClipY) + Gap;
@@ -821,6 +832,14 @@ void AToTheMoonHUD::DrawHUD()
 			DrawNotice(PromptBottom + Gap, 0.7f);
 		}
 		DrawPilotPanel();
+
+		// R3: "Fitted: Quick-Ratchet Tie-Downs" under the top stack for 4 s after a live fit (every machine)
+		FString FitLine;
+		if (const UUpgradeFitSubsystem* Fit = UUpgradeFitSubsystem::Get(this); Fit && Fit->GetRecentFitLine(FitLine))
+		{
+			TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale() * NextStepScaleFactor, { FitLine },
+				{ TTMHudDrawLocal::HudGoGreen() }, Canvas->ClipX * 0.5f, (StackBottom > 0.0f ? StackBottom : 0.02f * Canvas->ClipY) + Gap, -1.0f, false, false);
+		}
 
 		// F5 held-tool strip, bottom centre: "Extinguisher 9.5 s", "Welder: cable 6/9 m" (amber near the end), "Tape 3/4"
 		FString ToolLine;

@@ -1,0 +1,7 @@
+SM_Cabin_Seat_Padded: size 68 x 53 x 74 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cabin_Seat_Tufted: size 68 x 53 x 74 cm, slots 1 (MI_Palette), collision prims 0
+SM_Fuel_LongReachCollar: size 5 x 27 x 35 cm, slots 1 (MI_Palette), collision prims 0
+SM_Fuel_ShipPort: size 13 x 60 x 60 cm, slots 1 (MI_Palette), collision prims 1
+SM_Fuel_ShipPort_RingLamp: size 3 x 38 x 38 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_TieDown_QuickRatchet: size 14 x 8 x 4 cm, slots 1 (MI_Palette), collision prims 0
+sounds via import_sfx.py: SFX_QuickRatchetStrap, SFX_QuickRatchetRelease, SFX_ClampHeld, SFX_CushionSit

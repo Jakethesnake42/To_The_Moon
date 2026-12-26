@@ -209,6 +209,9 @@ money rules, not by what they save.
 ## 6. The Rock-Buster Pillbox in the shop (stage P3)
 
 > Not part of R3 any more: the pillbox is its own stage, P1 -> P2 -> P3, after R3 ("R3 build spec", 25 Dec 2026).
+> **Build spec: "Pillbox build spec" in section 12 (25 Dec 2026), which wins over this section.** Two things below are
+> out of date: as built **no run has a field** (the switch-on stage S1 turns it on, `Docs/SwitchOn_Plan.md`), and there are **no vouchers** (no
+> source since R2). The template flag `bHasPillbox` is dropped: the pillbox reads `IsOwned(UPG_Pillbox)` from P1.
 
 Everything about how it plays stays in `Docs/ShipLayout_Plan.md` section 11 (P1 dome and seat, P2 shots, heat, split
 rocks). This is its place in the reward loop **[Claude, 18 Dec 2026]**:
@@ -352,6 +355,7 @@ prop that wobbles with felt motion (it may fall off; it costs nothing and goes b
 | **R1. Company save and bank** | `UTTMCompanySave` (3 slots), `UCompanyComponent` (replicated bank, record, owned ids), Payout writes the net, Easy Credit and the floor, the ledger strip, the company menu (or a debug default company) | gameplay-coder | 2 players: run, ledger matches the statement; quit at results and reload, bank kept; force a -4,000 run: Easy Credit line, floor, CREDIT HOLD |
 | **R2. The Hangar and the Wish Book** | The Hangar hold on the Gate 3 deck (`bInHangar`, the gate lever, crates locked, debug skips), `DT_Catalogue` with an `InShop` column, the Wish Book with the lava lamp and the bobblehead, requisition, countersign, cancel, returns, CREDIT HOLD refusal, decor sockets. No vouchers (25 Dec 2026). Full spec: "R2 build spec" below | economy-designer (CSV), art-director (brief), gameplay-coder, pipeline-artist (import, placeholders), editor-operator (placement, tests) | See "R2 build spec", test list |
 | **R3. The first three upgrades** | Quick-Ratchet, Long-Reach Hose, Padded Seats; `IsOwned`; the book's SHIP tab. **The pillbox moved to its own stage P1 -> P2 -> P3 after R3** (25 Dec 2026). Full spec: "R3 build spec" below | economy-designer (rows, copy, sims), gameplay-coder, physics-netcode (the set-down mark for the self-latch, 18 m hose check), pipeline-artist, editor-operator | See "R3 build spec", test list |
+| **P1-P3. The Rock-Buster Pillbox** | P1 the bubble (a lookout seat, M1-M7 measured), P2 the gun (shots, heat, busts, splits, SAVES), P3 the shop (fields in real runs moved to the switch-on stage S1, before P1). Full spec: "Pillbox build spec" below | gameplay-coder, physics-netcode, pipeline-artist, editor-operator; economy-designer and art-director in P3 | See "Pillbox build spec", test list |
 | **R4. Personal cosmetics and the allowance** | Allowance at Payout, the YOU tab, the locker mirror, equipped ids replicated, suit colour at the mirror, jumpsuit collar and cuffs, the colour rules in the materials | gameplay-coder; pipeline-artist the items | 3 players: each sees the others' hats and colours; a joiner with a taken colour gets the next free one; GB saved per machine |
 | **R5. Ship cosmetics and commendations** | Paint booth and liveries, decor sockets, the five commendations | gameplay-coder; editor-operator; pipeline-artist | Paint seen by a late joiner; Welcome Aboard after run 1 |
 
@@ -874,9 +878,10 @@ that stage. This agrees with the coordinator's leaning. Why:
 | When | The ship hasn't lifted off this run (off-block, the same moment the tie-downs switch to their in-flight range) | Placing cargo on the ground is the job it eases. In flight, strapping stays a hands-on fight |
 | What | A cargo crate (`ACargoCrate`). **Not bags** (`bIsLuggage`: they go in the rack), not the hold cart, not cups or props | The upgrade is for freight |
 | Carried | The crate's last move came from a player's hands: released with **Drop** (not Throw) by its last holder, a co-lift included | "Placing cargo stays a job for people" |
-| Set down, not dropped | It lands from the release at under **200 cm/s** closing speed (about a 20 cm fall; a gentle set-down when looking at the floor is far under it). Faster is a dropped crate | A crate dropped from chest height bounces, and shouldn't latch |
+| Set down, not dropped | It lands from the release at under **350 cm/s** closing speed (about a 60 cm fall). It was 200; measured 25 Dec 2026: even held as low as the arms go, a crate leaves the hands about 32 cm up and lands at 226-283 cm/s, while a waist-height drop lands at about 420. Faster is a dropped crate | A crate dropped from chest height bounces, and shouldn't latch |
 | Not shoved or bumped since | Any walk shove (the mass-aware push), throw, kick, launch or docking push, or knock by another crate or a passenger clears the "set down" mark. Only a new carry and set-down gives it back | Shoving crates into place is the clumsy way, and it stays manual |
 | Free spot | It passes the same candidate test as a manual strap (`FindStrapCandidate`: within the strap range of a tie-down point that holds no crate) | One crate per point, as built |
+| On the floor, not stacked | **A crate resting on another crate, a bag or the cart never self-latches** (`ACargoCrate::IsRestingOnCargo()`, checked once when the rest timer completes). It gets the normal hand prompt; strapping it by hand stays as built | **[physics-netcode, 25 Dec 2026: the open stacked-crate question, decided]** A floor D-ring's band would run up over the crate below to the top one, and the strap locks only the top crate: pull the bottom one out and the strapped crate hangs in the air. A stacked crate is also the careless way to load. Physically, only a crate standing on the deck the ring is bolted to latches |
 | At rest | Under the settle speed (`MaxStrapSpeedCmS` 20 cm/s) for **0.75 s in a row**. Any move above it restarts the 0.75 s | Never ties down a crate that is still sliding |
 | Nobody on it | **No holder for the whole 0.75 s**, and no player pushing it (a shove clears the mark, see above). A grab at any moment cancels the latch | The coordinator's hard rule: never latch while anyone holds or pushes it |
 
@@ -895,7 +900,7 @@ that stage. This agrees with the coordinator's leaning. Why:
   unstrapping (0.5 s), carrying it and setting it down again.
 - **Code:**
   - **physics-netcode** (cargo and grab are theirs): a server-only "set down by hand" mark on `ACargoCrate`. It is set
-    on a Drop by the last holder, kept only if the first landing is under 200 cm/s, and cleared by a shove, throw,
+    on a Drop by the last holder, kept only if the first landing is under 350 cm/s, and cleared by a shove, throw,
     impulse, knock or reset. It is exposed as `bool ACargoCrate::WasSetDownByHand() const`, and nothing new replicates.
   - **gameplay-coder:** the latch in `ATieDownPoint` (server, from `Tick` while owned and before lift-off: the rest
     timer per candidate, then `StrapCrate`); `GetUseHoldSeconds()` × 0.5 when owned; the Should cues.
@@ -1133,6 +1138,473 @@ Questions 1-5 were answered in Economy.md "R3: the first three ship upgrades" (2
 8. **Pillbox (for P3, not R3):** keep 7,500 and 3 field runs until P2's `PillboxBot` numbers exist; note that a TOTAL
    LOSS run doesn't count as a field run.
 
+#### R3 build notes (gameplay-coder, 25 Dec 2026)
+
+As built on `claude/reward-r3`. Where this differs from the spec above, these notes say what was built.
+
+- **Ownership:** `UCompanyComponent::IsOwned(ctx, Id)` reads the replicated `OwnedIds`, so a late joiner sees it.
+  Outside Shipping, `ttm.Upgrade.Force <Id|ratchet|hose|seats> <on|off|auto>` overrides it in every game world of the
+  process (PIE host and clients alike). It isn't saved or replicated. `ttm.Upgrade.Status` lists what is owned, what is
+  forced, which parts are shown, the tuning and this run's strap counts. The tuning is `FUpgradeTuning` on the company
+  component. Its defaults are the `Upgrade.*` rows of `Data/Milestone5_Rewards.csv` (that file has no DataTable).
+- **Shown parts:** `UUpgradeFitSubsystem` runs on every machine, locally. It polls `IsOwned` for the three ids and tells
+  the tie-downs, the port and the seats. A live change to owned gives the Fit-Out puff and clatter, plus the HUD line
+  "Fitted: <name>" for 4 s. The first read (a level start or a late join) shows the parts with no puff.
+- **Quick-Ratchet:**
+  - The hold time is fixed when the hold starts, on the server and on the client.
+  - The self-latch runs on the server, every 0.05 s. Its gates: owned, not in flight, a free point not popped and
+    not in use, the candidate a hand strap would take (never a bag), `WasSetDownByHand() && IsRestingUntouched(20)`,
+    then the strap hold time at rest (0.75 s owned), then the nearer of two points, then `!IsRestingOnCargo()`.
+  - A crate found on cargo is not traced again until it has been disturbed.
+  - Strap and release play `SFX_QuickRatchetStrap` / `_Release` and a lever dip, through an unreliable multicast
+    (live only).
+  - The ratchet head sits on the point's pivot, yawed 180 when its tag (+Y) would face the wall. It is hidden while
+    the point is popped.
+  - No lever glow: the mesh has one palette slot. The "lever drop" is the whole head dipping 18 deg for 0.25 s,
+    because the mesh is one piece.
+  - The strap count (self-latched / by hand before lift-off / by hand in flight) resets at MissionStart and is logged
+    once at lift-off.
+- **Long-Reach hose:**
+  - At each refuel open the depot hose goes to 1,800 cm when owned, and back to its built length when not, through
+    `UHoseTetherComponent::SetHoseLengthAtRest`. A refused shorten waits for the next open.
+  - The clamp holds the 1st, 3rd, 5th... unbraced surge of a refuel (`FRefuelState::UnbracedSurges` / `ClampHolds`,
+    ownership read at the surge). The other unbraced surges pop out as before.
+  - The port ring lamp: dark, steady green when seated, red blinking at 2 Hz on the warning (`WarningBlinkHz` default
+    now 2; `LampAmberMaterial` = `MI_RefuelLamp_Red` on the Blueprint). On a clamp hold it goes dark twice for
+    0.12 s, with `SFX_ClampHeld` at the port.
+  - The collar `SM_Fuel_LongReachCollar` sits on the port's BaseMesh at zero offset.
+- **Padded Seats:**
+  - `APassengerCharacter::AddMood` multiplies a loss by 0.6 while the passenger is in a seat, is not a stowaway, and
+    the upgrade is owned. The log line says "padded seat".
+  - Never cushioned (`AddMoodUncushioned`): thrown from the seat, led or carried out of a wrong seat, picked up and
+    carried, knocked down, a stumble, debug sets and the tug fetches.
+  - The cushions: `SM_Cabin_Seat_Tufted` (else `_Padded`) on SeatMesh at zero offset. The fit ripples seat by seat
+    0.1 s apart, sorted by X, Y and name, with one clatter at the middle seat.
+- **Wish Book:**
+  - The tabs are SHIP (Shuttle Orange, first) and CABIN (Cabin Teal), plus YOU, faded and marked COMING SOON. Kind
+    `ShipUpgrade` lists under SHIP; everything else under CABIN.
+  - Page turns stay inside the tab. The book opens on the pending order's page, else the page open last time, else
+    SHIP's first page.
+  - Page numbers count through the whole book. The ad texture is `T_WB_Item_` + the id after its first underscore.
+- **Tests:** `ttm.UpgradeTest [seats] [quit]` (`Tools/Tests/reward/upgrade_headless.sh` runs both maps).
+  `ttm.WishBookTest` now expects the 5 InShop rows and clicks the two tabs.
+
+### R3 playtest checklist (reviewer-qa, 25 Dec 2026)
+
+On top of "Test list" in the R3 build spec. Set `ttm.Company.TestSaves 1`. Passed in the editor round (25 Dec): client self-latch at 0 ms and 100 ms + 2% loss; countersigned buy, late joiner, 18 m hose and clamp with two players.
+
+Solo:
+- [ ] Buy and return each upgrade in one visit: bank exact, part gone, old hold times, 12 m hose, no cushion effect.
+- [ ] Lower a crate by a point as gently as you can, five times: it latches each time. Then bump it, step into it, throw it, drop it from the waist, stack it: none latch.
+- [ ] Set a crate down and watch from beside it: one clack, one strap. Unstrap: it does not re-latch.
+- [ ] Refuel, never brace: held, popped, held, popped; the next refuel starts with a hold again.
+- [ ] Lamp without the hose upgrade: dark, green, red blink. Nothing amber, nothing left lit after departure.
+- [ ] Latch hint: hold a crate high and low over a free point, over another crate, over a full rail; the words match what happens when you let go.
+- [ ] Order form: open every item; long names take two lines, the price stays whole, nothing clipped.
+- [ ] Departure board in the editor: cream front and amber back readable at 2.4 m and 6 m, numbers as P03, pages turn.
+
+2 players:
+- [ ] Client carries and sets down: latches on the host and shows for both. Co-lift: only after the last lets go.
+- [ ] Carry a crate while blacked out by debug near a point: note whether latching there looks right.
+- [ ] Two crates by one point, one crate between two points: one strap each, never two bands on one crate.
+- [ ] Seats bought, rough lift-off: seated passengers lose 6, standing 10; a thrown one loses 20.
+- [ ] Late joiner in the Hangar and in flight: all three parts, no puff; ratchet heads turned the same way as the host's.
+- [ ] Client holds a crate: the latch hint appears and agrees with the latch; co-lift (it latches only after both let go).
+
+With lag (200 ms):
+- [ ] Client sets down and re-grabs inside 0.75 s: the grab wins. Client hose at full 18 m: no rubber band.
+
+Try to break it:
+- [ ] Set a crate down in the last second before off-block; strap by hand as the latch timer runs.
+- [ ] Pop a rail with a crate latched on it, weld it, watch for a re-latch.
+- [ ] `CompanyTake UPG_LongHose` mid-refuel and `CompanyTake UPG_QuickRatchet` mid-hold.
+- [ ] Fill every point, then leave 10 crates loose in reach: no hitch.
+- [ ] Try to make the hint lie: a forfeited crate, the canoe held sideways, throw it up and catch it, a nearer crate already resting by the point.
+
+### Pillbox build spec: the Rock-Buster, stages P1-P3 (25 Dec 2026, ready to build)
+
+Every call here is **[Claude, 25 Dec 2026]** unless marked. It turns `Docs/Pillbox_Plan.md` (18 Dec, the full design)
+and `Docs/ShipLayout_Plan.md` section 11 into three build stages against the code as it stands after R3. Where this
+section and those two differ, this section wins; where it doesn't say, `Pillbox_Plan.md` stands (controls, heat,
+netcode, art).
+
+#### Jake's calls this keeps as written
+
+- **[Jake, 17 Dec 2026]** "Later, a ship upgrade: a small glass dome on the roof (a pillbox). A player presses E, snaps
+  into it and shoots asteroids to help the flight." (ShipLayout "What Jake asked for", item 7.)
+- **[Jake, 17 Dec 2026]** "Pillbox: bought from the shop once it is unlocked." (ShipLayout section 16, answer 7.)
+- The mount and ceiling hatch at HF 1,500 are built (capped) and don't move (ShipLayout 16, 19).
+
+Everything else (rope ladder, the whole bubble turning, heat not ammo, mediums split, no cash per rock) is Claude's
+18 Dec design, kept unless changed below.
+
+#### What R3 taught us, applied here
+
+1. **A number for a physical action is measured in the built game before the design relies on it.** The P2 numbers
+   (aim help, bolt speed, range, heat) depend on how big, fast and long the rocks are on a gunner's screen, which no
+   one has measured. **P1 measures them** (M1-M7 below) and P2 is tuned from those numbers. `PillboxBot` (a perfect
+   aimer) is a test tool, not a stand-in for a human: the hit share economy-designer uses comes from human runs.
+2. **An upgrade has to be felt in most runs.** Three things make the pillbox felt:
+   - **A field has to be in most runs.** As built, **no run has a field**: `FAsteroidFieldSpec::bEnabled` is false by
+     default, `DA_Mission_Passenger` and `DA_Mission_Mixed` don't turn it on, and cargo runs have no template asset.
+     Fields only happen with `NavField on`. Section 6's "every run has a field" and the sims' "a field on every run"
+     are therefore not true in the game. **The switch-on stage S1 turns the starter field on in real runs**, before P1
+     (`Docs/SwitchOn_Plan.md`; moved out of P3 on 25 Dec 2026).
+   - **The save has to show.** A bust of a rock that would have hit the ship is a **SAVE**: a cue on every screen, a
+     bark, and a results line "Rocks busted: 7 (2 saves)". Without it, a crew can't tell a useful bust from shooting
+     at scenery (80 of the 88 rocks are drifters that never hit AUTO).
+   - **The seat is fun outside a field.** The bubble is the best view on the ship: the takeoff roll at Gibby Field,
+     the white-out, the station on arrival. It's always open to sit in, with the gun on SAFE.
+
+#### Conflicts with the ship as built (and what this spec does about each)
+
+| Built thing | The conflict | Call |
+| --- | --- | --- |
+| **No field in any real run** | The pillbox would be felt in zero runs, and its unlock (3 field runs) can never be met: `FieldRunsCompleted` only counts runs with hazard pay | **Fixed before P1** by the switch-on stage S1 (`Docs/SwitchOn_Plan.md`). Jake's question on it moved there |
+| **Earth launch (E1-E5)** | The plan arms the gun "in Launch", but Launch now includes the taxi and the takeoff roll at Gibby Field | **Armed only in space:** after the E5 white-out (the exterior is Space) and in a flight phase, until the docking clamp. SAFE on the ground, in the Hangar and docked |
+| **Where the gunner's body is** | A pawn up in the dome would be outside the cabin's interior and air volumes. It would be shuttled to CrewQuarters with the 100 fee at off-block, drain Air (vitals V1), show on CREW OUTSIDE and the Hull-O-Vision AUTO pick, and meet the pawn wall | **The pawn stays in the cabin.** While seated, its capsule shrinks to fit the hatch well (about HF Z 260 to 340), inside the cabin volumes. Only the camera (at `GunnerEye`, HF Z 430) and the seated pose go up. This also gives the dangling boots for free. P1 checks it with `AirShow`, `EvaStatus` and an off-block |
+| **The 86 cm aisle** (section 19, not the plan's 100 cm) | A held capsule under the hatch would block passengers walking to rows 2 and 3 | The shrunk capsule sits above head height and blocks no NavMesh walker. The rope ladder has no collision. On drop-out the gunner lands under the hatch, 60 cm along the aisle if someone stands there; a standing passenger there is nudged (stage 12 rule) |
+| **EVA: the crown line and the jets** | The crown rail passes the mount; spacewalkers fly round the hull with the Gibby Jets; the barrels have box collision and turn with the bubble | The dome's collision is round, so turning it moves nothing. **The barrels have no collision with pawns** (query only). Bolts pass through crew with a ZAP and a bark, as planned. physics-netcode checks the tether wrap round the collar and dome |
+| **Hull cameras** | The 2 TAIL camera looks forward along the crown at the cap | No conflict: the copilot sees the bubble turn on channel 2 (a bonus). Nothing to build |
+| **Damage zones and the hit shape** | The dome sticks up 94 cm and isn't in the compound hit shape, so a rock skimming the crown can visibly pass through it | Kept as the plan says (not a zone; top hits are Antenna). Could: a dome sphere in the hit shape, routed to Antenna |
+| **Seat look limits** (`APilotSeat::SeatedLookYawLimitDeg`, clamped to 179) | The gunner needs free yaw | A new free-yaw option on the seat (the gunner seat only); the bubble follows the camera |
+| **Rocks drawn depth-compressed** (Gotcha: rocks are pulled inside the 50 m starfield sphere and shrunk) | Bolts flying 450 m at true distance would leave the sphere; an eye 5 m from the ship's pivot may see a rock in a slightly different direction from its nav direction | Bolts are drawn with the same compression. The direction error is measured in P1 (M2), and physics-netcode decides whether aim help covers it |
+| **Crossers turn once mid-flight** (Gotcha: `ApplyReaim`) | The plan's shot test assumes straight paths ("one quadratic") | The shot test reads `FAsteroidRock::GetPositionAt` and solves each straight piece of the path |
+| **Fuel port, rear door, airlock** | None: the port is on the flank by the docking ring; the rear door and the mast are aft, inside the collar's no-fire arc | Nothing to change |
+
+#### Co-op: a real job that doesn't make AUTO or the pilot pointless
+
+**The gunner's job** is to find the threats among about 88 rocks, bust the small and medium ones before they arrive,
+and say what's left. What keeps the pilot and AUTO needed:
+- **The gun can't bust a large rock** (Should: 6 hits nudge it a little). The large crosser is usually the Heavy hit, so
+  it is the pilot's to dodge.
+- **Mediums split** into two smalls on new paths, which the pilot may have to dodge ("you made it worse!").
+- **The gun can't see below −5 degrees or the aft arc** (the collar): rocks coming at the belly late, or from behind,
+  are the pilot's.
+- **Targets** (tuned in P2, checked in P3): AUTO plus a human gunner takes about half of AUTO's hits (about 2.0 down to
+  about 1.0 a field). **A decent pilot alone (0.71) must still beat AUTO plus a gunner.** If playtests show AUTO plus a
+  gunner beating a decent pilot, the gun is too strong: cut the aim help first. Pilot plus gunner should come in under
+  0.5. Pilot, copilot and gunner still above 0, so a field is never free.
+
+**Who does what, by crew size:**
+
+| Crew | With the pillbox | Without it (unchanged) |
+| --- | --- | --- |
+| 1 | AUTO flies, you take the gun when the PA calls the field. A real solo plan, but nobody watches the cabin for fires and leaks | AUTO, or fly yourself. The field is tuned for this |
+| 2 | Pilot plus gunner, or AUTO plus gunner plus one on repairs | Pilot plus a spotter or repairer |
+| 3 | Pilot, copilot on the radar calling threats, gunner | Pilot, copilot, repairer |
+| 4 | Pilot, copilot, gunner, one on repairs or outside | Two out, or one on the reel |
+
+**The klaxon is the cue:** when the field wakes, the PA calls it and someone runs to the ladder (the cockpit to HF
+1,500 is about 6 m, a few seconds). "Who's on the gun?" is the co-op moment.
+
+**Threats in the dome (Must, P1):** a small repeater of the cockpit's threat bar on the grip box: the ROCK and
+COLLISION lamps and the LEFT / RIGHT / HIGH / LOW arrows. It is drawn locally from the same radar API as the cockpit
+bar, so it adds no replication, and it goes dark with a broken antenna, as the bar does. It shows direction only; the
+copilot's radar shows which blip and how far, so a copilot calling targets still helps.
+
+**Join late and drop:** a late joiner sees the bubble at its replicated aim, the gunner's pose and the ladder state.
+A gunner who drops, disconnects or blacks out is put down under the hatch (the pilot seat's rule; a blacked-out gunner
+lands limp). The ladder rolls up 2 s later.
+
+#### Ownership: no template flag
+
+The 18 Dec plan used a mission template flag `bHasPillbox` for P1 and P2. **Dropped:** the pillbox reads ownership like
+every R3 upgrade, `UCompanyComponent::IsOwned(UPG_Pillbox)`, from P1 on.
+- During P1 and P2 the `UPG_Pillbox` row stays `InShop` 0, so nobody can buy it. Tests switch it on with
+  `ttm.Upgrade.Force pillbox on` (a new alias). P3 only flips `InShop` and adds the shop and unlock parts.
+- `UUpgradeFitSubsystem` watches `UPG_Pillbox` as a fourth id. When owned it shows the collar, bubble, barrels and
+  ladder, and hides the cap (`SM_ShipExt_PillboxCap`) and the closed hatch (`SM_Cabin_CeilingHatch`). A live fit gives
+  the Fit-Out puff at the collar and at the hatch, and "Fitted: Rock-Buster Pillbox" on the HUD.
+- One path, no throwaway flag, and the P1 fit is already the P3 fit.
+
+#### P1: the bubble (a lookout seat, no gun)
+
+**What the player sees and does:**
+- When owned: the orange-and-chrome bubble on the roof, and under it in the cabin a rolled rope ladder with a Hi-Vis
+  pull cord and the placard MIND THE GUNNER'S BOOTS.
+- **E on the cord** ("Man the Rock-Buster"): the ladder drops (0.4 s) and you snap up into the seat (0.6 s, the pilot
+  seat's blend).
+  - Refused, with the pilot seat's wording: someone already on it ("Rock-Buster occupied"), hands full, leading or
+    carrying a passenger, blacked out.
+- **In the seat:**
+  - **Mouse looks all the way round**, −5 to +85 degrees. The bubble turns after the camera at up to 120 deg/s; the
+    barrels pitch at up to 90 deg/s.
+  - **The collar:** within ±20 degrees of straight aft the barrels stop at +14 degrees, and a slate COLLAR tab shows.
+  - Your boots hang into the cabin.
+  - The threat repeater lights up on the grip box. The SAFE lamp is lit, and the trigger gives a dry click.
+- **Space drops you out** under the hatch; the ladder rolls up after 2 s.
+- The camera gets the jolts, but the body is held: kicks, rock hits and the stage 11 draft don't move you (the pilot
+  seat's rule).
+- **Others see** the bubble turn to the gunner's aim and the boots in the cabin.
+
+**What P1 is good for on its own:** a 360-degree lookout who calls rocks to the pilot ("big one, high left!"), and the
+best seat for the takeoff and the arrival. It's mergeable and playable behind `ttm.Upgrade.Force pillbox on`.
+
+**Code (P1):**
+- **gameplay-coder:**
+  - `Flight/PillboxTurret.h/.cpp` (new): `APillboxTurret`, placed once in each ship level on the cap's spot, with the
+    collar, bubble, barrels, needle, lamps and both ladder meshes as components shown from `IsFitted(UPG_Pillbox)`.
+  - The pull cord's `IUseInteractable`.
+  - `APillboxGunnerSeat`, an `APilotSeat` sibling like `ACopilotSeat`: eye at `GunnerEye`, the free-yaw option,
+    pitch −5 to +85, no nav controls.
+  - The shrunk capsule in the hatch well, the drop-out point, the threat repeater, the SAFE lamp, the sounds (ladder
+    "frrrp-thump", SAFE click).
+  - `Company/UpgradeFit` (the fourth id, the `pillbox` alias).
+- **physics-netcode:** the replicated aim (`AimYawPitch`, two `uint16` at 20 Hz while seated, interpolated on other
+  machines); the capsule's interior, air and outside checks; the barrels' no-pawn collision; the tether wrap.
+- **pipeline-artist:** import `--set Pillbox`. The FBX are built (`Art/FirstPlayable/FBX/SM_Pillbox_*`); only the
+  bubble and the cap are in `/Game` so far.
+- **editor-operator:** place `APillboxTurret` in each ship level (Snap Linked Actors on the cap), run M1-M7, and write
+  the numbers into this section.
+
+**The measurements (P1, editor-operator with a debug readout `PillboxMeasure on`, 5 seeded fields at 2 players, AUTO):**
+
+| # | What is measured | What depends on it |
+| --- | --- | --- |
+| M1 | For each crosser: seconds from wake to contact, and seconds it is within 450 / 300 / 150 m | Bolt range and speed; heat (how many bursts a crosser allows) |
+| M2 | The angle between the drawn rock seen from `GunnerEye` and its true nav direction, at 450 / 150 / 50 m | Aim help (the plan's +1.5 m on the rock radius) |
+| M3 | Each crosser's size on screen (pixels at 1080p) at 450 / 300 / 150 m, small and medium | Whether a human can see a small rock at the range the bolt reaches |
+| M4 | Each crosser's top angular speed as seen from the dome | The bubble's 120 deg/s; whether tracking is fair |
+| M5 | The share of crossers that enter the blind zone (below −5 degrees or the aft collar) before contact | How much of AUTO's damage the gun can reach at all; the economy target |
+| M6 | Seconds from the PA's field call to a seated gunner, starting from the pilot seat, and from the hold | Whether "run to the gun" works before the first crosser |
+| M7 | A human lookout's calls: in 5 fields, how many crossers the lookout spotted before the cockpit ROCK lamp lit | Whether the repeater and the 360 view give the gunner enough to find threats |
+
+**Stop rule:** if M3 shows a small rock is under about 3 px at 300 m, or M4 shows crossers outrun the bubble, P2 keeps
+its structure but its numbers change before code (bigger aim help, a gunsight lead ring, or shooting starts closer).
+P1 still merges as a lookout seat.
+
+#### P2: the gun
+
+**What the player sees and does:**
+- **Left mouse (hold) fires:** the two barrels take turns, zap rings fly out, and a heat needle climbs on the grip
+  box.
+- Overheat locks the gun for a few seconds, with a kettle hiss and steam puffing into the cabin under the hatch.
+- **What a bolt does:**
+  - small rocks and galley junk shatter (or pop in foil confetti) on one hit;
+  - mediums chip, then split into two smalls on new paths;
+  - large rocks chip and don't break (Should: they get nudged).
+- **A SAVE:** when a bust removes a rock that was going to hit the ship:
+  - a bright "SAVE!" flash on the gunsight;
+  - a bark from the cockpit ("That one had our name on it!") on every machine;
+  - a tally on the results card: "Rocks busted: 7 (2 saves)".
+- **SAFE** everywhere except in space flight: the trigger clicks and the SAFE lamp lights.
+
+**Rules and numbers:**
+- **Structure:** as `Pillbox_Plan.md` sections 4, 5 and 7.
+- **Starting values:** 5 bolts a second, 600 m/s, 450 m, aim help of rock radius + 1.5 m, medium 3 hits, heat 7 % a
+  bolt, cooling 35 %/s after 0.5 s, a 4 s lock, restart at 40 %.
+- **Every one of these is a starting value, to be set from M1-M4 before the PR is called done.** physics-netcode and
+  economy-designer write the measured values into `Data/Milestone5_Rewards.csv` (`Pillbox.*` rows), not into code
+  defaults alone.
+- **A SAVE** is decided on the server at the bust: the rock's closest approach on the ship's current straight course
+  would have touched the hit shape. It is one bit in the bust record. Fragments from a split are new rocks; busting
+  one can also be a save.
+- **The record:** `FCompanyRecord::RocksBusted` is kept from P2 (saved as 0 since R1). It counts every bust, drifters
+  included. A new `RocksSaved` is kept alongside it (economy question 4).
+- **No cash per rock** (as planned).
+
+**Server and client (P2):**
+
+| Piece | Server | Gunner's client | Other machines |
+| --- | --- | --- | --- |
+| Seat, armed or SAFE | Decides | Shows | Show |
+| Heat | Authoritative (`HeatQ`, `bOverheated`) | Predicts its own needle | Needle from `HeatQ` |
+| A shot | Checks rate, heat, SAFE, the seat and look limits; the rewind test | Fires at its own pace, sends `ServerFire(seq, render ServerTime, aim)` unreliable; plays a predicted spark | Draws a bolt per `ShotCounter` step along the replicated aim |
+| Busts, splits, nudges, saves | Writes the bust records (`Busts`, up to 48) and `RocksBusted` on `FAsteroidFieldNetState` | Shatter on the record (one round trip; the spark covers it) | Same, at their render time |
+| Rewind | A new 1 s ring buffer of nav states on `UShipNavComponent` (30 Hz). The clamp is set from the lag tests, not fixed at 0.25 s (physics-netcode question 2) | – | – |
+| Late joiner | – | – | Rebuilds the field from the wake, re-aims, hits and busts; no replayed sounds |
+
+**Code (P2):**
+- **physics-netcode:**
+  - `Hazards/AsteroidFieldComponent` and `AsteroidFieldTypes` (the shot test on `GetPositionAt` with re-aims, bust
+    records, fragments seeded from the parent, the save bit, `RocksBusted`);
+  - `Flight/ShipNavComponent` (the ring buffer);
+  - bolts drawn with the rocks' depth compression;
+  - `PillboxBot on|off` (server debug, an aimer at the nearest threat, 0.4 s reaction, ±0.8 degree error).
+- **gameplay-coder:**
+  - the fire input, heat prediction, the dial and needle, the HOT lamp, the steam, the SAFE rule (space-only), sounds;
+  - the SAVE cue and bark; the results line (`Payout/RunResultsWidget`); the record counters in
+    `Company/CompanyTypes.h`;
+  - the debug commands `PillboxHeat`, `PillboxStatus`.
+- **pipeline-artist / editor-operator:** the effects (`Pillbox_Brief.md` "Effects and sounds"), the bolt, the
+  "zee-OW" zap.
+
+**Could ship without (drop these first if P2 runs long):** the large-rock nudge (Should), "Mark it!" (Could), junk
+busting (Should; junk still lands on the glass as today), the ZAP shove on crew outside (Could).
+
+#### P3: in the shop
+
+**What the player sees:**
+- After 3 field runs the ledger says "NEW IN THE CATALOGUE: the Rock-Buster Pillbox! (Gibby noticed the dents.)".
+  The book's SHIP tab has its page (7,500).
+- Bought in the Hangar: the Fit-Out puff at the collar and the hatch. The cap is gone, the bubble is on the roof and
+  the cord hangs in the cabin.
+- From then on, every field has a gunner seat.
+
+**Fields in real runs moved out of P3** (25 Dec 2026): the switch-on stage S1 (`Docs/SwitchOn_Plan.md`), which comes
+before P1, turns the starter field on in every run type, with no field on a company's maiden run and a light field
+until 2 field runs are banked. P3 relies on it: the unlock (3 field runs) is run 4 at the earliest.
+
+**Shop rows** (economy-designer):
+- `UPG_Pillbox`: `InShop` 1, 7,500, `FieldRunsCompleted` 3.
+  - A TOTAL LOSS doesn't count as a field run (no hazard pay), as R3 noted.
+  - New copy: "A gunner busts small and medium rocks before they hit. Large ones are still the pilot's problem."
+- `UPG_PillboxCoolJet` (2,500, at 50 rocks busted) **stays `InShop` 0: Could, a later stage.** It can be dropped from
+  P3 without loss.
+- Section 6's "Vouchers apply" is out of date (there is no voucher source since R2). Ignore it.
+
+**Code and content (P3):**
+- gameplay-coder: the `InShop` flip and the ledger line on unlock.
+- art-director: brief additions in `Docs/Art/RewardLoop_Brief.md`: the Wish Book page `T_WB_Item_Pillbox`, and the
+  Hull Status Board's roof circle (Could).
+- pipeline-artist: the page art.
+- editor-operator: the regression runs.
+
+#### When it takes effect
+
+| Moment | What happens |
+| --- | --- |
+| **Bought in the Hangar** | The parts appear with the puff on every machine; the seat is usable at once (SAFE: it's the Hangar) |
+| **Returned before the gate** | A seated gunner is put down first, then the parts hide and the cap comes back |
+| **The gate opens** | It's kept for good (R2) |
+| **A late joiner** | Sees the parts (no puff), the bubble at its aim, a seated gunner's pose and the ladder state |
+| **Debug off mid-run** (`ttm.Upgrade.Force pillbox off`) | The gunner is put down, the ladder rolls up, the parts hide. Bolts in the air finish as cosmetics; their hits still count if the server already tested them |
+| **Mission restart, company load** | The gunner is put down; the parts follow the new ownership |
+| **Off-block, the takeoff, the white-out** | Seated is allowed throughout; the gun arms after the white-out |
+| **Docking clamp** | SAFE; seated is still allowed; get down to unload |
+
+#### What could break, and the regression checks
+
+| System | Risk | Check |
+| --- | --- | --- |
+| **Off-block, air, outside checks** | The gunner is counted as outside: the 100 shuttle fee, Air draining, CREW OUTSIDE, Hull-O-Vision AUTO | Seated through off-block (no fee, no shuttle); `AirShow` in the seat (Cabin); `EvaStatus` (not outside); Hull-O-Vision stays on DOOR |
+| **Passengers and the aisle** | The shrunk capsule or the drop-out blocks NavMesh walkers; a passenger stuck under the boots | Boarding with a gunner seated: every passenger reaches rows 2 and 3; drop out onto a standing passenger: they are nudged |
+| **Pilot seat code** | The free-yaw option leaks to the pilot or copilot seat | The pilot ±120 and copilot ±110 limits still hold |
+| **Stage 11 blowout, felt motion, rock hits** | The gunner is pulled, kicked or thrown | Pop the rear door in flight with a gunner seated: they stay |
+| **Vitals** | A blacked-out gunner stays in the dome, or falls through the floor | `VitalsAir 0` while seated: limp under the hatch, revivable |
+| **EVA** | The barrels shove a spacewalker; the tether snags on the dome | Jet round the bubble while it turns; clip on, walk the crown line past it |
+| **Asteroid field** | Busts desync between machines; fragment ids clash with `NavRock` debug ids; a late joiner sees busted rocks | The P2 tests below; `NavFieldStatus` on host and client match |
+| **Payout and record** | Saves or busts counted twice on a replay or a restart | The results line matches `PillboxStatus`; the record goes up once a run |
+| **Performance** | 5 bolts a second plus 88 rocks plus the scope | `stat unit` in a field with the gun firing at 4 players |
+
+#### Test list
+
+**Solo**
+- [ ] P1: force it on: bubble, cord, placard, puff. Man it, look all round; the collar stops the barrels aft; drop out.
+- [ ] P1: sit in it from Boarding through the takeoff and the white-out: no fee, Air full, not outside.
+- [ ] P2: `NavRock small 0 0 6`: one bolt shatters it; SAVE and the bark; results "Rocks busted: 1 (1 save)".
+- [ ] P2: `NavRock medium 0 0 6`: three hits, two fragments; let one hit the ship.
+- [ ] P2: hold the trigger: overheat at about 2.8 s, steam in the cabin, a 4 s lock.
+- [ ] P2: fire on the ground, in the Hangar, docked: SAFE click, nothing sent.
+- [ ] P2: AUTO plus you on the gun through 5 fields: write down hits and saves.
+
+**2 players (listen server + 1 client; the client is the gunner)**
+- [ ] P1: the host sees the bubble follow the client's aim smoothly and the boots in the cabin.
+- [ ] P1: the client takes the gun, the host tries: "occupied". The client drops out; the host takes it.
+- [ ] P2: the client busts a small rock at 300 m: it shatters on both screens at the same moment, no damage.
+- [ ] P2: a medium split: the fragments are on the same paths on both screens.
+- [ ] P2: the client drops while seated: the seat frees, the ladder rolls up on the host.
+- [ ] P2: a late joiner after a split sees the same fragments and no busted rocks.
+
+**3-4 players**
+- [ ] Pilot, copilot, gunner, repairer through 3 fields: hits under 0.5 a field on average; a large rock still comes
+      through now and then.
+- [ ] A spacewalker jets in front of the guns while the gunner fires: ZAP, "Hey!", no harm.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] The client gunner hits what they aim at on screen at 200 ms (10 shots at a still `NavRock`: at least 9 count).
+- [ ] The host pilot swerves during the client's shot: the shot is judged where the client saw it.
+- [ ] Overheat on the client: the needle doesn't jump back more than 5 %; the server refuses shots in the lock.
+
+#### Build order and owners
+
+0. **Before P1: the switch-on stage S1** (`Docs/SwitchOn_Plan.md`): fields in real runs, the run levels. P1's
+   measurements M1-M7 use the full field (`NavField template` or a company past its light fields).
+1. **P1** (one PR):
+   - pipeline-artist imports `--set Pillbox`;
+   - gameplay-coder writes the turret, seat, cord, repeater and fit;
+   - physics-netcode does the aim replication, the capsule checks, the barrels' collision and the tether wrap;
+   - editor-operator places the turret and runs M1-M7;
+   - reviewer-qa reviews it.
+   - **The M1-M7 numbers go into this section before P2 starts.**
+2. **P2** (one PR):
+   - physics-netcode writes the shot test, ring buffer, busts, splits, saves, `PillboxBot` and bolt drawing;
+   - gameplay-coder does the fire input, heat, dial, SAFE, SAVE cue, results line and record;
+   - pipeline-artist and editor-operator do the effects and sounds;
+   - editor-operator runs the 2P lag tests and 10 human fields (for economy-designer);
+   - reviewer-qa reviews it.
+3. **P3** (one PR):
+   - economy-designer re-runs the sims with the human hit share, and writes the rows and copy;
+   - art-director writes the page brief;
+   - pipeline-artist makes the page art;
+   - gameplay-coder does the shop flip, ledger line and template slot;
+   - editor-operator runs the regressions;
+   - reviewer-qa reviews it and updates `Docs/Mechanics.md`.
+
+P1-P3 touch the field and nav (physics-netcode) and a new turret actor (gameplay-coder), so they can run alongside R4
+(personal cosmetics, UI). R5 after both.
+
+**What could be dropped:** none of the three stages can be dropped and still sell the pillbox, but each can stop
+short:
+- **P1** alone merges as a lookout seat (behind the debug force).
+- **P2** can drop the nudge, "Mark it!", junk and the ZAP shove.
+- **P3** can drop the Cool-Jet Barrels and the Hull Status Board circle.
+- If M3 or M4 says rocks can't be hit by hand, P2 is reworked before code, not dropped.
+
+#### Playtest checklist (Jake's crew, after P3)
+
+- [ ] Fresh company: the pillbox page says COMING SOON 0/3; the roof shows the FUTURE OPTION cap.
+- [ ] Three runs later: the ledger line, the page orderable. Buy it with two signatures: the dome lands with the puff.
+- [ ] The field's PA call: does someone run for the gun without being told? How long does it take?
+- [ ] Count over 5 fields: hits with a gunner against without; saves a field. **Felt:** at least one SAVE in most
+      fields. **Pilot still matters:** a decent pilot alone beats AUTO plus the gunner.
+- [ ] Does the gunner know which rocks matter (the repeater, the copilot's calls), or shoot at scenery?
+- [ ] Is overheating a fun limit or a chore? Does the steam into the cabin get a laugh?
+- [ ] Ride the takeoff in the bubble. Is it the best seat in the house?
+- [ ] Solo: AUTO plus the gun through a field while a fire starts below. Fair, or too much?
+
+#### For economy-designer
+
+1. **Fields on in every run** moved to the switch-on stage (`Docs/SwitchOn_Plan.md` section 7). For P3, only: the
+   pillbox's numbers on the full field, not the light one.
+2. **The hit share from humans, not the bot.** Use editor-operator's 10 human fields from P2, not `PillboxBot`, for
+   `Pillbox.TargetHitShareBusyGunner`. Keep the rule that **a decent pilot alone beats AUTO plus a gunner**, and that
+   a field is never free.
+3. **7,500 for a toy that pays back in 200+ runs.** After R3 a clean crew buys the ratchet, hose and seats in runs
+   1-3. Is "owned around run 6" still true? Is 7,500 the right first "big toy" when it is bought for fun, not money?
+   (Lesson 2 says that's fine if it's felt.)
+4. **Cool-Jet unlock:** 50 rocks busted counts drifters too, which a gunner can shoot for fun. That may be 2-3 fields.
+   Should it count saves instead (`RocksSaved`), or a higher number of busts? It is a Could, so this only sets the
+   counter's meaning.
+5. **Hazard pay and the late fee** stay as built. Does a 3-4 crew with pilot and gunner make the field net too
+   positive (hazard pay 100 against under 0.5 hits)?
+
+#### For physics-netcode
+
+1. **The direction error (M2):** if the drawn rock seen from the dome differs from its nav direction by more than the
+   aim help, either move the gunner's compression to the eye, or widen the help. Your call after M2.
+2. **The rewind window:** the plan clamps `ShotTime` to 0.25 s back. Clients draw about 100 ms behind, so a 200 ms
+   client's shot can be 0.3 s old. Set the clamp from the lag test (0.4 s?), and say what it lets a cheater do.
+3. **Fragment ids:** `FragmentBase (256) + 2 x parent + k` against the `NavRock` debug range and the 16-hit and
+   48-bust limits. Do they clash, and does a late joiner rebuild a busy field in one frame?
+4. **Re-aims:** confirm the shot test on `GetPositionAt` with the piecewise path, and the save test against the
+   compound hit shape on the current course.
+5. **The capsule in the hatch well:** does it stay inside `AShipInteriorVolume`, the air spaces and the hold or outside
+   tests, and away from the movement trust rules near physics bodies?
+6. **EVA:** barrels with no pawn collision; the tether wrap round the collar and dome; a spacewalker standing on the
+   dome while it turns.
+
+#### Open questions for Jake (only these two)
+
+The "every run has a field" question moved to `Docs/SwitchOn_Plan.md` (question 1).
+
+1. **The pillbox is a toy, not a saver:** 7,500 that pays back in 200+ runs on the starter field, bought because it's
+   fun. Is that what you want from the first big upgrade, or should it earn its keep (for example, Gibby's "pest
+   control" pay per save, which Pillbox_Plan question 2 already asks)?
+2. **The rope ladder and the dangling boots** (Pillbox_Plan question 1): keep the joke, or a plain fold-down ladder?
+   Nothing in the build depends on the answer until the art pass.
+
 ## 13. Numbers and the sim
 
 `Tools/EconomySim/reward_sim.py` draws each run's net from the existing sims (ship damage on, the measured starter field
@@ -1256,8 +1728,18 @@ The catalogue must grow faster than a clean crew's bank, or money stops meaning 
     unbraced surge ("lighter" dropped); Padded Seats make every mood loss x0.8 while seated, except being thrown out.
     **Changed by 14 and 15.**
 14. After economy-designer's check, the Quick-Ratchet also self-latches before lift-off: a cargo crate carried and set
-    down gently (under 200 cm/s) on a free tie-down spot straps itself after 0.75 s at rest, with nobody holding it.
+    down gently (under 350 cm/s) on a free tie-down spot straps itself after 0.75 s at rest, with nobody holding it.
     Shoved, thrown, dropped, bumped crates and bags don't latch. In flight, strapping is by hand at 0.75 s. Agreed with
     the coordinator; a "tap the lever" version is kept in reserve if playtests find it too automatic.
 15. Padded Seats are x0.6 on seated mood losses (was x0.8); the tufted seat ships; the port's ring lamp is its own mesh
     with dark / green / red 2 Hz / two green winks; a TOTAL LOSS counts towards the Long Hose's 2 runs.
+16. The pillbox is three stages after R3: P1 the bubble as a lookout seat (with M1-M7 measured in the built game before
+    any gun number is trusted), P2 the gun, P3 the shop. (The starter field in real runs moved to the switch-on stage,
+    `Docs/SwitchOn_Plan.md`, before P1.)
+17. The pillbox reads `IsOwned(UPG_Pillbox)` from P1 (forced by `ttm.Upgrade.Force pillbox on`); no `bHasPillbox`
+    template flag.
+18. The gunner's pawn stays in the cabin, its capsule shrunk into the hatch well; only the camera and pose go up, so
+    off-block, air, CREW OUTSIDE and the pawn wall are unchanged.
+19. The gun is armed only in space flight (after the E5 white-out, until the docking clamp); the seat is open any time.
+20. A bust of a rock that would have hit is a SAVE (cue, bark, results line); a threat-bar repeater sits in the dome;
+    the barrels never collide with pawns. A decent pilot alone must still beat AUTO plus a gunner.

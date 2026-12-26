@@ -94,6 +94,11 @@ public:
 	/** Local: 0..1 while the Use input is held on the focused actor (always 0 for a continuous hold), -1 when not holding. */
 	float GetLocalUseProgress() const;
 
+	/** Local: the actor this player is holding Use on now (null when not holding) and that hold's number (R3: a target
+	 *  fixes its hold time for one hold, on the client as on the server). */
+	AActor* GetLocalUseTarget() const { return LocalUseTarget.Get(); }
+	uint8 GetLocalUseHoldId() const { return LocalUseHoldId; }
+
 	/** Local: display name of the keyboard/mouse key bound to UseAction in the active mapping contexts (e.g. "E"). */
 	FText GetUseKeyLabel() const;
 

@@ -10,6 +10,7 @@ class USceneComponent;
 class USoundBase;
 class UStaticMeshComponent;
 class UTextRenderComponent;
+class UMaterialInterface;
 
 /**
  *  The gate's departure board (Docs/PassengerRuns_Plan.md, stage 7): BOARDING / FINAL CALL / GATE CLOSED / DEPARTED and
@@ -88,16 +89,24 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Board")
 	float FallbackFaceDistanceCm = 13.0f;
 
-	/** The colours by face (overriding the text components' own): dark ink on the pale flip cards of the front (the
-	 *  terminal side), amber on the dark back (the hold side). Off = the components keep their Blueprint colours. */
+	/** The colours by face (overriding the text components' own): Hull Cream on the flip cards of the front (the terminal
+	 *  side; R3 editor round: the cards read about RGB 32,47,37 in the deck's shade, where ink was unreadable), amber on
+	 *  the dark back (the hold side). Off = the components keep their Blueprint colours. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Board")
 	bool bColourByFace = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Board", meta = (EditCondition = "bColourByFace"))
-	FColor FrontTextColor = FColor(27, 27, 31);
+	FColor FrontTextColor = FColor(244, 234, 213);
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Board", meta = (EditCondition = "bColourByFace"))
 	FColor BackTextColor = FColor(224, 86, 16);
+
+	/** R3 editor round [Claude, 25 Dec 2026]: both faces' text material, M_SignText_Unlit by default (unlit, the text
+	 *  colour x EyeAdaptationInverse: it reads the same in the deck's shade as in sun; on the lit default the cream came
+	 *  out about 5 grey above the cards). Built by Tools/Tests/passengers/make_sign_text_material.py. Unset or missing:
+	 *  the Blueprint's text material. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Board")
+	TSoftObjectPtr<UMaterialInterface> FaceTextMaterial;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Board")
 	TObjectPtr<UTextRenderComponent> BackHeaderText;
@@ -126,7 +135,7 @@ private:
 	float FindFaceDistance(const FVector& TextAt, const FVector& Normal) const;
 
 	/** The front pages Rows onto its card rows under the header; the back shows them all. */
-	void SetBoardText(const FString& Header, const TArray<FString>& Rows);
+	void SetBoardText(const FString& Header, const TArray<FString>& Rows, const TArray<FString>* FrontRows = nullptr);
 
 	FTimerHandle RefreshTimerHandle;
 	bool bSeenState = false;

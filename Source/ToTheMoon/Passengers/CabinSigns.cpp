@@ -6,6 +6,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "Kismet/GameplayStatics.h"
@@ -49,6 +50,8 @@ ADepartureBoard::ADepartureBoard()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = false;
+	// Its folder is in DirectoriesToAlwaysCook (Config/DefaultGame.ini)
+	FaceTextMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Art/FirstPlayable/Materials/M_SignText_Unlit.M_SignText_Unlit")));
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
@@ -114,6 +117,13 @@ void ADepartureBoard::MirrorBackFaces(bool bLog)
 	{
 		return;
 	}
+	// Both faces' text: the unlit sign material when it exists, else the Blueprint's
+	UMaterialInterface* FaceMaterial = FaceTextMaterial.IsNull() ? nullptr : FaceTextMaterial.LoadSynchronous();
+	if (bLog)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("[Board] %s text material: %s"), *GetName(),
+			FaceMaterial ? *FaceMaterial->GetName() : *FString::Printf(TEXT("the Blueprint's (%s missing)"), *FaceTextMaterial.ToString()));
+	}
 	// A text component reads from its +X: the Blueprint's front text gives the front face's outward normal
 	const FRotator FrontRotation = DesignHeader->GetRelativeRotation();
 	const FVector Normal = FrontRotation.Vector().GetSafeNormal2D();
@@ -148,9 +158,9 @@ void ADepartureBoard::MirrorBackFaces(bool bLog)
 		{
 			Back->SetFont(From->Font);
 		}
-		if (From->TextMaterial)
+		if (UMaterialInterface* Material = FaceMaterial ? FaceMaterial : From->TextMaterial.Get())
 		{
-			Back->SetTextMaterial(From->TextMaterial);
+			Back->SetTextMaterial(Material);
 		}
 		if (bLog)
 		{
@@ -182,9 +192,9 @@ void ADepartureBoard::MirrorBackFaces(bool bLog)
 		{
 			Line->SetFont(DesignHeader->Font);
 		}
-		if (DesignHeader->TextMaterial)
+		if (UMaterialInterface* Material = FaceMaterial ? FaceMaterial : DesignHeader->TextMaterial.Get())
 		{
-			Line->SetTextMaterial(DesignHeader->TextMaterial);
+			Line->SetTextMaterial(Material);
 		}
 		FitFrontLine(Line);
 	}
@@ -271,7 +281,7 @@ bool ADepartureBoard::DescribeFrontLayout(TArray<FString>& OutLines) const
 	return bAllIn;
 }
 
-void ADepartureBoard::SetBoardText(const FString& Header, const TArray<FString>& Rows)
+void ADepartureBoard::SetBoardText(const FString& Header, const TArray<FString>& Rows, const TArray<FString>* FrontRows)
 {
 	using namespace TTMCabinSignsLocal;
 	// The front: the header in the top card row, a passenger in each row below; more passengers page (server time)
@@ -293,10 +303,11 @@ void ADepartureBoard::SetBoardText(const FString& Header, const TArray<FString>&
 		}
 	};
 	SetFront(0, Pages > 1 ? FString::Printf(TEXT("%s  %d/%d"), *Header, Page + 1, Pages) : Header);
+	const TArray<FString>& Front = (FrontRows && FrontRows->Num() == Rows.Num()) ? *FrontRows : Rows;
 	for (int32 Slot = 0; Slot < PerPage; ++Slot)
 	{
 		const int32 Index = Page * PerPage + Slot;
-		SetFront(Slot + 1, Rows.IsValidIndex(Index) ? Rows[Index] : FString());
+		SetFront(Slot + 1, Front.IsValidIndex(Index) ? Front[Index] : FString());
 	}
 	// The back: everything, in the Blueprint's block
 	if (bTextOnBothFaces)
@@ -359,15 +370,19 @@ void ADepartureBoard::Refresh()
 	}
 
 	TArray<FString> Rows;
+	TArray<FString> FrontRows;
 	bool bAnyReleased = false;
 	for (const FPassengerManifestEntry& Entry : State.Entries)
 	{
 		bAnyReleased |= Entry.bReleased;
 		const TCHAR* Word = Entry.bLeftBehind ? TEXT("REBOOKED") : (Entry.bAboard ? TEXT("ABOARD") : (Entry.bReleased ? TEXT("BOARDING") : TEXT("WAITING")));
-		Rows.Add(FString::Printf(TEXT("%s  %-12s  %s  %s"), *Entry.PassengerId.ToString(), *Entry.ShortName.ToUpper(), *Entry.AssignedSeat.ToString(), Word));
+		const FString Id = Entry.PassengerId.ToString();
+		Rows.Add(FString::Printf(TEXT("%s  %-12s  %s  %s"), *Id, *Entry.ShortName.ToUpper(), *Entry.AssignedSeat.ToString(), Word));
+		// The front's flip cards: no hyphen in the number ("P03"; R3 editor round: the hyphen fell on a card's split line)
+		FrontRows.Add(FString::Printf(TEXT("%s  %-12s  %s  %s"), *Id.Replace(TEXT("-"), TEXT("")), *Entry.ShortName.ToUpper(), *Entry.AssignedSeat.ToString(), Word));
 	}
 
-	SetBoardText(Header, Rows);
+	SetBoardText(Header, Rows, &FrontRows);
 
 	// Chimes on changes only (a late joiner's first look is silent)
 	const bool bBoardingStarted = bAnyReleased && State.bOpen;

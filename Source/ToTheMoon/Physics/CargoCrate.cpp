@@ -103,6 +103,26 @@ namespace CargoCrateLocal
 	/** Rest check: a pawn this close (cm) to the crate's box counts as in the way of a snap. */
 	constexpr float CargoCratePawnClearanceCm = 3.f;
 
+	/** R3 set-down mark states (ACargoCrate::SetDownState). */
+	enum class ECargoSetDown : uint8 { None, Dropped, Settling, Set };
+
+	/** Dropped by hand and not landed (or come to rest) within this long (s): it went somewhere odd; no mark. */
+	constexpr double CargoCrateSetDownFallMaxSeconds = 3.0;
+
+	/** Landed softly but still sliding or rocking this long (s): no mark (a crate on a slope never latches anyway). */
+	constexpr double CargoCrateSetDownSettleMaxSeconds = 6.0;
+
+	/** At rest (under this speed, cm/s, and SetDownRestDegS) for this long (s): a soft landing, or a crate let go
+	 *  already touching the floor, becomes Set. The same 20 cm/s as ATieDownPoint::MaxStrapSpeedCmS. */
+	constexpr float CargoCrateSetDownRestCmS = 20.f;
+	constexpr float CargoCrateSetDownRestSeconds = 0.15f;
+
+	const TCHAR* CargoCrateSetDownName(uint8 State)
+	{
+		static const TCHAR* const Names[] = { TEXT("none"), TEXT("dropped"), TEXT("settling"), TEXT("SET DOWN") };
+		return Names[FMath::Min<uint8>(State, 3)];
+	}
+
 	/** True if any pawn's capsule touches the crate's box placed at Location / Rotation (plus the clearance). */
 	bool CargoCratePawnOverlapsAt(const UWorld* World, const UPrimitiveComponent* Mesh, const FVector& Location, const FQuat& Rotation)
 	{
@@ -346,6 +366,9 @@ void ACargoCrate::Tick(float DeltaSeconds)
 	SnapshotPreStepVelocity();
 
 	UpdateToppleDent();
+
+	// R3: the set-down mark (after the snapshot: this frame's landing reads it)
+	UpdateSetDownMark(DeltaSeconds);
 }
 
 void ACargoCrate::UpdateToppleDent()
@@ -490,6 +513,10 @@ void ACargoCrate::OnCrateTransformUpdated(USceneComponent* Component, EUpdateTra
 		IgnoreHardImpactsFor(HardImpactIgnoreAfterTeleportSeconds);
 		bShoveDented = false;	// put somewhere new: a new shove
 		ShoveStillSeconds = 0.f;
+		if (HasAuthority())
+		{
+			ClearSetDownMark(TEXT("teleported"));
+		}
 	}
 }
 
@@ -504,6 +531,12 @@ void ACargoCrate::OnHoldersChangedForImpacts(UGrabbableComponent* InGrabbable)
 	{
 		// The grab spring yanks it toward the hold point: not a knock
 		IgnoreHardImpactsFor(HardImpactIgnoreAfterGrabSeconds);
+		// Any new grab ends the set-down; a carry that starts from nobody holding starts with no throw in it
+		ClearSetDownMark(TEXT("grabbed"));
+		if (LastSeenHolderCount == 0)
+		{
+			bThrownThisCarry = false;
+		}
 	}
 	LastSeenHolderCount = Holders;
 }
@@ -530,6 +563,11 @@ void ACargoCrate::DispatchPhysicsCollisionHit(const FRigidBodyCollisionInfo& MyI
 	if (HasAuthority())
 	{
 		EvaluatePassengerKnock(OtherInfo, RigidCollisionData);
+		if (SetDownState == static_cast<uint8>(CargoCrateLocal::ECargoSetDown::Dropped)
+			|| SetDownState == static_cast<uint8>(CargoCrateLocal::ECargoSetDown::Settling))
+		{
+			EvaluateSetDownLanding(OtherInfo, RigidCollisionData);
+		}
 	}
 	Super::DispatchPhysicsCollisionHit(MyInfo, OtherInfo, RigidCollisionData);
 }
@@ -871,6 +909,8 @@ void ACargoCrate::SetSecured(bool bInSecured)
 	{
 		return;
 	}
+	// Strapped, clamped or seated, or let go of a lock: either way the set-down is over (re-placing needs a new carry)
+	ClearSetDownMark(bInSecured ? TEXT("secured") : TEXT("released from a lock"));
 
 	if (bInSecured)
 	{
@@ -1213,6 +1253,7 @@ void ACargoCrate::Kick(const FVector& DeltaVelocityCmS)
 	}
 	CrateMesh->WakeAllRigidBodies();
 	CrateMesh->AddImpulse(DeltaV, NAME_None, true);
+	ClearSetDownMark(TEXT("kicked"));
 	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s kicked by %s cm/s (%d holders)"), *GetName(), *DeltaV.ToCompactString(),
 		Grabbable ? Grabbable->GetNumHolders() : 0);
 }
@@ -1515,6 +1556,247 @@ void ACargoCrate::UpdateClientRestCheck()
 bool ACargoCrate::IsHeld() const
 {
 	return Grabbable && Grabbable->IsHeld();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Server: the R3 set-down mark (Quick-Ratchet self-latch). Nothing here replicates.
+
+bool ACargoCrate::WasSetDownByHand() const
+{
+	return HasAuthority() && SetDownState == static_cast<uint8>(CargoCrateLocal::ECargoSetDown::Set);
+}
+
+bool ACargoCrate::IsRestingUntouched(float MaxSpeedCmS) const
+{
+	const UWorld* World = GetWorld();
+	if (!World || !CrateMesh || !CrateMesh->IsSimulatingPhysics() || IsHeld() || SecuredState.bSecured || IsLockGliding())
+	{
+		return false;
+	}
+	if (World->GetTimeSeconds() - LastCharacterShoveTime < SetDownShoveGraceSeconds)
+	{
+		return false;
+	}
+	return CrateMesh->GetPhysicsLinearVelocity().SizeSquared() <= FMath::Square(MaxSpeedCmS)
+		&& CrateMesh->GetPhysicsAngularVelocityInDegrees().SizeSquared() <= FMath::Square(SetDownRestDegS);
+}
+
+bool ACargoCrate::IsRestingOnCargo() const
+{
+	const UWorld* World = GetWorld();
+	if (!World || !CrateMesh)
+	{
+		return false;
+	}
+	// Its bottom face from the body's local bounds (the box as placed, any turn), the points inset a quarter of the way in
+	const FBoxSphereBounds Local = CrateMesh->CalcBounds(FTransform::Identity);
+	const FTransform& ToWorld = CrateMesh->GetComponentTransform();
+	const FVector Down = FVector::DownVector;
+	// The local axis that points most downward is the face it stands on
+	const FVector Axes[3] = { ToWorld.GetUnitAxis(EAxis::X), ToWorld.GetUnitAxis(EAxis::Y), ToWorld.GetUnitAxis(EAxis::Z) };
+	int32 DownAxis = 0;
+	double Best = 0.0;
+	double Sign = 1.0;
+	for (int32 Axis = 0; Axis < 3; ++Axis)
+	{
+		const double Along = FVector::DotProduct(Axes[Axis], Down);
+		if (FMath::Abs(Along) > Best)
+		{
+			Best = FMath::Abs(Along);
+			DownAxis = Axis;
+			Sign = Along >= 0.0 ? 1.0 : -1.0;
+		}
+	}
+	const FVector Extent = Local.BoxExtent;
+	FVector FaceCentre = Local.Origin;
+	FaceCentre[DownAxis] += Sign * Extent[DownAxis];
+	const int32 U = (DownAxis + 1) % 3;
+	const int32 V = (DownAxis + 2) % 3;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(CargoCrateRestingOnCargo), false, this);
+	const FCollisionObjectQueryParams Objects(FCollisionObjectQueryParams::AllObjects);
+	for (int32 Point = 0; Point < 5; ++Point)
+	{
+		FVector LocalPoint = FaceCentre;
+		if (Point > 0)
+		{
+			LocalPoint[U] += (Point & 1 ? 0.5 : -0.5) * Extent[U];
+			LocalPoint[V] += (Point & 2 ? 0.5 : -0.5) * Extent[V];
+		}
+		// From a little inside the face to SetDownStackTraceCm under it
+		const FVector Start = ToWorld.TransformPosition(LocalPoint) - Down * 2.0;
+		const FVector End = Start + Down * (SetDownStackTraceCm + 2.0);
+		FHitResult Hit;
+		if (World->LineTraceSingleByObjectType(Hit, Start, End, Objects, Params))
+		{
+			const AActor* Under = Hit.GetActor();
+			if (Under && Under != this && (Under->IsA<ACargoCrate>() || Under->FindComponentByClass<UGrabbableComponent>()))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+void ACargoCrate::NoteHandRelease(EGrabReleaseReason Reason, bool bLastHolder)
+{
+	using namespace CargoCrateLocal;
+	if (!HasAuthority())
+	{
+		return;
+	}
+	if (Reason == EGrabReleaseReason::Thrown)
+	{
+		bThrownThisCarry = true;
+		ClearSetDownMark(TEXT("thrown"));
+		return;
+	}
+	if (Reason != EGrabReleaseReason::Dropped)
+	{
+		ClearSetDownMark(TEXT("let go by force (slipped, reset or holder left)"));
+		return;
+	}
+	if (!bLastHolder)
+	{
+		return;	// a co-lift: the last holder's Drop decides
+	}
+	if (bThrownThisCarry)
+	{
+		ClearSetDownMark(TEXT("dropped after a throw in the same carry"));
+		return;
+	}
+	SetSetDownState(static_cast<uint8>(ECargoSetDown::Dropped), TEXT("dropped by its last holder"));
+}
+
+void ACargoCrate::NoteShovedByCharacter()
+{
+	if (const UWorld* World = GetWorld())
+	{
+		LastCharacterShoveTime = World->GetTimeSeconds();
+	}
+	ClearSetDownMark(TEXT("walked into (a shove)"));
+}
+
+void ACargoCrate::ClearSetDownMark(const TCHAR* Why)
+{
+	if (SetDownState != static_cast<uint8>(CargoCrateLocal::ECargoSetDown::None))
+	{
+		SetSetDownState(static_cast<uint8>(CargoCrateLocal::ECargoSetDown::None), Why);
+	}
+}
+
+void ACargoCrate::SetSetDownState(uint8 InState, const TCHAR* Why)
+{
+	const UWorld* World = GetWorld();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s set-down: %s -> %s (%s)"), *GetName(), CargoCrateLocal::CargoCrateSetDownName(SetDownState),
+		CargoCrateLocal::CargoCrateSetDownName(InState), Why);
+	SetDownState = InState;
+	SetDownStateSince = World ? World->GetTimeSeconds() : 0.0;
+	SetDownStillSeconds = 0.f;
+}
+
+void ACargoCrate::EvaluateSetDownLanding(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData)
+{
+	using namespace CargoCrateLocal;
+	// The dropper's own capsule (it was against the crate in their hands) and other pawns are not a landing
+	const AActor* OtherActor = OtherInfo.Actor.Get();
+	if (!CrateMesh || (OtherActor && OtherActor->IsA<APawn>()) || RigidCollisionData.ContactInfos.Num() == 0)
+	{
+		return;
+	}
+	// The start-of-step velocity (the post-step one is already the bounce); without this frame's snapshot, the current one
+	const FVector Mine = PreStepFrame == GFrameCounter ? PreStepLinearVelocity : CrateMesh->GetPhysicsLinearVelocity();
+	const UPrimitiveComponent* OtherComp = OtherInfo.Component.Get();
+	const FVector Theirs = (OtherComp && OtherComp->IsSimulatingPhysics()) ? OtherComp->GetPhysicsLinearVelocity() : FVector::ZeroVector;
+	const FVector MyCentre = CrateMesh->GetCenterOfMass();
+	float Closing = 0.f;
+	bool bAny = false;
+	for (const FRigidBodyContactInfo& Contact : RigidCollisionData.ContactInfos)
+	{
+		if (Contact.bContactProbe)
+		{
+			continue;
+		}
+		FVector Normal = Contact.ContactNormal.GetSafeNormal();
+		if (Normal.IsNearlyZero())
+		{
+			continue;
+		}
+		// From the other body into this crate
+		if (FVector::DotProduct(MyCentre - Contact.ContactPosition, Normal) < 0.f)
+		{
+			Normal = -Normal;
+		}
+		bAny = true;
+		Closing = FMath::Max(Closing, static_cast<float>(-FVector::DotProduct(Mine - Theirs, Normal)));
+	}
+	if (!bAny)
+	{
+		return;
+	}
+	// Settling: only a hard contact matters (it brushed a wall softly on the way down, then hit the floor hard)
+	const bool bSettling = SetDownState == static_cast<uint8>(ECargoSetDown::Settling);
+	if (Closing >= SetDownMaxSpeedCmS)
+	{
+		ClearSetDownMark(*FString::Printf(TEXT("%s at %.0f cm/s on %s: a dropped crate, not set down (limit %.0f)"),
+			bSettling ? TEXT("hit again") : TEXT("landed"), Closing, *GetNameSafe(OtherActor), SetDownMaxSpeedCmS));
+		return;
+	}
+	if (bSettling)
+	{
+		return;
+	}
+	SetDownLandingCmS = Closing;
+	SetSetDownState(static_cast<uint8>(ECargoSetDown::Settling), *FString::Printf(TEXT("landed at %.0f cm/s on %s"), Closing, *GetNameSafe(OtherActor)));
+}
+
+void ACargoCrate::UpdateSetDownMark(float DeltaSeconds)
+{
+	using namespace CargoCrateLocal;
+	const ECargoSetDown State = static_cast<ECargoSetDown>(SetDownState);
+	const UWorld* World = GetWorld();
+	if (State == ECargoSetDown::None || !World)
+	{
+		return;
+	}
+	if (!CrateMesh || !CrateMesh->IsSimulatingPhysics() || IsHeld() || SecuredState.bSecured)
+	{
+		ClearSetDownMark(TEXT("held, locked or not simulating"));
+		return;
+	}
+	const double InState = World->GetTimeSeconds() - SetDownStateSince;
+	const float Speed = static_cast<float>(CrateMesh->GetPhysicsLinearVelocity().Size());
+	const float Spin = static_cast<float>(CrateMesh->GetPhysicsAngularVelocityInDegrees().Size());
+	if (State == ECargoSetDown::Set)
+	{
+		// Sideways or spin is a knock or a push. Straight down is the jolt of a crate set on top (it can't sink
+		// through the floor), so only a fast upward move (a bounce up, a launch) counts vertically.
+		const FVector SetDownVel = CrateMesh->GetPhysicsLinearVelocity();
+		const float SideSpeed = static_cast<float>(SetDownVel.Size2D());
+		if (SideSpeed > SetDownDisturbCmS || SetDownVel.Z > SetDownMaxSpeedCmS || Spin > SetDownDisturbDegS)
+		{
+			ClearSetDownMark(*FString::Printf(TEXT("disturbed: moving %.0f cm/s (%.0f sideways, %.0f up), spinning %.0f deg/s"),
+				Speed, SideSpeed, SetDownVel.Z, Spin));
+		}
+		return;
+	}
+	// Dropped (no landing contact yet: it may have been let go already touching the floor) or Settling: at rest is set down
+	const bool bStill = Speed <= CargoCrateSetDownRestCmS && Spin <= SetDownRestDegS;
+	SetDownStillSeconds = bStill ? SetDownStillSeconds + DeltaSeconds : 0.f;
+	if (SetDownStillSeconds >= CargoCrateSetDownRestSeconds)
+	{
+		SetSetDownState(static_cast<uint8>(ECargoSetDown::Set), State == ECargoSetDown::Dropped
+			? TEXT("let go resting on a surface") : *FString::Printf(TEXT("at rest after a %.0f cm/s landing"), SetDownLandingCmS));
+		return;
+	}
+	if (State == ECargoSetDown::Dropped && InState > CargoCrateSetDownFallMaxSeconds)
+	{
+		ClearSetDownMark(TEXT("never landed"));
+	}
+	else if (State == ECargoSetDown::Settling && InState > CargoCrateSetDownSettleMaxSeconds)
+	{
+		ClearSetDownMark(TEXT("never came to rest"));
+	}
 }
 
 void ACargoCrate::FellOutOfWorld(const UDamageType& DamageType)

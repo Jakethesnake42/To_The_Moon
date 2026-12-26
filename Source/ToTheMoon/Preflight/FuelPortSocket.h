@@ -30,8 +30,13 @@ class UTextRenderComponent;
  *  depot nozzle is seated, Use on the port (or on the seated nozzle, redirected here) is the continuous brace "Hold the
  *  nozzle in" (any number of players). The seat state is URefuelComponent's replicated SeatedNozzle, so the mode is
  *  the same on every machine; the refuel ends every hold on the port before the seat changes, so IsContinuousHold
- *  never flips under a hold. Ring Lamp (off / green seated / blinking amber surge) and Dial Readout (tank %) are
+ *  never flips under a hold. Ring Lamp (off / green seated / blinking surge warning) and Dial Readout (tank %) are
  *  driven by AFuelPumpStation on every machine. The stage 3 unplug and truth are unchanged.
+ *
+ *  R3 (Docs/RewardLoop_Plan.md "R3 build spec" 2): the Ring Lamp is its own mesh, SM_Fuel_ShipPort_RingLamp (set on the
+ *  Blueprint): dark with no nozzle seated, steady green seated, Hazard Red 2 Hz on a surge warning, two green winks when
+ *  the Long-Reach clamp holds a surge. Every machine shows the Long-Reach collar (SM_Fuel_LongReachCollar, on BaseMesh at
+ *  zero offset) while UPG_LongHose is owned, with the Fit-Out puff on a live fit.
  */
 UCLASS()
 class AFuelPortSocket : public APreflightControlBase
@@ -84,7 +89,13 @@ public:
 
 	/** Any side, cosmetic (AFuelPumpStation): ring lamp and dial. bActive false = lamp off, dial blank. */
 	void ApplyRefuelVisuals(bool bActive, bool bSeated, bool bWarning, bool bBlinkOn, const FString& DialText,
-		UMaterialInterface* OffMaterial, UMaterialInterface* GreenMaterial, UMaterialInterface* AmberMaterial);
+		UMaterialInterface* OffMaterial, UMaterialInterface* GreenMaterial, UMaterialInterface* AmberMaterial, bool bWinkDark = false);
+
+	/** Any side: the Long-Reach collar is drawn (fitted and imported). */
+	bool IsCollarShown() const;
+
+	/** Any side, tests: the ring lamp's material now. */
+	UMaterialInterface* GetRingLampMaterial() const;
 
 protected:
 
@@ -141,6 +152,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Fuel Port|Depot")
 	TObjectPtr<UStaticMeshComponent> RingLamp;
 
+	/** R3: the Long-Reach collar round the mouth (SM_Fuel_LongReachCollar; same pivot as SM_Fuel_ShipPort). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Fuel Port|Depot")
+	TObjectPtr<UStaticMeshComponent> CollarMesh;
+
 	/** The tank dial beside the port ("62%"). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Fuel Port|Depot")
 	TObjectPtr<UTextRenderComponent> DialReadout;
@@ -157,4 +172,8 @@ private:
 
 	FTimerHandle PlugTimerHandle;
 	mutable TWeakObjectPtr<AActor> CachedNozzle;
+
+	/** R3: UUpgradeFitSubsystem told us the Long-Reach hose was fitted or removed. */
+	void HandleUpgradeFit(FName ItemId, bool bOwned, bool bLive);
+	FDelegateHandle UpgradeFitHandle;
 };

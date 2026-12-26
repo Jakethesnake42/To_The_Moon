@@ -2841,6 +2841,67 @@ def s_book_page_flip(rng, n):
     return y
 
 
+# ---------------------------------------------------------------- reward loop R3: the ship upgrades
+# (Docs/Art/RewardLoop_Brief.md R3.6)
+def s_quick_ratchet_strap(rng, n):
+    # "zip-zip-clack": two fast ratchet runs (8 pawl clicks at 3.5 kHz, 60 per s, the second run a touch higher and
+    # louder), 70 ms apart, then the latch: a 220 Hz thump and a click
+    y = zeros(n)
+    t = 0.0
+    for run in range(2):
+        for k in range(8):
+            f = 3500.0 * (1.0 + 0.04 * run) + rng.uniform(-60.0, 60.0)
+            add_into(y, click(rng, ns(0.03), f, (0.95 + 0.3 * run) * (0.8 + 0.2 * k / 7), 0.004), t + k / 60.0)
+        t += 7 / 60.0 + 0.07
+    t += 0.03 - 0.07                                    # the latch 30 ms after the second run's last click
+    add_into(y, thump(ns(0.15), 300.0, 220.0, 0.01, 0.04), t, 1.0)
+    add_into(y, click(rng, ns(0.06), 2600.0, 0.8, 0.012), t)
+    return y
+
+
+def s_quick_ratchet_release(rng, n):
+    # a pawl release "tchk" (two clicks 12 ms apart), then the strap slithering free: noise through a band-pass
+    # falling 1.8 kHz to 700 Hz over 0.2 s
+    y = zeros(n)
+    add_into(y, click(rng, ns(0.04), 3000.0, 0.9, 0.006), 0.0)
+    add_into(y, click(rng, ns(0.05), 1900.0, 0.7, 0.01), 0.012)
+    m = ns(0.24)
+    fr = [1800.0 * (700.0 / 1800.0) ** min(1.0, i / ns(0.2)) for i in range(m)]
+    sl = svf_bp(noise(rng, m), fr, 1.6)
+    sl = mul(sl, env_gate(m, 0.015, 0.14, 0.085))
+    add_into(y, sl, 0.04, 0.9)
+    return y
+
+
+def s_clamp_held(rng, n):
+    # a spring-loaded "clack-CLACK": two metal hits 90 ms apart (a 400 Hz thump and a 2.6 kHz ring, 0.15 s decay), the
+    # second louder, then a short relieved hiss tail
+    y = zeros(n)
+    for t, g in ((0.0, 0.6), (0.09, 1.0)):
+        add_into(y, thump(ns(0.12), 520.0, 400.0, 0.006, 0.03), t, g)
+        add_into(y, modes(ns(0.3), [2600.0, 2600.0 * 2.29, 2600.0 * 3.6], [0.15, 0.07, 0.035], [0.45, 0.18, 0.07]), t, g)
+        add_into(y, bp(burst(rng, ns(0.02), 0.002), 3400.0, 1.2), t, 0.5 * g)
+    m = ns(0.26)
+    hs = hp(lp(noise(rng, m), 7000.0), 2500.0)
+    hs = mul(hs, env_gate(m, 0.03, 0.08, 0.15))
+    add_into(y, hs, 0.2, 0.16)
+    return y
+
+
+def s_cushion_sit(rng, n):
+    # a soft upholstery "pfff": noise low-passed at 900 Hz with a 0.25 s swell and fade, and a faint spring creak
+    # (a sine 300 to 340 Hz, 80 ms)
+    y = zeros(n)
+    m = ns(0.3)
+    pf = lp(noise(rng, m), 900.0)
+    pf = mul(pf, [math.sin(math.pi * min(1.0, i / ns(0.25))) ** 1.5 if i < ns(0.25) else 0.0 for i in range(m)])
+    add_into(y, pf, 0.0, 1.0)
+    c = ns(0.08)
+    cr = osc([300.0 + 40.0 * i / c for i in range(c)], c, "tri", max_harm=8)
+    add_into(y, mul(cr, env_gate(c, 0.01, 0.04, 0.03)), 0.12, 0.12)
+    return y
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -3428,6 +3489,18 @@ SOUNDS = [
     ("BookPageFlip", s_book_page_flip, 0.15, False, 0.02,
      "A paper flip: a 120 ms noise burst band-passed 1.5 to 5 kHz",
      "R2: a Wish Book tab change or page turn, owner 2D; also the Fit-Out sign's paper flap as it falls (3D Small)"),
+    ("QuickRatchetStrap", s_quick_ratchet_strap, 0.45, False, 0.03,
+     "Zip-zip-clack: two fast ratchet runs (8 clicks at 3.5 kHz, 60 per s) 70 ms apart, then a 220 Hz latch thump and a click",
+     "R3: a strap completes with the Quick-Ratchet upgrade. 3D ATT_SFX_Small at the tie-down point"),
+    ("QuickRatchetRelease", s_quick_ratchet_release, 0.35, False, 0.06,
+     "A pawl release tchk, then a strap slither (noise band-passed 1.8 kHz falling to 700 Hz over 0.2 s)",
+     "R3: an unstrap with the Quick-Ratchet upgrade (Should; else reuse QuickRatchetStrap). 3D ATT_SFX_Small"),
+    ("ClampHeld", s_clamp_held, 0.5, False, 0.08,
+     "A spring-loaded clack-CLACK: two metal hits 90 ms apart (400 Hz thump, 2.6 kHz ring), the second louder, a short hiss",
+     "R3: the Long-Reach clamp holds a surge, with the ring lamp's two green winks. 3D ATT_SFX_Small at the port"),
+    ("CushionSit", s_cushion_sit, 0.35, False, 0.06,
+     "A soft upholstery pfff (noise low-passed at 900 Hz, 0.25 s swell) with a faint spring creak",
+     "R3: a passenger sits in a padded seat (Could). 3D ATT_SFX_Small at the seat"),
 ]
 
 

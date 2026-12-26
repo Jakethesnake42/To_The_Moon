@@ -416,6 +416,8 @@ the throttle), Space to get up. Cockpit door: Use. Pillbox: section 11.
 
 **Status: Later (milestone 5, the reward loop).** A stage-level spec. **The full spec is `Docs/Pillbox_Plan.md`
 (18 Dec 2026)**, which wins where the two differ (rope ladder, the whole bubble turns, ring bolts, the netcode).
+**Build spec (25 Dec 2026): `Docs/RewardLoop_Plan.md`, "Pillbox build spec"** (stages P1-P3 against the ship as
+built; it also lists where this section no longer fits the ship: the Earth launch, the 86 cm aisle, the gunner's body).
 Vision's "dorsal rock-blaster turret" Could and ShipFlightDamage's "Could: dorsal rock-blaster" become this.
 
 **Player fantasy:** "Leave the rocks to me!" One crew member sits in a glass bubble on the roof with a 60s ray-gun

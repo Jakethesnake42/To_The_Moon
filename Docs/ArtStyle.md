@@ -704,6 +704,18 @@ Brief: `Docs/Art/RewardLoop_Brief.md`. **[Claude, 25 Dec 2026]**
   (the seats are already teal, so the read is the outline). "Clamp held" is two green winks from steady green, a
   confirmation, not an alarm blink.
 
+### The Gibby Dispatch Console (S3)
+
+Brief: `Docs/Art/Brief_DispatchConsole.md`. **[Claude, 25 Dec 2026]**
+- **The lectern's sibling:** a walnut radio-console cabinet with chrome trim, three piano keys (FREIGHT slate, PASSENGERS
+  teal, COMBO orange, each with a Hi-Vis cap carrying its word and an icon), and an orange GIBBY DISPATCH fascia.
+- **Text on in-world cards is drawn into the card's own texture,** in fixed row boxes, shrinking then cutting with "..."
+  so nothing leaves its row; never floating text lines (the departure board's R2 lesson). Ink on a lit Starlight face;
+  header text is whichever of cream or Ink differs from its band by 100 grey or more.
+- **The selected run** is the down key plus a Signal Blue diamond lamp; **a locked run** is NOT YET! Gibby tape on the
+  key and the Wish Book's COMING SOON look on its card. The field band is the card's only red (a triangle); no field is
+  a Go Green circle, CLEAR SKIES.
+
 ## Shape language
 
 - **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.
@@ -752,6 +764,11 @@ Brief: `Docs/Art/RewardLoop_Brief.md`. **[Claude, 25 Dec 2026]**
   stays `#2EC4B6` on every unlit surface, and `GoGreen_Glow` stays the cell for `MI_Palette` / `MI_Palette_Sign` lamps.
   Pass: lit centre pixel G highest, R under 120, B at least 25 under G. Cells are appended to the palette, never
   reordered. **[art-director, 16 Dec 2026, F3 round 2]**
+- **The refuel lamps (`M_RefuelLamp`, the fuel port's ring and the pump's pressure lamp) are the exception.** They
+  have no exposure compensation, so each instance's `Glow` is set by measurement, not by one shared value: `_Green` on
+  the `GoGreen_Lamp` colour, `_Red` on Hazard Red, `_Off` dark. Targets at 1 m in depot light are in
+  `Docs/Art/RewardLoop_Brief.md`, Review R3-2. A new lamp goes on `MI_Palette_Lamp`, never on `M_RefuelLamp`.
+  **[art-director, 25 Dec 2026, R3 in game]**
 - **Hazard rim (`RimLight`, `MI_Palette_Rock`).** `M_Toon_Master` gets a static switch `RimLight` (default off). On, it
   adds `RimColour (Starlight) x RimStrength (about 0.6, tuned once in PIE) x Fresnel(exponent 3) x EyeAdaptationInverse`
   to emissive; on flat facets this lights whole facets round the outline, a faceted rim, not a soft glow. Only

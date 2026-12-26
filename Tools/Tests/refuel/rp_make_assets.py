@@ -1,5 +1,5 @@
 # Stages 5/6 assets (editor-operator). Re-runnable: existing assets are updated, not recreated.
-# /Game/Refuel: M_RefuelLamp + MI_RefuelLamp_{Off,Green,Amber}, BP_DepotNozzle, BP_FuelPumpStation, BP_FuelPumpHandle,
+# /Game/Refuel: M_RefuelLamp + MI_RefuelLamp_{Off,Green,Amber,Red} (Red = make_refuel_lamp_red.py's values), BP_DepotNozzle, BP_FuelPumpStation, BP_FuelPumpHandle,
 # BP_FuelPumpClip. Also: BP_FuelPort ring lamp + dial, crate type DeliveryPay.
 L = []
 at = unreal.AssetToolsHelpers.get_asset_tools()
@@ -77,7 +77,14 @@ rough = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant, -
 MEL.connect_material_property(rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
 MEL.recompile_material(mat); eal.save_loaded_asset(mat, False)
 lamps = {}
-for n, c, g in (('Off', (0.04, 0.04, 0.045), 0.0), ('Green', (0.06, 0.75, 0.28), 8.0), ('Amber', (1.0, 0.42, 0.02), 8.0)):
+# Green = GoGreen_Lamp in linear at Glow 0.6 (R3-M1, Docs/Art/RewardLoop_Brief.md: sampled in PIE so the ring reads green, not mint)
+# Red = Hazard Red #E63946 in linear at Glow 0.5, the surge warning (R3.6; the same values as Art/FirstPlayable/make_refuel_lamp_red.py,
+# built here too so a re-run always keeps the red warning). Amber stays for anything else that names it.
+def _rp_srgb_to_linear(v):
+    v /= 255.0
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+_rp_red = tuple(_rp_srgb_to_linear(v) for v in (0xE6, 0x39, 0x46))
+for n, c, g in (('Off', (0.04, 0.04, 0.045), 0.0), ('Green', (0.012, 0.434, 0.195), 0.6), ('Amber', (1.0, 0.42, 0.02), 8.0), ('Red', _rp_red, 0.5)):
     mi = get_or_create(P, 'MI_RefuelLamp_' + n, unreal.MaterialInstanceConstantFactoryNew(), unreal.MaterialInstanceConstant)
     MEL.set_material_instance_parent(mi, mat)
     MEL.set_material_instance_vector_parameter_value(mi, 'Color', unreal.LinearColor(c[0], c[1], c[2], 1))
@@ -114,7 +121,9 @@ for comp, z, size in (('TankReadout', 158, 11.0), ('PumpReadout', 144, 9.0)):
     tr = c.get_editor_property(comp)
     tr.set_editor_property('relative_location', V(8, 37, z)); tr.set_editor_property('relative_rotation', R(0, 90, 0))
     tr.set_editor_property('world_size', size); tr.set_editor_property('text_render_color', unreal.Color(r=250, g=244, b=228, a=255))
-c.set_editor_property('LampOffMaterial', lamps['Off']); c.set_editor_property('LampGreenMaterial', lamps['Green']); c.set_editor_property('LampAmberMaterial', lamps['Amber'])
+# Reward loop R3: the surge warning (LampAmberMaterial, named before R3) is Hazard Red at 2 Hz: MI_RefuelLamp_Red, built above
+c.set_editor_property('LampOffMaterial', lamps['Off']); c.set_editor_property('LampGreenMaterial', lamps['Green']); c.set_editor_property('LampAmberMaterial', lamps['Red'])
+c.set_editor_property('WarningBlinkHz', 2.0)
 c.set_editor_property('NozzleSpoutTipLocal', V(0, 0, 0))   # see the report: the port's NozzleSocket is the stage 3 grip point, 60 cm out of the hull
 ht = c.get_editor_property('HoseTether')
 if ht:
@@ -122,7 +131,7 @@ if ht:
     L.append('tether %s length %.0f mesh %s offset %s' % (ht.get_class().get_name(), ht.get_editor_property('MaxLengthCm'), ht.get_editor_property('HoseMesh').get_name() if ht.get_editor_property('HoseMesh') else None, ht.get_editor_property('HoseLocalOffset')))
 else:
     L.append('NO HoseTether component on the station CDO')
-finish(bp, lambda d: 'base %s holster %s reel %s lamp %s tip %s' % (mname(d, 'BaseMesh'), loc(d, 'HolsterSocket'), loc(d, 'HoseReel'), mname(d, 'PressureLamp'), d.get_editor_property('NozzleSpoutTipLocal')))
+finish(bp, lambda d: 'base %s holster %s reel %s lamp %s tip %s warning %s %.1f Hz' % (mname(d, 'BaseMesh'), loc(d, 'HolsterSocket'), loc(d, 'HoseReel'), mname(d, 'PressureLamp'), d.get_editor_property('NozzleSpoutTipLocal'), d.get_editor_property('LampAmberMaterial').get_name() if d.get_editor_property('LampAmberMaterial') else None, d.get_editor_property('WarningBlinkHz')))
 
 # ---- pump handle (lever, pulls down) and clip (toggle): placed as separate actors on the pump front
 bp, c = bp_of('BP_FuelPumpHandle', unreal.FuelPumpHandle)
@@ -138,9 +147,16 @@ c.set_editor_property('MovingActiveRotation', R(-60, 0, 0))
 uz = c.get_editor_property('UseZone'); uz.set_editor_property('box_extent', V(10, 10, 12)); uz.set_editor_property('relative_location', V(0, 0, 10))
 finish(bp, lambda d: 'base %s arm %s active %s' % (mname(d, 'BaseMesh'), mname(d, 'MovingMesh'), d.get_editor_property('MovingActiveRotation')))
 
-# ---- fuel port: ring lamp = a flat green cap scaled into a halo behind the chrome ring; dial beside the port (+X side of the door)
+# ---- fuel port: ring lamp = SM_Fuel_ShipPort_RingLamp (reward loop R3), the torus round the port's mouth, split out of
+# SM_Fuel_ShipPort with the same pivot and axes, so it sits at zero offset and covers the base mesh's dark lens exactly.
+# (Before R3: a flat green button cap scaled into a halo behind the ring; that is the fallback if the mesh is missing.)
+# Dial beside the port (+X side of the door).
 bp = unreal.load_asset('/Game/Preflight/BP_FuelPort'); c = unreal.get_default_object(bp.generated_class())
-rl = sm(c, 'RingLamp', mesh('SM_Ctrl_Button_Cap_Green'), V(3.5, 0, 0), R(-90, 0, 0), V(6.6, 6.6, 0.6))
+if eal.does_asset_exist(M + 'SM_Fuel_ShipPort_RingLamp'):
+    rl = sm(c, 'RingLamp', mesh('SM_Fuel_ShipPort_RingLamp'), V(0, 0, 0), R(0, 0, 0), V(1, 1, 1))
+else:
+    L.append('NOTE SM_Fuel_ShipPort_RingLamp missing: ring lamp is the old scaled button cap (import --set RewardR3)')
+    rl = sm(c, 'RingLamp', mesh('SM_Ctrl_Button_Cap_Green'), V(3.5, 0, 0), R(-90, 0, 0), V(6.6, 6.6, 0.6))
 rl.set_editor_property('override_materials', [lamps['Off']])
 dr = c.get_editor_property('DialReadout'); dr.set_editor_property('relative_location', V(5, -52, 0)); dr.set_editor_property('world_size', 10.0)
 dr.set_editor_property('text_render_color', unreal.Color(r=32, g=36, b=44, a=255))

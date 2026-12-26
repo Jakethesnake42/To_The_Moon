@@ -3,6 +3,7 @@
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Physics/GrabberComponent.h"
 #include "Physics/GrabbableComponent.h"
+#include "Physics/CargoCrate.h"
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/PassengerPhysics.h"
 #include "Physics/ShipInteriorVolume.h"
@@ -925,6 +926,15 @@ void UToTheMoonCharacterMovementComponent::ApplyImpactPhysicsForces(const FHitRe
 	if (SpeedInto <= 1.f)
 	{
 		return;
+	}
+
+	// R3: a crate walked into is shoved, not set down (the Quick-Ratchet self-latch skips it until it is carried again)
+	if (bAuthority)
+	{
+		if (ACargoCrate* ShovedCrate = Cast<ACargoCrate>(BodyOwner))
+		{
+			ShovedCrate->NoteShovedByCharacter();
+		}
 	}
 
 	if (!bAuthority)

@@ -6,6 +6,7 @@
 #include "Preflight/FuelPortSocket.h"
 #include "Preflight/ShipMotionBridge.h"
 #include "Cargo/CargoItemComponent.h"
+#include "EVA/EvaTypes.h"
 #include "Components/AudioComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -86,6 +87,11 @@ AFuelPumpStation* AFuelPumpStation::FindStation(const UObject* WorldContextObjec
 void AFuelPumpStation::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (!ClampHeldSound)
+	{
+		ClampHeldSound = TTMEva::LoadEvaSfx(TEXT("SFX_ClampHeld"));
+	}
 
 	if (!HasAuthority())
 	{
@@ -286,10 +292,28 @@ void AFuelPumpStation::UpdateCosmetics(float DeltaSeconds)
 	}
 	ApplyLamp(PressureLamp, bWarning ? (bBlinkOn ? LampAmberMaterial : LampOffMaterial) : (bFlowing ? LampGreenMaterial : LampOffMaterial));
 
+	// R3: the Long-Reach clamp held a surge: two green winks (dark ClampWinkSeconds, twice) and the clack, live only
+	if (bHaveLastState && State.bOpen && State.ClampHolds > LastState.ClampHolds)
+	{
+		ClampWinkStart = BlinkClock;
+		PlayAt(ClampHeldSound, PortLocation);
+	}
+	bool bWinkDark = false;
+	if (ClampWinkStart >= 0.0)
+	{
+		const double Age = BlinkClock - ClampWinkStart;
+		const double Wink = FMath::Max(0.02, static_cast<double>(ClampWinkSeconds));
+		bWinkDark = Age < Wink || (Age >= 2.0 * Wink && Age < 3.0 * Wink);
+		if (Age >= 3.0 * Wink)
+		{
+			ClampWinkStart = -1.0;
+		}
+	}
+
 	if (Port)
 	{
 		Port->ApplyRefuelVisuals(State.bOpen || State.bClosed, State.SeatedNozzle != nullptr, bWarning, bBlinkOn, TankText,
-			LampOffMaterial, LampGreenMaterial, LampAmberMaterial);
+			LampOffMaterial, LampGreenMaterial, LampAmberMaterial, bWinkDark);
 	}
 
 	// The pump thrum while fuel flows

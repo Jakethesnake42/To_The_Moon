@@ -51,6 +51,9 @@ struct FPassengerSeatCallState
  *  every passenger aboard is seated and belted).
  *
  *  Server: occupant and belt. Every machine: the replicated occupant, belt and click.
+ *  R3: every machine shows the Deluxe Padded Seats cushions (CushionMesh: SM_Cabin_Seat_Tufted, else
+ *  SM_Cabin_Seat_Padded; same pivot as the seat) while UPG_PaddedSeats is owned, with a Fit-Out ripple seat by seat on a
+ *  live fit. The mood effect is APassengerCharacter::AddMood's (server).
  */
 UCLASS()
 class APassengerSeat : public AActor, public IUseInteractable, public IPreflightShipPart
@@ -64,6 +67,10 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** Any side: the padded cushions are drawn (fitted and imported). */
+	bool IsCushionShown() const;
 
 	// ---- IUseInteractable ----
 
@@ -176,6 +183,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Seat")
 	TObjectPtr<UStaticMeshComponent> CallLamp;
 
+	/** R3: the padded cushions (attached to SeatMesh at zero offset, like the belts). Hidden until fitted. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Seat")
+	TObjectPtr<UStaticMeshComponent> CushionMesh;
+
 	/** "1A" on the seat back. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Seat")
 	TObjectPtr<UTextRenderComponent> SeatLabel;
@@ -212,4 +223,9 @@ private:
 	FPassengerSeatCallState CallState;
 
 	int32 ShownCallPress = -1;
+
+	/** R3: UUpgradeFitSubsystem told us the padded seats were fitted or removed. */
+	void HandleUpgradeFit(FName ItemId, bool bOwned, bool bLive);
+	FDelegateHandle UpgradeFitHandle;
+	FTimerHandle FitPuffHandle;
 };

@@ -548,3 +548,103 @@ The ratchet does not yet read from where the crew stand, and one ad breaks a cha
 - the tufted belt shot (R4);
 - the in-game shots from R3.8.
 
+## Review R3-2: R3 in game (art-director, 25 Dec 2026)
+
+Shots: `Saved/Shots/RewardR3/` (2P PIE), against R3.8:
+- `i1_lamp_sheet`, `i2_collar_sheet`;
+- `i2_ratchet_sheet_v2`, `i2_ratchet_2m_v2_zoom`, plus `i2_ratchet_sides_zoom`;
+- `i2_cabin_seats`, `i2_seat2A_side_zoom`;
+- `i4_ship_p1_server`, `i4_ship_p23`, `i4_fitted_both`;
+- `i6_hangar_dist`, `i6_boarding_pages`.
+
+Already being fixed, so not repeated here:
+- the departure board's text (cream on its dark cards, in place of Ink);
+- the clipped order name (`Quick-Ratchet Tie-D...`);
+- the look-down prompt when setting a crate.
+
+**Verdict: pass with one fix, the port's ring lamp.** R3-1's fixes hold in game:
+- **R1:** the orange top plate and its G badge sit on every ratchet and read at 1 m (`i2_ratchet_sides_zoom`).
+- **R2:** the Padded Seats ad passenger is a human in `SunsetHaze`, hat and smile kept.
+- **R3:** the three pages are live, with the copy in.
+- **R4:** buckled, the Ink strap and the Go Green buckle sit on top of the tufted pad, not buried
+  (`i2_seat2A_side_zoom`, right).
+- **N1:** the collar's orange band reads inside the ring from the pump at 3 m.
+- **N3:** the tape in the Long-Reach ad is cream with Ink ticks.
+- **N4:** the orange piping reads on the seat backs.
+
+The Wish Book SHIP tab is right on tone: ZIP!, the 18 m tape, the "Ahhh", the `*Mostly.` fine print, the orange SHIP
+tab and the teal CABIN tab. After a countersign, the toast `Fitted (mostly).` lands the joke.
+
+### The port's ring lamp: a target editor-operator can sample
+
+**Measured** (client window, 1 m, depot light, the ring's brightest pixels):
+- **seated:** about (209-222, 243-253, 224-240). R is about 100 too high, so it reads mint, close to white;
+- **surge warning, on:** about (255, 186-214, 190-207). G and B are about 80 too high, so it reads pink.
+
+**Why:** the ring doesn't use `MI_Palette_Lamp`. `AFuelPortSocket` swaps in `/Game/Refuel/MI_RefuelLamp_Off`,
+`_Green` and `_Red`. Their parent, `M_RefuelLamp`, sends Color x `Glow` (8) straight to emissive with no
+`EyeAdaptationInverse`, so the deck's exposure clips them. `_Green`'s Color (linear 0.06, 0.75, 0.28) is also not a
+palette swatch.
+
+**The knob:**
+- `_Green`'s Color becomes `GoGreen_Lamp`, `#1DB07A` (linear about 0.012, 0.434, 0.195), the lit Go Green rule in
+  ArtStyle;
+- `_Red` keeps Hazard Red;
+- then lower each instance's `Glow` until its state lands in the table below.
+
+Setting a value on an instance that already exists is fine. It is not a new dimmer instance: `M_RefuelLamp` has no
+exposure compensation, so each colour needs its own value. A starting guess, to be measured, not trusted: `Glow` 2,
+in steps of 0.5.
+
+**How to sample:**
+- the client's window at native size;
+- standing 1 m from the port at the depot, the i5 framing;
+- the mean of a 3 x 3 block at the ring's brightest point, on the side away from the nozzle, with no HUD over it;
+- on both machines.
+
+| State | Material | Pass at 1 m in depot light | Hue / saturation (HSV) |
+| --- | --- | --- | --- |
+| **Seated, steady** (and each lit clamp wink) | `MI_RefuelLamp_Green` | **G 185 to 235**, the highest channel; **R 110 or under**; **B at least 25 under G** and above R; no channel at 255 | Hue 145 to 170 deg (GoGreen_Lamp is 158); saturation 0.55 or more |
+| **Surge warning, on** (2 Hz) | `MI_RefuelLamp_Red` | **R 220 to 255**; **G and B 120 or under**, within 40 of each other; R leads both by 100 or more (the ArtStyle Hazard Red lamp rule, as the damage lamps' (255, 118, 107)) | Hue 345 to 10 deg, so it can't be read as the Shuttle Orange band beside it (about 22 deg); saturation 0.55 or more |
+| **Surge off phase, wink dark, no nozzle** | `MI_RefuelLamp_Off` | Highest channel 60 or under | – |
+
+**Grey check:** lit green at 150 grey or over, lit red at 110 or over, off at 60 or under. The lamp must flip value as
+well as hue.
+
+The same instances drive the pump's pressure lamp, so check it with the same numbers.
+
+### The ratchet heads in the dark hold
+
+**Verdict: visible enough to play; weak as "I bought this" from 2 m. Not a must.**
+- **At 1 m** (`i2_ratchet_sides_zoom`) the orange plate, the G badge and the chrome block read at once.
+- **At 2 m** (`i2_ratchet_sheet_v2`, top row) each plate is a red-orange speck about 5 x 3 px in the 649 px client
+  window. In the zoom you can tell with from without, but not at a glance. The hold light turns the orange toward red.
+- **For play it is enough:**
+  - the Hi-Vis D-ring is still the use target, and it reads well at 2 m;
+  - the prompt says `Quick-Ratchet: strap (hold)`;
+  - the strap-itself moment shows the upgrade working.
+- **Nothing on the ratchet should glow:** emissive is for signals.
+
+### Must fix before merge
+
+| # | What | Exact change | Who |
+| --- | --- | --- | --- |
+| R3-M1 | **The port's ring lamp clips:** mint when seated, pink in the surge warning. The clamp's "two green winks" and the red warning both depend on its hue (R3-1 N2, now a must) | `MI_RefuelLamp_Green` Color to `GoGreen_Lamp` linear (0.012, 0.434, 0.195). Then tune `Glow` on `_Green` and `_Red` until each state passes the table above, on both machines. Log the final `Glow` values and the sampled RGB in the PR | pipeline-artist (the Color, in `Tools/Tests/refuel/rp_make_assets.py` and the asset); editor-operator (`Glow` by measurement, shots) |
+
+### Nice to have
+
+| # | What | Change | Who |
+| --- | --- | --- | --- |
+| R3-N1 | The ratchet plate is a speck from 2 m | Tilt the top plate 20 deg toward the aisle's centre and make it 10 x 5 (was 8 x 4), G badge r 1.5. Stay under 7 cm high and 220 tris. No emissive | pipeline-artist |
+| R3-N2 | **The ORDER button reads mustard,** about (187, 146, 41), not Hi-Vis `#FFC93C` (`i4_ship_p1_server`). The same goes for the page arrows. It looks like a darkened button tint | Draw ORDER and the arrows at full Hi-Vis in their normal state (the button's normal tint white over the Hi-Vis texture); pressed may darken. Greyed stays for CREDIT HOLD only | gameplay-coder |
+| R3-N3 | **A locked R3 page isn't in these shots,** so R3-1 N5 (grey the whole illustration on a locked page) is unchecked | One shot of Long-Reach or Padded Seats locked | editor-operator |
+| R3-N4 | **White blade and ellipse shapes on the floors:** a row of them in the hold aisle (`i2_ratchet_2m_on_v2_server`), and one on the cabin floor near seat 3A (`i2_cabin_seats`). This is pre-existing, not R3 | Find out what they are. If they are porthole reflections, the floor is under the 0.8 band, so set the floor to 0.8 (Ink rubber). If they are stray meshes or decals, remove them | editor-operator (finds it); pipeline-artist (if it's the floor material) |
+| R3-N5 | **A flat black panel** close to the camera, top right of `i6_hangar_y650` (in `i6_hangar_dist`) | Find out what it is. A sign's back gets a walnut or slate back like the Dispatch console's, never an unlit black face | editor-operator |
+| R3-N6 | **Fonts:** the book still uses the engine font | As in R2 Review 2: import Righteous and Nunito (UI stage U1) and swap the book first | pipeline-artist (import); gameplay-coder (style) |
+| R3-N7 | **The open belt's Hi-Vis tongues** don't show in the side zoom (`i2_seat2A_side_zoom`, left) | Confirm they hang clear of the tufted pad from the aisle (R4's other half). If they sink into the pad, lift them by the pad's height | editor-operator (shot); pipeline-artist (if it fails) |
+
+**Re-shoot after the fixes:**
+- the lamp at 1 m in each state, with the sampled RGB printed on the sheet (R3-M1);
+- the Hangar board with cream text, checking that the text is at least 150 grey over the card face (the board's faces
+  measure about 45);
+- a locked SHIP page (R3-N3).

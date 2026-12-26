@@ -776,10 +776,11 @@ hose = Asset('SM_Fuel_HoseSegment', 'One metre of hose along +X for a spline mes
 hose.add(bm_cyl(0.05, 1.0, 12), 'Ink', (0.5, 0, 0), (0, 90, 0))
 hose.add(bm_cyl(0.056, 0.06, 12), 'HiVisYellow', (0.5, 0, 0), (0, 90, 0))
 
-port = Asset('SM_Fuel_ShipPort', 'Fuel receptacle on the ship hull. Faces +X out of the hull; ring lamp is Go Green when connected. Pivot at the hull surface.')
+port = Asset('SM_Fuel_ShipPort', 'Fuel receptacle on the ship hull. Faces +X out of the hull. Pivot at the hull surface. Reward loop R3: the ring is a dark, unlit Ink lens (torus R 17 / r 1.7); the lit ring is its own mesh, SM_Fuel_ShipPort_RingLamp (build_reward_r3.py), on AFuelPortSocket::RingLamp at zero offset, which covers this lens and takes the off / green / red materials.')
+port.also = ('RewardR3',)                       # R3 re-exports it with --only RewardR3 (the lens change)
 port.add(bm_box(0.04, 0.6, 0.6, 0.02), 'PanelSlate', (0.02, 0, 0))
 port.add(bm_cyl(0.22, 0.06, 20, bev=0.012), 'ChromeTrim', (0.06, 0, 0), (0, 90, 0))
-port.add(bm_torus(0.17, 0.02, 24, 6), 'GoGreen_Glow', (0.095, 0, 0), (0, 90, 0))
+port.add(bm_torus(0.17, 0.017, 24, 4), 'Ink', (0.095, 0, 0), (0, 90, 0))     # R3: dead lens (was the GoGreen_Glow ring)
 port.add(bm_cyl(0.09, 0.1, 16, bev=0.01), 'Ink', (0.08, 0, 0), (0, 90, 0))
 for i in range(8):                                                          # hazard chevrons round the plate edge
     a = 45 * i
@@ -4587,6 +4588,11 @@ REWARD_R2_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_r
 if os.path.isfile(REWARD_R2_PY):
     exec(compile(open(REWARD_R2_PY, encoding='utf-8').read(), REWARD_R2_PY, 'exec'))
     reward_r2_meshes()
+# ================================================================ 31. Reward loop R3 the ship upgrades (look): build_reward_r3.py
+REWARD_R3_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_reward_r3.py')
+if os.path.isfile(REWARD_R3_PY):
+    exec(compile(open(REWARD_R3_PY, encoding='utf-8').read(), REWARD_R3_PY, 'exec'))
+    reward_r3_meshes()
 
 SECTION = 'Kit'
 
@@ -4625,6 +4631,8 @@ if 'vitals_post_build' in globals():
     vitals_post_build()                         # stage 17 V5: tris vs budget, bounds, sockets (UE)                           # dome terminal T2: tris, bounds, sockets (UE), arch fit, tube end
 if 'reward_r2_post_build' in globals():
     reward_r2_post_build()                      # reward loop R2: tris vs budget, bounds, sockets (UE)
+if 'reward_r3_post_build' in globals():
+    reward_r3_post_build()                      # reward loop R3: tris vs budget, bounds, the clearance checks
 
 # ================================================================ preview layouts
 
@@ -5798,7 +5806,9 @@ if 'f6e_previews' in globals():
 if 'vitals_previews' in globals():
     vitals_previews()                           # stage 17 V5: stars and halo, the rack, the canister, the hood (Y +41 km)                             # dome terminal T2: the berth, gangway and dome at Y +20 km (render-hidden)
 if 'reward_r2_previews' in globals():
-    reward_r2_previews()                        # reward loop R2: the Gate 3 deck kit, the lever study, the cabin decor (Y +43 km)
+    reward_r2_previews()                        # reward loop R2: the Gate 3 deck kit, the lever study, the cabin decor (Y +1 km)
+if 'reward_r3_previews' in globals():
+    reward_r3_previews()                        # reward loop R3: the hold, the port and nozzle, the cabin (Y +1.06 km)
 if 'earthsky_previews' in globals():
     earthsky_previews()                         # Earth launch E5: puffs, the punch shell, the Origin Earth, the cloud deck
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
@@ -6446,6 +6456,8 @@ if (not ONLY or ONLY == 'Vitals') and 'vitals_renders' in globals():
     vitals_renders()                        # stage 17 V5: 57_Vitals
 if (not ONLY or ONLY == 'RewardR2') and 'reward_r2_renders' in globals():
     reward_r2_renders()                     # reward loop R2: 60_RewardR2
+if (not ONLY or ONLY == 'RewardR3') and 'reward_r3_renders' in globals():
+    reward_r3_renders()                     # reward loop R3: 61_RewardR3
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

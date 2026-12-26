@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Passengers/PassengerCharacter.h"
+#include "Company/CompanyComponent.h"
 #include "Passengers/PassengerAIController.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Passengers/PassengerMotionBridge.h"
@@ -2099,7 +2100,7 @@ void APassengerCharacter::StartFollow(APawn* Leader)
 		// Led out of a seat that is not theirs (stage 12)
 		if (NetState.Seat->GetSeatId() != NetState.AssignedSeat)
 		{
-			AddMood(Tuning.MoodLedOutOfWrongSeat, TEXT("led out of a wrong seat"));
+			AddMoodUncushioned(Tuning.MoodLedOutOfWrongSeat, TEXT("led out of a wrong seat"));
 		}
 		StandUp(false);
 	}
@@ -2163,9 +2164,9 @@ void APassengerCharacter::StartCarry(APawn* Carrier)
 	// Stage 12: nobody likes being slung over a shoulder (once per pick-up); out of a wrong seat counts too
 	if (NetState.Seat && NetState.Seat->GetSeatId() != NetState.AssignedSeat)
 	{
-		AddMood(Tuning.MoodLedOutOfWrongSeat, TEXT("carried out of a wrong seat"));
+		AddMoodUncushioned(Tuning.MoodLedOutOfWrongSeat, TEXT("carried out of a wrong seat"));
 	}
-	AddMood(Tuning.MoodCarried, TEXT("picked up and carried"));
+	AddMoodUncushioned(Tuning.MoodCarried, TEXT("picked up and carried"));
 	LeaveCockpit();
 	// Stage 14c: carried away from his crate: the trip and the want are over
 	if (NetState.bFretting)
@@ -2322,9 +2323,10 @@ void APassengerCharacter::React(EPassengerReaction Reaction, const FVector& Velo
 	// Stage 12: how much it hurt their mood; a fall in flight leaves them wanting comfort (a Calm want)
 	switch (Reaction)
 	{
-	case EPassengerReaction::Thrown:		AddMood(Tuning.MoodThrownFromSeat, TEXT("thrown from the seat")); break;
-	case EPassengerReaction::KnockedDown:	AddMood(Tuning.MoodKnockedDown, TEXT("knocked down")); break;
-	case EPassengerReaction::Stumble:		AddMood(Tuning.MoodStumble, TEXT("stumbled")); break;
+	// R3: never cushioned (the cushion doesn't help when you leave it; the others aren't seated)
+	case EPassengerReaction::Thrown:		AddMoodUncushioned(Tuning.MoodThrownFromSeat, TEXT("thrown from the seat")); break;
+	case EPassengerReaction::KnockedDown:	AddMoodUncushioned(Tuning.MoodKnockedDown, TEXT("knocked down")); break;
+	case EPassengerReaction::Stumble:		AddMoodUncushioned(Tuning.MoodStumble, TEXT("stumbled")); break;
 	default: break;
 	}
 	if (bFall && TTMPassengerCharLocal::PaxIsInFlightPhase(TTMPassengerCharLocal::PaxCurrentPhase(this)))
@@ -3327,7 +3329,28 @@ void APassengerCharacter::ThinkReaction(double Now)
 // ---------------------------------------------------------------------------------------------------------------
 // Stage 12: mood, wants, the Furious march (server) and Use on a passenger (any side reads, server acts)
 
+float APassengerCharacter::GetCushionedMoodDelta(float Delta) const
+{
+	// R3 Deluxe Padded Seats: losses only, only in a seat, never a stowaway (read live)
+	if (Delta < 0.0f && NetState.Seat && !NetState.bStowaway && UCompanyComponent::IsOwned(this, TTMUpgrades::PaddedSeats()))
+	{
+		return Delta * UCompanyComponent::GetUpgradeTuningFor(this).PaddedSeatMoodLossMultiplier;
+	}
+	return Delta;
+}
+
 void APassengerCharacter::AddMood(float Delta, const TCHAR* Why)
+{
+	const float Cushioned = GetCushionedMoodDelta(Delta);
+	if (Cushioned != Delta && HasAuthority())
+	{
+		AddMoodUncushioned(Cushioned, *FString::Printf(TEXT("%s, padded seat %+.1f -> %+.1f"), Why, Delta, Cushioned));
+		return;
+	}
+	AddMoodUncushioned(Delta, Why);
+}
+
+void APassengerCharacter::AddMoodUncushioned(float Delta, const TCHAR* Why)
 {
 	if (!HasAuthority() || NetState.bRemoved || FMath::IsNearlyZero(Delta))
 	{
@@ -3361,7 +3384,7 @@ void APassengerCharacter::AddMood(float Delta, const TCHAR* Why)
 
 void APassengerCharacter::SetMood(float NewMood)
 {
-	AddMood(FMath::Clamp(NewMood, 0.0f, 100.0f) - Mood, TEXT("debug"));
+	AddMoodUncushioned(FMath::Clamp(NewMood, 0.0f, 100.0f) - Mood, TEXT("debug"));
 }
 
 void APassengerCharacter::Say(const FString& Text, EPassengerSpeechTone Tone)
@@ -4432,7 +4455,7 @@ void APassengerCharacter::ShoreWaitForFreight()
 
 void APassengerCharacter::SetMoodTo(float NewMood, const TCHAR* Why)
 {
-	AddMood(FMath::Clamp(NewMood, 0.0f, 100.0f) - Mood, Why);
+	AddMoodUncushioned(FMath::Clamp(NewMood, 0.0f, 100.0f) - Mood, Why);
 }
 
 void APassengerCharacter::SettleFreightAtReceipt(bool bIntact)
@@ -5806,7 +5829,7 @@ void APassengerCharacter::ShoreFetchedByTug()
 	bHatPending = false;
 	bHatTrip = false;
 	// Arrived home by tug: Furious (the fare is refunded; the results say so)
-	AddMood(-Mood, TEXT("left at the depot, fetched by the tug"));
+	AddMoodUncushioned(-Mood, TEXT("left at the depot, fetched by the tug"));
 	Say(TEXT("You LEFT me there?!"), EPassengerSpeechTone::Grumble);
 	UE_LOG(LogPassengers, Log, TEXT("%s is fetched by the Gopher Recovery Tug (Furious)."), *NetState.DisplayName);
 }
@@ -5901,7 +5924,7 @@ void APassengerCharacter::OutsideTowedBack(const FVector& Location, float Facing
 	bOutsideEjectedThisTrip = false;
 	PutDownAt(Location, FacingYaw);
 	// Towed home: Furious (the fare is refunded; the results say so)
-	AddMood(-Mood, TEXT("towed back by the tug"));
+	AddMoodUncushioned(-Mood, TEXT("towed back by the tug"));
 	Say(TEXT("Towed. Like LUGGAGE."), EPassengerSpeechTone::Grumble);
 	ResumeOwnGoal(false);
 	UE_LOG(LogPassengers, Log, TEXT("%s is towed back aboard by the Gopher Recovery Tug (Furious)."), *NetState.DisplayName);

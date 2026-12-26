@@ -2,7 +2,8 @@
 
 // Headless check (not in Shipping): ttm.WishBookTest [quit] on the listen host (reward loop R2, Docs/RewardLoop_Plan.md
 // "R2 build spec"). Tools/Tests/wishbook/wishbook_headless.sh. Logs WISHBOOKTEST lines.
-//  - the catalogue (DT_Catalogue, else the CSV, said plainly), the two InShop rows, the unlock rule and its progress text;
+//  - the catalogue (DT_Catalogue, else the CSV, said plainly), the five InShop rows (R3: three ship upgrades, two decor), the
+//    unlock rule and its progress text; R3: the SHIP and CABIN tabs clicked through Slate;
 //  - the Hangar hold (StartMission with the hold: phase None, not active), freight locked, the HUD line;
 //  - solo: an order pays at once, a return refunds exactly the charge;
 //  - CREDIT HOLD and "not enough" refused as money refusals; a return allowed on CREDIT HOLD;
@@ -281,6 +282,18 @@ namespace TTMWishBookTestLocal
 			{
 			case 1:
 			{
+				// R3: the SHIP and CABIN tabs, clicked through Slate (the lamp's page opened on CABIN)
+				WISHBOOKTEST_CHECK(Book && Book->GetTabForTest() == 1, TEXT("the lava lamp's page is on the CABIN tab"));
+				const bool bShip = Book && ClickSlate(Book->GetButtonForTest(TEXT("SHIP")), Where);
+				WISHBOOKTEST_CHECK(bShip && Book->GetTabForTest() == 0 && Book->GetShownItemForTest() == FName(TEXT("UPG_QuickRatchet")),
+					FString::Printf(TEXT("SHIP tab clicked (%s): its first page is %s"), *Where, Book ? *Book->GetShownItemForTest().ToString() : TEXT("?")));
+				const bool bCabin = Book && ClickSlate(Book->GetButtonForTest(TEXT("CABIN")), Where);
+				WISHBOOKTEST_CHECK(bCabin && Book->GetTabForTest() == 1 && UWishBookWidget::GetTabForId(Book->GetShownItemForTest()) == 1,
+					FString::Printf(TEXT("CABIN tab clicked (%s): its first page is %s"), *Where, Book ? *Book->GetShownItemForTest().ToString() : TEXT("?")));
+				if (Book)
+				{
+					Book->ShowItemForTest(WishTestLamp);
+				}
 				const bool bClicked = Book && ClickSlate(Book->GetButtonForTest(TEXT("ORDER")), Where);
 				WISHBOOKTEST_CHECK(bClicked && Net.Company.OwnedIds.Contains(WishTestLamp) && Net.Company.Bank == 600,
 					FString::Printf(TEXT("ORDER clicked through Slate (%s): solo, paid at once (bank %d)"), *Where, Net.Company.Bank));
@@ -434,8 +447,26 @@ namespace TTMWishBookTestLocal
 				WISHBOOKTEST_CHECK(true, FString::Printf(TEXT("catalogue rows: %d from %s"), TTMCatalogue::GetRows().Num(), *Source));
 				TArray<FName> Ids;
 				TTMCatalogue::GetShopIds(Ids);
-				WISHBOOKTEST_CHECK(Ids.Num() == 2 && Ids.Contains(WishTestLamp) && Ids.Contains(WishTestBobble),
-					FString::Printf(TEXT("the book lists the two R2 items (%d listed)"), Ids.Num()));
+				// R3: the three ship upgrades first (table order), then the two R2 decor items
+				WISHBOOKTEST_CHECK(Ids.Num() == 5 && Ids.Contains(WishTestLamp) && Ids.Contains(WishTestBobble) && Ids.Contains(FName(TEXT("UPG_QuickRatchet")))
+					&& Ids.Contains(FName(TEXT("UPG_LongHose"))) && Ids.Contains(FName(TEXT("UPG_PaddedSeats"))),
+					FString::Printf(TEXT("the book lists the three R3 upgrades and the two R2 items (%d listed)"), Ids.Num()));
+				{
+					struct FWishTestUpgradeRow { const TCHAR* Id; int32 Price; const TCHAR* Unlock; int32 Count; };
+					const FWishTestUpgradeRow Upgrades[] = { { TEXT("UPG_QuickRatchet"), 1200, TEXT("None"), 0 }, { TEXT("UPG_LongHose"), 1500, TEXT("RunsCompleted"), 2 },
+						{ TEXT("UPG_PaddedSeats"), 2000, TEXT("PassengerRunsCompleted"), 1 } };
+					for (const FWishTestUpgradeRow& Want : Upgrades)
+					{
+						const FCatalogueRow* Row = TTMCatalogue::FindRow(FName(Want.Id));
+						const bool bUnlockOk = Row && (Want.Count == 0 ? (Row->UnlockType.IsEmpty() || Row->UnlockType == Want.Unlock)
+							: (Row->UnlockType == Want.Unlock && Row->UnlockCount == Want.Count));
+						WISHBOOKTEST_CHECK(Row && Row->Price == Want.Price && bUnlockOk && Row->Kind == TEXT("ShipUpgrade") && UWishBookWidget::GetTabForId(FName(Want.Id)) == 0,
+							FString::Printf(TEXT("%s: %d, %s %d, ShipUpgrade on the SHIP tab (got %d, %s %d)"), Want.Id, Want.Price, Want.Unlock, Want.Count,
+							Row ? Row->Price : -1, Row ? *Row->UnlockType : TEXT("?"), Row ? Row->UnlockCount : -1));
+					}
+					WISHBOOKTEST_CHECK(UWishBookWidget::GetTabForId(WishTestLamp) == 1 && UWishBookWidget::GetTabForId(WishTestBobble) == 1,
+						TEXT("the decor items are on the CABIN tab"));
+				}
 				const FCatalogueRow* Lamp = TTMCatalogue::FindRow(WishTestLamp);
 				const FCatalogueRow* Bobble = TTMCatalogue::FindRow(WishTestBobble);
 				WISHBOOKTEST_CHECK(Lamp && Lamp->Price == 400 && Lamp->UnlockType == TEXT("None") && !Lamp->FinePrint.IsEmpty(),

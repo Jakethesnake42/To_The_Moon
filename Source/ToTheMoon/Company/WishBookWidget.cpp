@@ -111,6 +111,51 @@ namespace TTMWishBookStyle
 		Border->SetBrushColor(FLinearColor::White);
 		return true;
 	}
+
+	/** The order form's item name (R3 editor round: "Quick-Ratchet Tie-Downs" ended in "Tie-D..."): one line, shrunk
+	 *  down to BookOneLineMinScale; past that, two lines split at the space that keeps the longer line shortest, shrunk
+	 *  only if that line still doesn't fit. Words are never split at their hyphens. OutSize: the font size to use. */
+	FString WishBookFormNameLines(const FString& Text, FName Typeface, int32 Size, float Width, int32& OutSize)
+	{
+		OutSize = Size;
+		if (!FSlateApplication::IsInitialized() || Width <= 0.0f)
+		{
+			return Text;
+		}
+		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+		const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle(Typeface, Size);
+		const float Wide = Measure->Measure(Text, Font).X;
+		const int32 MinSize = FMath::FloorToInt(Size * BookOneLineMinScale);
+		if (Wide <= Width)
+		{
+			return Text;
+		}
+		if (FMath::FloorToInt(Size * Width / Wide) >= MinSize || !Text.Contains(TEXT(" ")))
+		{
+			OutSize = FMath::Max(MinSize, FMath::FloorToInt(Size * Width / Wide));
+			return Text;
+		}
+		FString Best = Text;
+		float BestWide = Wide;
+		for (int32 At = 0; At < Text.Len(); ++At)
+		{
+			if (Text[At] != TEXT(' '))
+			{
+				continue;
+			}
+			const float Longer = FMath::Max(Measure->Measure(Text.Left(At).TrimEnd(), Font).X, Measure->Measure(Text.Mid(At + 1).TrimStart(), Font).X);
+			if (Longer < BestWide)
+			{
+				BestWide = Longer;
+				Best = Text.Left(At).TrimEnd() + TEXT("\n") + Text.Mid(At + 1).TrimStart();
+			}
+		}
+		if (BestWide > Width)
+		{
+			OutSize = FMath::Max(MinSize, FMath::FloorToInt(Size * Width / BestWide));
+		}
+		return Best;
+	}
 }
 
 UWishBookWidget::UWishBookWidget(const FObjectInitializer& ObjectInitializer)
@@ -131,17 +176,88 @@ TSharedRef<SWidget> UWishBookWidget::RebuildWidget()
 void UWishBookWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	TTMCatalogue::GetShopIds(PageIds);
+	TTMCatalogue::GetShopIds(AllPageIds);
 	ShownCompanySerial = -1;
 	ShownPage = -1;
 	bHonkedCreditHold = false;
-	// Open on the pending order's page, if there is one
+	// Open on the pending order's page, if there is one; else the page open last time; else the SHIP tab's first page
+	FName OpenOn = PageIds.IsValidIndex(PageIndex) ? PageIds[PageIndex] : NAME_None;
 	if (const UCompanyComponent* Company = UCompanyComponent::Get(this); Company && Company->GetNetState().PendingOrder.bValid)
 	{
-		PageIndex = FMath::Max(0, PageIds.IndexOfByKey(Company->GetNetState().PendingOrder.ItemId));
+		OpenOn = Company->GetNetState().PendingOrder.ItemId;
 	}
-	PageIndex = PageIds.Num() > 0 ? FMath::Clamp(PageIndex, 0, PageIds.Num() - 1) : 0;
+	if (!AllPageIds.Contains(OpenOn))
+	{
+		const FName* FirstShip = AllPageIds.FindByPredicate([](const FName& Id) { return GetTabForId(Id) == 0; });
+		OpenOn = FirstShip ? *FirstShip : (AllPageIds.Num() > 0 ? AllPageIds[0] : NAME_None);
+	}
+	SetTab(GetTabForId(OpenOn), false);
+	PageIndex = FMath::Max(0, PageIds.IndexOfByKey(OpenOn));
 	Refresh();
+}
+
+int32 UWishBookWidget::GetTabForId(FName Id)
+{
+	const FCatalogueRow* Row = TTMCatalogue::FindRow(Id);
+	return (Row && Row->Kind.Equals(TEXT("ShipUpgrade"), ESearchCase::IgnoreCase)) ? 0 : 1;
+}
+
+void UWishBookWidget::SetTab(int32 Tab, bool bSound)
+{
+	using namespace TTMWishBookStyle;
+	const int32 Old = TabIndex;
+	TabIndex = FMath::Clamp(Tab, 0, 1);
+	PageIds.Reset();
+	for (const FName& Id : AllPageIds)
+	{
+		if (GetTabForId(Id) == TabIndex)
+		{
+			PageIds.Add(Id);
+		}
+	}
+	PageIndex = 0;
+	ShownPage = -1;
+	// The open tab sticks out of the page edge; the other live one sits back, a little dimmer
+	for (int32 Index = 0; Index < TabImages.Num() && Index < 2; ++Index)
+	{
+		if (!TabImages[Index])
+		{
+			continue;
+		}
+		if (UCanvasPanelSlot* TabSlot = Cast<UCanvasPanelSlot>(TabImages[Index]->Slot))
+		{
+			TabSlot->SetPosition(FVector2D(Index == TabIndex ? 1386.0f : 1400.0f, Index == 0 ? 160.0f : 245.0f));
+		}
+		TabImages[Index]->SetColorAndOpacity((Index == 0 ? BookOrange() : BookTeal()) * FLinearColor(1, 1, 1, Index == TabIndex ? 1.0f : 0.75f));
+	}
+	if (bSound && Old != TabIndex)
+	{
+		if (USoundBase* Flip = Cast<USoundBase>(TTMVitalsFx::LoadAudioAsset(TEXT("SFX_BookPageFlip"))))
+		{
+			UGameplayStatics::PlaySound2D(this, Flip);
+		}
+	}
+	Refresh();
+}
+
+void UWishBookWidget::HandleShipTabClicked()
+{
+	SetTab(0, true);
+}
+
+void UWishBookWidget::HandleCabinTabClicked()
+{
+	SetTab(1, true);
+}
+
+int32 UWishBookWidget::GetTabForTest() const
+{
+	return TabIndex;
+}
+
+FName UWishBookWidget::GetShownItemForTest() const
+{
+	return PageIds.IsValidIndex(PageIndex) ? PageIds[PageIndex] : NAME_None;
 }
 
 FReply UWishBookWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
@@ -351,6 +467,10 @@ void UWishBookWidget::SetAdGrey(UTexture2D* Ad, const FString& AdName)
 
 void UWishBookWidget::ShowItemForTest(FName Id)
 {
+	if (!PageIds.Contains(Id) && AllPageIds.Contains(Id))
+	{
+		SetTab(GetTabForId(Id), false);
+	}
 	const int32 Index = PageIds.IndexOfByKey(Id);
 	if (Index != INDEX_NONE)
 	{
@@ -360,8 +480,10 @@ void UWishBookWidget::ShowItemForTest(FName Id)
 
 UButton* UWishBookWidget::GetButtonForTest(const FString& Which) const
 {
+	UButton* ShipTab = TabButtons.IsValidIndex(0) ? TabButtons[0].Get() : nullptr;
+	UButton* CabinTab = TabButtons.IsValidIndex(1) ? TabButtons[1].Get() : nullptr;
 	const TPair<const TCHAR*, UButton*> Buttons[] = { { TEXT("ORDER"), OrderButton }, { TEXT("RETURN"), ReturnButton }, { TEXT("CANCEL"), CancelButton },
-		{ TEXT("CLOSE"), CloseButton }, { TEXT("PREV"), PrevButton }, { TEXT("NEXT"), NextButton } };
+		{ TEXT("CLOSE"), CloseButton }, { TEXT("PREV"), PrevButton }, { TEXT("NEXT"), NextButton }, { TEXT("SHIP"), ShipTab }, { TEXT("CABIN"), CabinTab } };
 	for (const TPair<const TCHAR*, UButton*>& Button : Buttons)
 	{
 		if (Which.Equals(Button.Key, ESearchCase::IgnoreCase))
@@ -491,21 +613,35 @@ void UWishBookWidget::BuildLayout()
 		PlaceColumn(Copy, BookCopyAt, BookCopySize, TEXT("CopyFit"));
 	}
 
-	// ---- Right page: the tabs (only LIVERY & CABIN opens in R2) ----
+	// ---- Right page: the tabs (R3, art brief R3.0 7 and R3.5: SHIP in Shuttle Orange first, CABIN in Cabin Teal, YOU
+	// faded with COMING SOON until R4). A clear button over each live tab turns to its first page. ----
 	struct FTabDef { const TCHAR* Label; FLinearColor Colour; bool bLive; float Y; };
-	const FTabDef Tabs[] = { { TEXT("SHIP"), BookTeal(), false, 160.0f }, { TEXT("LIVERY & CABIN"), BookOrange(), true, 245.0f },
+	const FTabDef Tabs[] = { { TEXT("SHIP"), BookOrange(), true, 160.0f }, { TEXT("CABIN"), BookTeal(), true, 245.0f },
 		{ TEXT("YOU"), BookSlate(), false, 330.0f } };
+	TabImages.Reset();
+	TabButtons.Reset();
 	for (const FTabDef& Tab : Tabs)
 	{
 		UImage* TabImage = AddImage(TEXT("T_WB_Tab"), FVector2D(1400.0f, Tab.Y), FVector2D(190.0f, 64.0f), FLinearColor::White);
 		TabImage->SetColorAndOpacity(Tab.Colour * FLinearColor(1, 1, 1, Tab.bLive ? 1.0f : 0.45f));
+		TabImages.Add(TabImage);
 		UTextBlock* TabText = AddText(Tab.Label, TEXT("Black"), 15, BookStarlight(), FVector2D(1410.0f, Tab.Y + 12.0f), FVector2D(170.0f, 24.0f));
 		TabText->SetJustification(ETextJustify::Center);
 		if (!Tab.bLive)
 		{
 			UTextBlock* Soon = AddText(TEXT("COMING SOON"), TEXT("Bold"), 9, BookStarlight(), FVector2D(1410.0f, Tab.Y + 36.0f), FVector2D(170.0f, 14.0f));
 			Soon->SetJustification(ETextJustify::Center);
+			continue;
 		}
+		UButton* TabButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
+		TabButton->SetBackgroundColor(FLinearColor::Transparent);
+		Place(TabButton, FVector2D(1400.0f, Tab.Y), FVector2D(190.0f, 64.0f));
+		TabButtons.Add(TabButton);
+	}
+	if (TabButtons.Num() >= 2)
+	{
+		TabButtons[0]->OnClicked.AddDynamic(this, &UWishBookWidget::HandleShipTabClicked);
+		TabButtons[1]->OnClicked.AddDynamic(this, &UWishBookWidget::HandleCabinTabClicked);
 	}
 
 	// ---- Right page: the order form ----
@@ -515,7 +651,8 @@ void UWishBookWidget::BuildLayout()
 		const float FormWidth = BookFormSize.X;
 		FormTitle = MakeText(TEXT("ORDER FORM"), TEXT("Black"), 38, BookInk());
 		Form->AddChildToVerticalBox(FormTitle);
-		// "Lava lamp . . . 400": the name shrinks, then ends in an ellipsis; the price always shows
+		// "Lava lamp . . . 400": the name shrinks, then takes two lines (the price beside the second), then ends in an
+		// ellipsis; the price always shows
 		UHorizontalBox* LineRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		FormLine = MakeText(TEXT(""), TEXT("Mono"), 24, BookInk());
 		MakeOneLine(FormLine);
@@ -712,9 +849,10 @@ void UWishBookWidget::Refresh()
 	const FCompanyPendingOrder& Pending = Net.PendingOrder;
 	const bool bPendingHere = Pending.bValid && Pending.ItemId == Id;
 
-	// Page numbers: each item is a spread (pages 2n+1, 2n+2)
-	LeftPageNo->SetText(FText::AsNumber(PageIndex * 2 + 1));
-	RightPageNo->SetText(FText::AsNumber(PageIndex * 2 + 2));
+	// Page numbers: each item is a spread (pages 2n+1, 2n+2), counted through the whole book (SHIP, then CABIN)
+	const int32 BookIndex = FMath::Max(0, AllPageIds.IndexOfByKey(Id));
+	LeftPageNo->SetText(FText::AsNumber(BookIndex * 2 + 1));
+	RightPageNo->SetText(FText::AsNumber(BookIndex * 2 + 2));
 	PrevButton->SetVisibility(PageIds.Num() > 1 ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	NextButton->SetVisibility(PageIds.Num() > 1 ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 
@@ -737,8 +875,14 @@ void UWishBookWidget::Refresh()
 
 	// The ad, greyed when COMING SOON
 	const bool bGrey = View.bLocked;
-	const FString AdName = Id == TEXT("DECOR_Bobblehead") ? TEXT("T_WB_Item_Bobblehead") : Id == TEXT("DECOR_LavaLamp") ? TEXT("T_WB_Item_LavaLamp")
-		: FString::Printf(TEXT("T_WB_Item_%s"), *Id.ToString());
+	// T_WB_Item_<the id after its kind prefix>: DECOR_LavaLamp -> T_WB_Item_LavaLamp, UPG_QuickRatchet -> T_WB_Item_QuickRatchet
+	FString AdStem = Id.ToString();
+	int32 Underscore = INDEX_NONE;
+	if (AdStem.FindChar(TEXT('_'), Underscore) && Underscore + 1 < AdStem.Len())
+	{
+		AdStem = AdStem.Mid(Underscore + 1);
+	}
+	const FString AdName = FString::Printf(TEXT("T_WB_Item_%s"), *AdStem);
 	if (UTexture2D* Ad = BookTexture(*AdName))
 	{
 		if (bGrey)
@@ -830,7 +974,12 @@ void UWishBookWidget::Refresh()
 	{
 		PriceWidth = FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(PriceTail, FCoreStyle::GetDefaultFontStyle(TEXT("Mono"), 24)).X;
 	}
-	SetFittedLine(FormLine, TTMCatalogue::GetShortName(View.Row), TEXT("Mono"), 24, BookFormSize.X - PriceWidth);
+	{
+		int32 NameSize = 24;
+		const FString NameLines = WishBookFormNameLines(TTMCatalogue::GetShortName(View.Row), TEXT("Mono"), 24, BookFormSize.X - PriceWidth, NameSize);
+		FormLine->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Mono"), NameSize));
+		FormLine->SetText(FText::FromString(NameLines));
+	}
 	const bool bShowOrder = bForm && !View.bOwned;
 	OrderButton->SetVisibility(bShowOrder ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	OrderButton->SetIsEnabled(View.bCanOrder);

@@ -212,6 +212,14 @@ struct FRefuelState
 	UPROPERTY(BlueprintReadOnly, Category = "Refuel")
 	int32 PopOuts = 0;
 
+	/** R3: surges nobody braced this refuel (held by the Long-Reach clamp or popped), and how many the clamp held. A rise
+	 *  in ClampHolds is the port lamp's two green winks and the clack on every machine (live only). */
+	UPROPERTY(BlueprintReadOnly, Category = "Refuel")
+	int32 UnbracedSurges = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Refuel")
+	int32 ClampHolds = 0;
+
 	/** The template's depart hold times, copied at the open so clients show the same prompt and bar as the server. */
 	UPROPERTY(BlueprintReadOnly, Category = "Refuel")
 	float DepartReadyHoldSeconds = 1.0f;

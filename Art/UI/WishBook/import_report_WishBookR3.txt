@@ -1,0 +1,3 @@
+T_WB_Item_QuickRatchet: 600 x 600, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_Item_LongHose: 600 x 600, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+T_WB_Item_PaddedSeats: 600 x 600, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True

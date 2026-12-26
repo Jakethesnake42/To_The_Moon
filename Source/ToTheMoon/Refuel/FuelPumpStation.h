@@ -167,9 +167,14 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pump|Look")
 	TObjectPtr<UMaterialInterface> LampAmberMaterial;
 
-	/** Blinks per second of the amber lamps during a surge warning. */
+	/** Blinks per second of the warning lamps (the port's ring and the pump's pressure lamp) during a surge warning. R3:
+	 *  Hazard Red at 2 Hz (LampAmberMaterial = MI_RefuelLamp_Red; ArtStyle allows only red blinks as an alarm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pump|Look", meta = (ClampMin = "0.5"))
-	float WarningBlinkHz = 4.0f;
+	float WarningBlinkHz = 2.0f;
+
+	/** R3: the port's ring lamp goes dark this long, twice, when the Long-Reach clamp holds a surge (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pump|Look", meta = (ClampMin = "0.02", Units = "Seconds"))
+	float ClampWinkSeconds = 0.12f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pump|Sound")
 	TObjectPtr<USoundBase> PumpThrumSound;
@@ -181,6 +186,10 @@ protected:
 	/** The nozzle thunks and stays (braced surge), at the port. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pump|Sound")
 	TObjectPtr<USoundBase> BraceThunkSound;
+
+	/** R3: the Long-Reach clamp held a surge ("clack-CLACK"), at the port. Default /Game/Audio/SFX/SFX_ClampHeld. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pump|Sound")
+	TObjectPtr<USoundBase> ClampHeldSound;
 
 	/** The nozzle pops out and sprays (unbraced surge), at the port. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pump|Sound")
@@ -211,4 +220,12 @@ private:
 	bool bHaveLastState = false;
 	FRefuelState LastState;
 	double BlinkClock = 0.0;
+
+	/** R3, every machine: when the port lamp's two winks started (BlinkClock time; -1 = none). */
+	double ClampWinkStart = -1.0;
+
+public:
+
+	/** Any side, tests: the port lamp is in its clamp winks now. */
+	bool IsClampWinking() const { return ClampWinkStart >= 0.0; }
 };

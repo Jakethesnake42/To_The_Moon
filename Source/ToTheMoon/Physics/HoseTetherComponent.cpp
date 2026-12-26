@@ -25,6 +25,16 @@ namespace HoseTetherLocal
 
 	/** Drawn hose: floor sample points along the hose (fractions of the way from the anchor). */
 	constexpr float HoseTetherFloorSamples[] = { 0.25f, 0.5f, 0.75f };
+
+	/** The drawn hose never uses segments longer than this (cm): more segments for a long hose (the 12 m depot hose draws
+	 *  its 20 at 60 cm; at 18 m it draws 30). Shorter hoses keep their own NumHoseSegments. */
+	constexpr float HoseTetherSegmentMaxCm = 60.f;
+
+	int32 HoseTetherSegmentsFor(int32 NumSegments, float LengthCm)
+	{
+		const int32 ForLength = FMath::CeilToInt(FMath::Max(LengthCm, 1.f) / HoseTetherSegmentMaxCm);
+		return FMath::Clamp(FMath::Max(NumSegments, ForLength), 2, 64);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -101,6 +111,30 @@ void UHoseTetherComponent::SetMaxLengthCm(float InLengthCm)
 	{
 		Owner->ForceNetUpdate();
 	}
+}
+
+bool UHoseTetherComponent::SetHoseLengthAtRest(float InLengthCm)
+{
+	const float Wanted = FMath::Max(InLengthCm, 50.f);
+	if (FMath::IsNearlyEqual(Wanted, MaxLengthCm, 0.5f))
+	{
+		return true;
+	}
+	if (Wanted < MaxLengthCm)
+	{
+		const UGrabbableComponent* Grabbable = BoundGrabbable.Get();
+		const bool bHeld = Grabbable && Grabbable->IsHeld();
+		if (bHeld || (TetheredActor && GetDistanceCm() > Wanted - TautSlackCm))
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Hose] %s: stays %.0f cm (not shortened to %.0f: %s)"), *GetNameSafe(GetOwner()), MaxLengthCm, Wanted,
+				bHeld ? TEXT("held") : *FString::Printf(TEXT("its end is %.0f cm out"), GetDistanceCm()));
+			return false;
+		}
+	}
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Hose] %s: length %.0f -> %.0f cm (%d drawn segments)"), *GetNameSafe(GetOwner()), MaxLengthCm, Wanted,
+		HoseTetherLocal::HoseTetherSegmentsFor(NumHoseSegments, Wanted));
+	SetMaxLengthCm(Wanted);
+	return true;
 }
 
 void UHoseTetherComponent::SetHoseAttachPoint(FName SocketName, FVector LocalOffset)
@@ -428,7 +462,8 @@ void UHoseTetherComponent::EnsureHoseMesh()
 	Instances->SetRelativeTransform(FTransform::Identity);
 	Instances->RegisterComponent();
 
-	HoseInstanceTransforms.Init(FTransform(FQuat::Identity, GetAnchorWorld(), FVector(KINDA_SMALL_NUMBER)), FMath::Clamp(NumHoseSegments, 2, 64));
+	HoseInstanceTransforms.Init(FTransform(FQuat::Identity, GetAnchorWorld(), FVector(KINDA_SMALL_NUMBER)),
+		HoseTetherLocal::HoseTetherSegmentsFor(NumHoseSegments, MaxLengthCm));
 	Instances->AddInstances(HoseInstanceTransforms, false, true, false);
 	HoseInstances = Instances;
 }
@@ -470,6 +505,15 @@ void UHoseTetherComponent::UpdateHoseMesh()
 		return;
 	}
 	HoseInstances->SetVisibility(true);
+
+	// The length changed (the replicated MaxLengthCm, R3 Long-Reach): as many segments as the new length needs
+	const int32 WantedSegments = HoseTetherSegmentsFor(NumHoseSegments, MaxLengthCm);
+	if (WantedSegments != HoseInstanceTransforms.Num())
+	{
+		HoseInstances->ClearInstances();
+		HoseInstanceTransforms.Init(FTransform(FQuat::Identity, GetAnchorWorld(), FVector(KINDA_SMALL_NUMBER)), WantedSegments);
+		HoseInstances->AddInstances(HoseInstanceTransforms, false, true, false);
+	}
 
 	const FVector Anchor = GetAnchorWorld();
 	const FVector HoseEnd = GetHoseEndWorld();

@@ -74,6 +74,21 @@ namespace TTMRefuelBridgeImpl
 		return false;
 	}
 
+	template <typename TTether>
+	bool TTMRefuelBridgeTetherSetLength(USceneComponent* Component, float LengthCm)
+	{
+		// physics-netcode (2eeeb00): a longer hose always applies; a shorter one only when the nozzle isn't held and its end
+		// is inside the new length (false = left alone; the next refuel open tries again)
+		if constexpr (requires(TTether* T) { static_cast<bool>(T->SetHoseLengthAtRest(1.0f)); })
+		{
+			if (TTether* Tether = Cast<TTether>(Component))
+			{
+				return static_cast<bool>(Tether->SetHoseLengthAtRest(LengthCm));
+			}
+		}
+		return false;
+	}
+
 	/** Reads length (0), distance (1) or taut (2) as a float. */
 	template <typename TTether>
 	bool TTMRefuelBridgeTetherRead(const USceneComponent* Component, int32 What, float& OutValue)
@@ -227,6 +242,18 @@ void TTMRefuelBridge::SetHoseTetheredActor(USceneComponent* Tether, AActor* Prop
 	}
 #endif
 	TTMRefuelBridgeImpl::TTMRefuelBridgeWarnOnce(TEXT("Tether"), TEXT("no hose tether (fallback: the nozzle is not held to the pump, no hose is drawn)."));
+}
+
+bool TTMRefuelBridge::SetHoseLengthCm(USceneComponent* Tether, float LengthCm)
+{
+#if TTM_REFUELBRIDGE_HAS_TETHER
+	if (TTMRefuelBridgeImpl::TTMRefuelBridgeTetherSetLength<UHoseTetherComponent>(Tether, LengthCm))
+	{
+		return true;
+	}
+#endif
+	TTMRefuelBridgeImpl::TTMRefuelBridgeWarnOnce(TEXT("TetherLength"), TEXT("no hose tether length setter (the Long-Reach hose keeps the as-built length)."));
+	return false;
 }
 
 namespace TTMRefuelBridgeImpl

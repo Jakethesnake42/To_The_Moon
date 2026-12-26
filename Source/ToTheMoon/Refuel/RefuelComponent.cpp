@@ -8,6 +8,7 @@
 #include "Arrival/ArrivalTypes.h"
 #include "Arrival/CargoDeliveryComponent.h"
 #include "Cargo/CargoCrateBridge.h"
+#include "Company/CompanyComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
 #include "Passengers/ShoreLeaveComponent.h"
@@ -357,6 +358,11 @@ void URefuelComponent::OpenRefuel()
 	if (!Port)
 	{
 		UE_LOG(LogRefuel, Warning, TEXT("Refuel opened with no AFuelPortSocket: nothing can be seated."));
+	}
+	// R3: the Long-Reach hose (the depot hands it over at the open; a change of ownership mid-refuel waits for the next)
+	if (Station)
+	{
+		ApplyHoseLengthAtOpen(Station->GetHoseTether());
 	}
 
 	if (UWorld* World = GetWorld())
@@ -746,11 +752,45 @@ void URefuelComponent::UpdateSurges(float DeltaSeconds)
 	}
 }
 
+void URefuelComponent::ApplyHoseLengthAtOpen(USceneComponent* Tether)
+{
+	if (!Tether)
+	{
+		return;
+	}
+	if (AsBuiltHoseLengthCm < 0.0f)
+	{
+		AsBuiltHoseLengthCm = TTMRefuelBridge::GetHoseLengthCm(Tether);
+	}
+	const bool bLong = UCompanyComponent::IsOwned(this, TTMUpgrades::LongHose());
+	const float Wanted = bLong ? UCompanyComponent::GetUpgradeTuningFor(this).LongHoseLengthCm : AsBuiltHoseLengthCm;
+	if (Wanted > 0.0f && !FMath::IsNearlyEqual(TTMRefuelBridge::GetHoseLengthCm(Tether), Wanted, 0.5f))
+	{
+		const bool bApplied = TTMRefuelBridge::SetHoseLengthCm(Tether, Wanted);
+		UE_LOG(LogRefuel, Log, TEXT("Depot hose %.0f m (%s)%s."), Wanted / 100.0f, bLong ? TEXT("Long-Reach Fuel Hose") : TEXT("as built"),
+			bApplied ? TEXT("") : TEXT(": NOT applied now (the nozzle is out past it; the next refuel open tries again)"));
+	}
+}
+
 void URefuelComponent::ResolveSurge()
 {
 	++RefuelState.Surges;
 	PruneBracers();
-	if (RefuelState.Bracers.Num() > 0)
+	// R3: the Long-Reach coupling's spring clamp holds the 1st, 3rd, 5th... unbraced surge of each refuel (read live)
+	bool bClampHolds = false;
+	if (RefuelState.Bracers.Num() == 0)
+	{
+		++RefuelState.UnbracedSurges;
+		const int32 Every = FMath::Max(1, UCompanyComponent::GetUpgradeTuningFor(this).LongHoseClampEvery);
+		bClampHolds = UCompanyComponent::IsOwned(this, TTMUpgrades::LongHose()) && (RefuelState.UnbracedSurges - 1) % Every == 0;
+	}
+	if (bClampHolds)
+	{
+		++RefuelState.ClampHolds;
+		UE_LOG(LogRefuel, Log, TEXT("Surge %d: nobody bracing, the Long-Reach clamp HOLDS it (unbraced surge %d, clamp hold %d)."),
+			RefuelState.Surges, RefuelState.UnbracedSurges, RefuelState.ClampHolds);
+	}
+	else if (RefuelState.Bracers.Num() > 0)
 	{
 		++RefuelState.SurgesBraced;
 		TArray<FString> Names;
@@ -1160,8 +1200,9 @@ void URefuelComponent::GetDebugLines(TArray<FString>& OutLines) const
 		State.SeatedNozzle ? *FString::Printf(TEXT("SEATED (%s)"), *State.SeatedNozzle->GetName()) : State.bNozzleHolstered ? TEXT("holstered") : TEXT("out"),
 		State.Bracers.Num()));
 	const TCHAR* SurgeName = State.SurgeState == ERefuelSurgeState::Warning ? TEXT("WARNING") : State.SurgeState == ERefuelSurgeState::Surge ? TEXT("surge") : TEXT("none");
-	OutLines.Add(FString::Printf(TEXT("  Surges %d (braced %d, pop-outs %d), spilled %.0f L, surge state %s%s"),
-		State.Surges, State.SurgesBraced, State.PopOuts, State.SpilledLitres, SurgeName, State.bDroveOffWithHose ? TEXT(" | DROVE OFF WITH THE HOSE") : TEXT("")));
+	OutLines.Add(FString::Printf(TEXT("  Surges %d (braced %d, pop-outs %d, clamp held %d of %d unbraced), spilled %.0f L, surge state %s%s"),
+		State.Surges, State.SurgesBraced, State.PopOuts, State.ClampHolds, State.UnbracedSurges, State.SpilledLitres, SurgeName,
+		State.bDroveOffWithHose ? TEXT(" | DROVE OFF WITH THE HOSE") : TEXT("")));
 
 	FText NotReady;
 	const float Hold = GetDepartHoldSeconds(this, NotReady);

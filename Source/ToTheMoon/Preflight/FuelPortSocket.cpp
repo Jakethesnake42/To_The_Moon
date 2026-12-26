@@ -6,6 +6,9 @@
 #include "Cargo/CargoCrateBridge.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Refuel/RefuelComponent.h"
+#include "Company/CompanyTypes.h"
+#include "Company/UpgradeFit.h"
+#include "EVA/EvaTypes.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -36,6 +39,14 @@ AFuelPortSocket::AFuelPortSocket()
 	RingLamp->SetupAttachment(Root);
 	RingLamp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
+	// R3: the Long-Reach collar, on the port plate's own pivot (hidden until fitted; no collision: the seat is unchanged)
+	CollarMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CollarMesh"));
+	CollarMesh->SetupAttachment(BaseMesh);
+	CollarMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CollarMesh->SetGenerateOverlapEvents(false);
+	CollarMesh->SetCanEverAffectNavigation(false);
+	CollarMesh->SetVisibility(false);
+
 	DialReadout = CreateDefaultSubobject<UTextRenderComponent>(TEXT("DialReadout"));
 	DialReadout->SetupAttachment(Root);
 	// Under the port (beside it at local y -52 it ran into the FUEL HOSE label)
@@ -56,6 +67,19 @@ void AFuelPortSocket::BeginPlay()
 {
 	Super::BeginPlay();
 
+	if (CollarMesh && !CollarMesh->GetStaticMesh())
+	{
+		CollarMesh->SetStaticMesh(TTMEva::LoadEvaArt(TEXT("SM_Fuel_LongReachCollar")));
+	}
+	if (UUpgradeFitSubsystem* Fit = UUpgradeFitSubsystem::Get(this))
+	{
+		UpgradeFitHandle = Fit->OnFitChanged.AddUObject(this, &AFuelPortSocket::HandleUpgradeFit);
+		if (CollarMesh)
+		{
+			CollarMesh->SetVisibility(Fit->IsFitted(TTMUpgrades::LongHose()));
+		}
+	}
+
 	if (!IsServer())
 	{
 		return;
@@ -74,8 +98,37 @@ void AFuelPortSocket::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		World->GetTimerManager().ClearTimer(PlugTimerHandle);
 	}
+	if (UUpgradeFitSubsystem* Fit = UUpgradeFitSubsystem::Get(this))
+	{
+		Fit->OnFitChanged.Remove(UpgradeFitHandle);
+	}
 
 	Super::EndPlay(EndPlayReason);
+}
+
+void AFuelPortSocket::HandleUpgradeFit(FName ItemId, bool bOwned, bool bLive)
+{
+	if (ItemId != TTMUpgrades::LongHose() || !CollarMesh)
+	{
+		return;
+	}
+	CollarMesh->SetVisibility(bOwned);
+	// The Fit-Out Crew: one puff and one clatter at the port (art brief R3.4)
+	if (bLive && bOwned && CollarMesh->GetStaticMesh())
+	{
+		UUpgradeFitSubsystem::PlayFitOutPuff(this, CollarMesh->Bounds.Origin, 1.0f);
+		UUpgradeFitSubsystem::PlayFitOutClatter(this, CollarMesh->Bounds.Origin);
+	}
+}
+
+bool AFuelPortSocket::IsCollarShown() const
+{
+	return CollarMesh && CollarMesh->IsVisible() && CollarMesh->GetStaticMesh() != nullptr;
+}
+
+UMaterialInterface* AFuelPortSocket::GetRingLampMaterial() const
+{
+	return RingLamp ? RingLamp->GetMaterial(0) : nullptr;
 }
 
 AActor* AFuelPortSocket::GetNozzle() const
@@ -297,8 +350,10 @@ void AFuelPortSocket::ForgetHomeNozzleAtDepot(const TCHAR* Why)
 }
 
 void AFuelPortSocket::ApplyRefuelVisuals(bool bActive, bool bSeated, bool bWarning, bool bBlinkOn, const FString& DialText,
-	UMaterialInterface* OffMaterial, UMaterialInterface* GreenMaterial, UMaterialInterface* AmberMaterial)
+	UMaterialInterface* OffMaterial, UMaterialInterface* GreenMaterial, UMaterialInterface* AmberMaterial, bool bWinkDark)
 {
+	// Dark / steady green seated / the warning blink (R3: Hazard Red, the station's warning material) / R3: two green
+	// winks (dark in between) when the Long-Reach clamp holds a surge
 	UMaterialInterface* Wanted = OffMaterial;
 	if (bActive && bWarning && bSeated)
 	{
@@ -306,7 +361,7 @@ void AFuelPortSocket::ApplyRefuelVisuals(bool bActive, bool bSeated, bool bWarni
 	}
 	else if (bActive && bSeated)
 	{
-		Wanted = GreenMaterial;
+		Wanted = bWinkDark ? OffMaterial : GreenMaterial;
 	}
 	if (RingLamp && Wanted && RingLamp->GetMaterial(0) != Wanted)
 	{

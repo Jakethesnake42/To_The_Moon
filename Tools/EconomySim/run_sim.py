@@ -54,7 +54,7 @@ SPILL_SECONDS = 2
 # The Long-Reach Fuel Hose's coupling clamp holds the 1st, 3rd, 5th... unbraced surge of each refuel (the rest pop).
 # The Quick-Ratchet is a change of STRAP_S_PER_CRATE / UNSTRAP_S_PER_CRATE (the 1.5 s / 1 s holds halve).
 # SELF_LATCH is the Quick-Ratchet's self-latch as taken into the R3 spec (RewardLoop_Plan 60efcfb): before off-block,
-# only a crate a player carried and set down (a Drop, landing under 200 cm/s, not shoved or knocked since) on a free
+# only a crate a player carried and set down (a Drop, landing under 350 cm/s, not shoved or knocked since) on a free
 # tie-down spot latches itself. A crate rushed at Boarding (thrown, shoved, dropped hard) never latches; a careful one
 # latches with the profile's set_down share (GUESSES, no playtest yet: the chance a careful crate lands on a free spot,
 # gently, and is not bumped before it rests) x SET_DOWN_SCALE (for the sensitivity runs). A latched crate needs no strap
