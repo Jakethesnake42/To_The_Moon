@@ -747,6 +747,18 @@ private:
 	void UpdateStowawayLoops();
 	/** Tick: the loop restarted if its wave ended (a wave imported without Looping still keeps going). */
 	void KeepStowawayLoopPlaying();
+
+	// ---- Switch-on S2, every machine (Passengers/PassengerShoreSounds.cpp): sounds from the replicated state ----
+	/** Arriving at a telescope (SFX_TelescopeCoin at the prop's Eyepiece, then SFX_TelescopeTick looped there while they
+	 *  look), a vending machine (SFX_VendingUse at its Button) or the photo booth (SFX_PhotoBooth at its Flash); sitting
+	 *  down in a padded seat (SFX_CushionSit, Deluxe Padded Seats fitted). Called from PlayStateSounds. */
+	void UpdateShoreSounds();
+	/** BeginPlay: a late joiner hears no old arrival or sit-down, but does hear a telescope tick already running. */
+	void SeedShoreSounds();
+	/** The telescope tick stopped (leaving, removed, EndPlay). */
+	void StopTelescopeTick();
+	/** Tick: the tick loop restarted if its wave ended. */
+	void KeepTelescopeTickPlaying();
 	/** The tired stowaway stands panting (the procedural pant pose and its tick). */
 	bool IsStowawayPanting() const;
 	/** The mesh's pose from the replicated state (reaction, asleep, seated drop, the stowaway's pant). Every machine. */
@@ -954,6 +966,17 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> StowawayLoopSound;
+
+	// ---- Switch-on S2, every machine ----
+	/** The attraction whose arrival sound this machine played (None = not at one). */
+	EPassengerAttractionType ShownSoundAttraction = EPassengerAttractionType::None;
+	/** The seat whose sit-down sound this machine played. */
+	TWeakObjectPtr<APassengerSeat> ShownSoundSeat;
+	/** Inside SeedShoreSounds: loops start, one-shots stay quiet. */
+	bool bShoreSoundsSeeding = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> TelescopeTickAudio;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> VerifiedIconInstance;

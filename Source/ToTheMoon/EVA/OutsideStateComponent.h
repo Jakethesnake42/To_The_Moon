@@ -454,6 +454,11 @@ private:
 	int32 ShownRingStage = -1;
 	bool bRingIsKit = false;
 
+	/** Every machine, Switch-on S2: the float parts' shown state the bubble 'plip' last played for (-1 = not seeded: a late
+	 *  joiner hears nothing old), and the ring stage the valve squeal last played for (-1 = none yet this float). */
+	int8 FloatSoundShown = -1;
+	int32 SqueakedRingStage = -1;
+
 	/** Every machine: this person's cosmetic tug, and the arrival time it was spawned for (one tug per call). */
 	TWeakObjectPtr<ARecoveryTugVisual> TugVisual;
 	double TugVisualArriveServerTime = -1.0;

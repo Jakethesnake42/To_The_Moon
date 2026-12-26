@@ -1,0 +1,2 @@
+T_Dispatch_CardBase: 720 x 800, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
+M_DispatchCard: unlit opaque, Card x Brightness x EyeAdaptationInverse -> Emissive; texture params [Name("Card")], scalar params [Name("Brightness")], 5 expressions, saved True; problems: none

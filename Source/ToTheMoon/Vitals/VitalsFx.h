@@ -231,6 +231,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> ChatterAudio;
 
+	/** Switch-on S2: SFX_SuitBreath, the owner's calm helmet breath while outside in the suit (never with BreathAudio). */
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> SuitBreathAudio;
+
 	UPROPERTY(Transient)
 	TObjectPtr<USoundMix> PushedMix;
 

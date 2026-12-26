@@ -160,6 +160,16 @@ public:
 	 *  belongs to that burst: counted, no second witness round). */
 	void ServerHandleEjected(APawn* Pawn, EOutsideCause Cause, const TCHAR* Why, bool bFromPull = false);
 
+	/** Server, Switch-on S1 (Docs/SwitchOn_Plan.md 4.1): the Cruise time limit fired (UShipNavComponent's backstop, a crew
+	 *  that crawled): this run's blowout window closes, so a due blowout is skipped ("[Blowout] skipped: <Why>") and cannot
+	 *  fire in In-flight Events or later. A warning or burst already running is left to play out.
+	 *  Returns true if a due blowout was cancelled. Call it from the backstop with the game state's component, or through
+	 *  the static below. */
+	bool ServerCloseBlowoutWindow(const TCHAR* Why);
+
+	/** Server: ServerCloseBlowoutWindow on WorldContextObject's world's component, if any. */
+	static bool ServerCloseBlowoutWindowFor(const UObject* WorldContextObject, const TCHAR* Why);
+
 	/** Event* / PaxEject / CrewEject / RingTimer / OutsideStatus debug commands (server). Reply lines in OutLines. */
 	void RunDebugCommand(APlayerController* By, const FString& Command, const FString& Args, TArray<FString>& OutLines);
 
@@ -177,6 +187,13 @@ protected:
 
 	UFUNCTION()
 	void HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase);
+
+	/** Server, Switch-on S1: UShipNavComponent::OnCruiseTimeLimit: the blowout window closes (ServerCloseBlowoutWindow). */
+	UFUNCTION()
+	void HandleCruiseTimeLimit();
+
+	/** Server: bind HandleCruiseTimeLimit to the nav once it exists (BeginPlay, then every mission start). */
+	void ServerBindNav();
 
 	/** The warning hiss at the rear door (every machine). Default /Game/Audio/SFX/SFX_SealHiss, else SFX_LeakHiss. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Blowout|Sound")
@@ -260,6 +277,9 @@ private:
 	FTimerHandle WitnessTimerHandle;
 
 	bool bDirectorBound = false;
+
+	/** Server: the nav HandleCruiseTimeLimit is bound to. */
+	TWeakObjectPtr<class UShipNavComponent> BoundNav;
 	bool bPullBound = false;
 
 	// ---- Every machine ----

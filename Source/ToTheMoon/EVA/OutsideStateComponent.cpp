@@ -198,6 +198,11 @@ namespace TTMOutsideStateLocal
 	 *  crew meshes); the whip on each ring stage, the beacon on the whip's tip. */
 	const FName OutsideHelmetSocket(TEXT("HelmetSocket"));
 	const FName OutsideFloatRingSocket(TEXT("FloatRingSocket"));
+	/** Switch-on S2: the float ring's valve (SFX_FloatSqueal at each stage swap), the plip's pitch as the bubble goes and the
+	 *  squeal's volume (Art/Audio/README.md stage 11 rows). */
+	const FName OutsideRingValveSocket(TEXT("Valve"));
+	constexpr float OutsideBubblePopGoPitch = 0.8f;
+	constexpr float OutsideFloatSquealVolume = 0.4f;
 	const FName OutsideWhipSocket(TEXT("Whip"));
 	const FName OutsideBeaconSocket(TEXT("Beacon"));
 
@@ -1515,6 +1520,19 @@ void UOutsideStateComponent::UpdateFloatVisuals()
 	}
 	// The bubble stays on with the ring from ejection to the rescue or pickup: the ring stages never touch it
 	ApplyFloatPartVisibility(bShow);
+	// Switch-on S2: the bubblegum plip as the bubble and ring appear (and at 0.8 pitch as they go), at the person
+	if (FloatSoundShown >= 0 && (FloatSoundShown == 1) != bShow)
+	{
+		if (USoundBase* Plip = TTMEva::LoadEvaSfx(TEXT("SFX_BubblePop")))
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, Plip, Character->GetActorLocation(), 1.0f, bShow ? 1.0f : OutsideBubblePopGoPitch);
+		}
+	}
+	FloatSoundShown = bShow ? 1 : 0;
+	if (!bShow)
+	{
+		SqueakedRingStage = -1;
+	}
 	// Clients tick only to step the ring down and blink the beacon while it shows (the server ticks anyway)
 	if (!Character->HasAuthority())
 	{
@@ -1620,6 +1638,20 @@ void UOutsideStateComponent::UpdateRingDeflate()
 	// Brief 5b: four steps over the float timer (Full, Half, Low, Flat; Flat through the tug wait)
 	const float SecondsLeft = IsBeaconRunning() ? GetBeaconSecondsLeft() : (NetState.bTugCalled ? 0.0f : TNumericLimits<float>::Max());
 	const int32 Stage = OutsideRingStageFor(SecondsLeft, NetState.bTugCalled);
+	// Switch-on S2: the balloon-neck squeal at the ring's Valve on each step down (not for the stage first seen)
+	if (Stage != SqueakedRingStage)
+	{
+		if (SqueakedRingStage >= 0 && Stage > SqueakedRingStage)
+		{
+			if (USoundBase* Squeal = TTMEva::LoadEvaSfx(TEXT("SFX_FloatSqueal")))
+			{
+				const FVector At = RingMesh->DoesSocketExist(OutsideRingValveSocket) ? RingMesh->GetSocketLocation(OutsideRingValveSocket)
+					: RingMesh->GetComponentLocation();
+				UGameplayStatics::PlaySoundAtLocation(this, Squeal, At, OutsideFloatSquealVolume);
+			}
+		}
+		SqueakedRingStage = Stage;
+	}
 	if (Stage != ShownRingStage)
 	{
 		ShownRingStage = Stage;

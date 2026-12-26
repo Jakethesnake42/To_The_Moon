@@ -336,6 +336,27 @@ void UInFlightEventComponent::BeginPlay()
 		UE_LOG(LogPassengers, Error, TEXT("[Blowout] No mission director on %s: no in-flight events."), *GetNameSafe(GetOwner()));
 	}
 	ServerBindPull();
+	ServerBindNav();
+}
+
+void UInFlightEventComponent::ServerBindNav()
+{
+	UShipNavComponent* Nav = HasServerAuthority() ? UShipNavComponent::Get(this) : nullptr;
+	if (!Nav || BoundNav.Get() == Nav)
+	{
+		return;
+	}
+	if (UShipNavComponent* Old = BoundNav.Get())
+	{
+		Old->OnCruiseTimeLimit.RemoveDynamic(this, &UInFlightEventComponent::HandleCruiseTimeLimit);
+	}
+	Nav->OnCruiseTimeLimit.AddUniqueDynamic(this, &UInFlightEventComponent::HandleCruiseTimeLimit);
+	BoundNav = Nav;
+}
+
+void UInFlightEventComponent::HandleCruiseTimeLimit()
+{
+	ServerCloseBlowoutWindow(TEXT("the Cruise time limit"));
 }
 
 void UInFlightEventComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -356,6 +377,11 @@ void UInFlightEventComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		Director->OnPhaseChanged.RemoveDynamic(this, &UInFlightEventComponent::HandlePhaseChanged);
 	}
 	bDirectorBound = false;
+	if (UShipNavComponent* Nav = BoundNav.Get())
+	{
+		Nav->OnCruiseTimeLimit.RemoveDynamic(this, &UInFlightEventComponent::HandleCruiseTimeLimit);
+	}
+	BoundNav.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -607,6 +633,7 @@ void UInFlightEventComponent::RefreshDraftWind()
 
 void UInFlightEventComponent::HandleMissionStarted(EMissionRunType RunType)
 {
+	ServerBindNav();
 	ServerClearTimers();
 	EjectedThisBurst.Reset();
 	bBurstWitnessesDone = false;
@@ -642,6 +669,37 @@ void UInFlightEventComponent::HandleMissionStarted(EMissionRunType RunType)
 	BlowoutState.WarningSeconds = CachedTuning.BlowoutWarningSeconds;
 	BlowoutState.BurstSeconds = CachedTuning.BlowoutBurstSeconds;
 	CommitState(TEXT("mission start"));
+}
+
+bool UInFlightEventComponent::ServerCloseBlowoutWindowFor(const UObject* WorldContextObject, const TCHAR* Why)
+{
+	UInFlightEventComponent* Events = Get(WorldContextObject);
+	return Events && Events->ServerCloseBlowoutWindow(Why);
+}
+
+bool UInFlightEventComponent::ServerCloseBlowoutWindow(const TCHAR* Why)
+{
+	if (!HasServerAuthority() || !bBlowoutDue)
+	{
+		return false;
+	}
+	if (BlowoutState.Phase == EBlowoutPhase::Warning || BlowoutState.Phase == EBlowoutPhase::Burst)
+	{
+		return false;	// already running: it plays out
+	}
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(TryTimerHandle);
+	}
+	bBlowoutDue = false;
+	// After a lever cycle the state stays the lever's (its after-burst watch may still run); only an untouched one shows Skipped
+	if (BlowoutState.Phase == EBlowoutPhase::None)
+	{
+		BlowoutState.Phase = EBlowoutPhase::Skipped;
+		CommitState(TEXT("blowout window closed"));
+	}
+	UE_LOG(LogPassengers, Log, TEXT("[Blowout] skipped: %s (the blowout window closed)."), Why ? Why : TEXT("closed"));
+	return true;
 }
 
 void UInFlightEventComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)

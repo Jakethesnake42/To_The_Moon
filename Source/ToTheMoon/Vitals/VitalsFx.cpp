@@ -7,6 +7,7 @@
 #include "Flight/ShipPASubsystem.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/OutsideStateComponent.h"
 #include "CanvasItem.h"
 #include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -86,6 +87,8 @@ namespace TTMVitalsFxLocal
 	// ---- Section 6: sounds ----
 	constexpr float VitalsFxOwnerVolume = 0.5f;			// -6 dB
 	constexpr float VitalsFxSuitLowPassHz = 3000.0f;
+	/** Switch-on S2: SFX_SuitBreath x the owner level = 0.25 (Art/Audio/README.md mix). */
+	constexpr float VitalsFxSuitBreathVolume = 0.5f;
 	constexpr float VitalsFxHeartbeatHearCm = 300.0f;
 	constexpr float VitalsFxDeathStingHearCm = 1000.0f;
 	constexpr float VitalsFxDeathStingDefaultSeconds = 2.2f;
@@ -1071,7 +1074,7 @@ void UVitalsFxSubsystem::Deinitialize()
 	}
 	Tracked.Reset();
 	SetBlackoutMix(false);
-	for (UAudioComponent* Audio : { BreathAudio.Get(), ChatterAudio.Get() })
+	for (UAudioComponent* Audio : { BreathAudio.Get(), ChatterAudio.Get(), SuitBreathAudio.Get() })
 	{
 		if (Audio)
 		{
@@ -1080,6 +1083,7 @@ void UVitalsFxSubsystem::Deinitialize()
 	}
 	BreathAudio = nullptr;
 	ChatterAudio = nullptr;
+	SuitBreathAudio = nullptr;
 	Super::Deinitialize();
 }
 
@@ -1316,6 +1320,11 @@ void UVitalsFxSubsystem::StepOwner(ACharacter* LocalPawn, double Now, float Delt
 	// The loops: breath (on the tank in bad air, or Air under 30 at x1.4), chatter (Warmth under 30, louder with t)
 	const bool bBreath = bAwake && ((View.bSuited && View.Reading.IsBad() && View.TankRate < 0.0f) || View.Air < VitalsFxEdgeStartBelow);
 	SetOwnerLoop(BreathAudio, TEXT("SFX_BreathLoop"), bBreath, View.bSuited, 1.0f, bAwake && View.Air < VitalsFxEdgeStartBelow ? 1.4f : 1.0f);
+	// Switch-on S2: the calm suit breath while outside in the suit (the wearer's alone, 0.25 with the -6 dB owner level).
+	// The bad-air breath above replaces it: never both
+	const UOutsideStateComponent* OwnOutside = UOutsideStateComponent::Get(LocalPawn);
+	const bool bSuitBreath = bAwake && !bBreath && View.bSuited && OwnOutside && OwnOutside->IsOutside();
+	SetOwnerLoop(SuitBreathAudio, TEXT("SFX_SuitBreath"), bSuitBreath, false, VitalsFxSuitBreathVolume, 1.0f);
 	const float ColdT = bAwake ? VitalsFxEdgeT(View.Warmth) : 0.0f;
 	SetOwnerLoop(ChatterAudio, TEXT("SFX_ColdChatter"), ColdT > 0.0f, View.bSuited, FMath::Lerp(0.3f, 1.0f, ColdT), 1.0f);
 

@@ -241,6 +241,9 @@ private:
 	int32 FieldLegsThisRun = 0;
 	double LastFieldLegStart = -1.0;
 
+	/** Switch-on S1: how many of FieldLegsThisRun were light fields (paid AsteroidHazardPayLight, not AsteroidHazardPay). */
+	int32 LightFieldLegsThisRun = 0;
+
 	/** The late arrival fee was charged this mission. */
 	bool bLateArrivalCharged = false;
 

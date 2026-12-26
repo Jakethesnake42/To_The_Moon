@@ -54,6 +54,11 @@ struct FPayoutTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Asteroid field", meta = (ClampMin = "0"))
 	int32 AsteroidHazardPay = 100;
 
+	/** Switch-on S1 (Data/Milestone4F_Damage.csv Field.HazardPayLight): the same line for a leg whose field was the light
+	 *  one (a company's first field runs, UAsteroidFieldComponent's field kind Light). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Asteroid field", meta = (ClampMin = "0"))
+	int32 AsteroidHazardPayLight = 40;
+
 	/** F4c (Flight.LateArrivalFee, brought forward from F7): once a mission, when the Cruise leg runs more than the grace
 	 *  below past the AUTO schedule (whose leg time already includes the field's 90 s). Only on legs with a field. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Asteroid field", meta = (ClampMin = "0"))

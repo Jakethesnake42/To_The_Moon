@@ -391,3 +391,8 @@ No new saved fields. `SaveVersion` stays.
 8. FREIGHT first, PASSENGERS after 1 run, COMBO after 1 passenger run; old saves find them open.
 9. Every imported sound plays or has a written reason; the radio crackle frames the PA for suited players outside; the
    suit breath gives way to V5's bad-air breath.
+10. The field starts 2,800 m into Cruise in all three templates (`FieldStartM`, set by
+    `Tools/Tests/mission/s1_make_templates.py`; the code default 1,200 stays for the F4 tests). At 1,200 the rocks woke
+    1.7 s into Cruise, so Gibby's field call came as Cruise began; at 2,800 they wake about 15 s in on AUTO, reach the
+    ship at 23 s and are passed at about 46 s, inside the cargo 90 s and passenger 120 s legs. The maiden-run line
+    (12 s in) only plays on a run with no field, so the two never meet [Claude, 25 Dec 2026].

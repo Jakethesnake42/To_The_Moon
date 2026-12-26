@@ -240,8 +240,9 @@ namespace TTMFieldTestLocal
 			CheckKindAfterStart(W, Field, EAsteroidFieldKind::None, TEXT("-unattended, the template's field on, NavField default"));
 			Exec(W, TEXT("NavField template enabled"));
 			CheckKindAfterStart(W, Field, EAsteroidFieldKind::Full, TEXT("NavField template enabled, record 3/2"));
+			// DA_Mission_Cargo's own field is on since s1_make_templates.py (gameplay-coder): the asset's setting gives it
 			Exec(W, TEXT("NavField template"));
-			CheckKindAfterStart(W, Field, EAsteroidFieldKind::None, TEXT("NavField template (the asset: no field yet)"));
+			CheckKindAfterStart(W, Field, EAsteroidFieldKind::Full, TEXT("NavField template (the asset's field is on), record 3/2"));
 			Exec(W, TEXT("NavField off"));
 			CheckKindAfterStart(W, Field, EAsteroidFieldKind::None, TEXT("NavField off"));
 
