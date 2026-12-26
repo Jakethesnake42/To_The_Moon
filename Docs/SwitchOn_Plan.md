@@ -1,6 +1,6 @@
 # Switch-On Plan: turn on what is built, and let the crew pick the run (stages S1-S3)
 
-**Status (25 Dec 2026): S1 and S2 being built.** Owner: game-designer. Comes **straight after R3 and before the
+**Status (25 Dec 2026): S1 and S2 built (claude/switchon-s1, cdba186), needs playtest; 4.2 (popped tie-down in the passenger level) not set yet. S3 not built.** Owner: game-designer. Comes **straight after R3 and before the
 pillbox (P1-P3)** in milestone 5 (`Docs/Roadmap.md`). Every call is **[Claude, 25 Dec 2026]** unless marked; Jake is
 away, so change any. Numbers are PLACEHOLDERS for economy-designer unless they quote the built game.
 
@@ -354,6 +354,33 @@ No new saved fields. `SaveVersion` stays.
 - [ ] A pending lava-lamp order survives two switches and is countersigned once.
 - [ ] A late joiner in the Hangar sees the key down and the right dock; one joining after the gate sees the run.
 - [ ] CONTINUE: the next Hangar has last run's key down.
+
+### S1 and S2 playtest checklist (reviewer-qa, 25 Dec 2026)
+
+Set `ttm.Company.TestSaves 1` first. Use `ttm.HazardPayTest` only through its script.
+
+Covered by the headless scripts (no picture, no sound; `field_headless.sh`, `hazard_pay_headless.sh`): field kind for each record and the crossers in it, solo and 2-player (no lag by default); the maiden line once and the field call once per field run; the field passed at the Cruise limit, no later hits, the blowout skipped; a full-field AUTO cargo run docking on default fuel; hazard pay 0, 40, 40, 100, 0 through real statements.
+
+Solo:
+- [ ] A packaged build opens `Lvl_PassengerRun` in the Hangar; a passenger run with a field, then `open Lvl_CargoRun` and a cargo run. Nothing missing or silent.
+- [ ] Fresh company: maiden line and no field on run 1, light field on runs 2 and 3, full on run 4.
+- [ ] Crawl at 40 m/s to the real Cruise limit (about 6 minutes, no cvar): field clears, late fee billed, no blowout.
+- [ ] Mixed run, hit the hold: a tie-down pops and welds back (after 4.2 is set).
+- [ ] Every other script under `Tools/Tests/` still passes unchanged.
+
+2 players (then 100 ms and 200 ms with 2% loss):
+- [ ] A passenger run with a field during the drinks service: cups, knock-downs and moods match on both screens.
+- [ ] Client in the cabin as the field passes at the limit: rocks vanish on both.
+- [ ] Join late during a field: same rocks as the host, no replayed maiden line or one-shot sounds.
+- [ ] Tick by ear: rumble, crate bump, suit breath (wearer only), radio squelch (outside player only), telescope, vending, booth, cushion, plip, squeal, ring catch.
+
+Try to break it:
+- [ ] `MissionStart` during the takeoff roll, while someone is outside, and while a passenger is at the telescope: no loop left.
+- [ ] Disconnect or black out while outside: the breath stops.
+- [ ] Carry a passenger away from the telescope: the ticking stops.
+- [ ] Shake a full hold (launch with loose crates): bumps do not turn into a roar, no network hitch.
+- [ ] `ttm.Field.Gentle` and `NavField` while a field is awake: the field does not change under you.
+- [ ] Finish a run as a TOTAL LOSS on the light field: the next field is still light.
 
 ## 9. Playtest checklist (Jake's crew, after S3)
 
