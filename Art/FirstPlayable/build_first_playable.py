@@ -4593,6 +4593,11 @@ REWARD_R3_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_r
 if os.path.isfile(REWARD_R3_PY):
     exec(compile(open(REWARD_R3_PY, encoding='utf-8').read(), REWARD_R3_PY, 'exec'))
     reward_r3_meshes()
+# ================================================================ 32. Switch-on S3 the Gibby Dispatch Console (look): build_dispatch.py
+DISPATCH_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_dispatch.py')
+if os.path.isfile(DISPATCH_PY):
+    exec(compile(open(DISPATCH_PY, encoding='utf-8').read(), DISPATCH_PY, 'exec'))
+    dispatch_meshes()
 
 SECTION = 'Kit'
 
@@ -4633,6 +4638,8 @@ if 'reward_r2_post_build' in globals():
     reward_r2_post_build()                      # reward loop R2: tris vs budget, bounds, sockets (UE)
 if 'reward_r3_post_build' in globals():
     reward_r3_post_build()                      # reward loop R3: tris vs budget, bounds, the clearance checks
+if 'dispatch_post_build' in globals():
+    dispatch_post_build()                       # switch-on S3: tris vs budget, sockets (UE), the key and card checks
 
 # ================================================================ preview layouts
 
@@ -5809,6 +5816,8 @@ if 'reward_r2_previews' in globals():
     reward_r2_previews()                        # reward loop R2: the Gate 3 deck kit, the lever study, the cabin decor (Y +1 km)
 if 'reward_r3_previews' in globals():
     reward_r3_previews()                        # reward loop R3: the hold, the port and nozzle, the cabin (Y +1.06 km)
+if 'dispatch_previews' in globals():
+    dispatch_previews()                         # switch-on S3: the Gate 3 deck corner, two state consoles (Y +1.12 km)
 if 'earthsky_previews' in globals():
     earthsky_previews()                         # Earth launch E5: puffs, the punch shell, the Origin Earth, the cloud deck
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
@@ -6458,6 +6467,8 @@ if (not ONLY or ONLY == 'RewardR2') and 'reward_r2_renders' in globals():
     reward_r2_renders()                     # reward loop R2: 60_RewardR2
 if (not ONLY or ONLY == 'RewardR3') and 'reward_r3_renders' in globals():
     reward_r3_renders()                     # reward loop R3: 61_RewardR3
+if (not ONLY or ONLY == 'Dispatch') and 'dispatch_renders' in globals():
+    dispatch_renders()                      # switch-on S3: 64_DispatchConsole, 64_Dispatch_Host1m, 64_Dispatch_Crew3m
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

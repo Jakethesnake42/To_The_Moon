@@ -206,6 +206,9 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_QuickRatchetRelease.wav` | A pawl release tchk, then a strap slither (noise band-passed 1.8 kHz falling to 700 Hz over 0.2 s) | R3: an unstrap with the Quick-Ratchet upgrade (Should; else reuse QuickRatchetStrap). 3D ATT_SFX_Small | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_QuickRatchetRelease` |
 | `SFX/SFX_ClampHeld.wav` | A spring-loaded clack-CLACK: two metal hits 90 ms apart (400 Hz thump, 2.6 kHz ring), the second louder, a short hiss | R3: the Long-Reach clamp holds a surge, with the ring lamp's two green winks. 3D ATT_SFX_Small at the port | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_ClampHeld` |
 | `SFX/SFX_CushionSit.wav` | A soft upholstery pfff (noise low-passed at 900 Hz, 0.25 s swell) with a faint spring creak | R3: a passenger sits in a padded seat (Could). 3D ATT_SFX_Small at the seat | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_CushionSit` |
+| `SFX/SFX_DispatchKeyClunk.wav` | A heavy piano-key clunk (140 Hz thump, a 600 Hz wooden knock), then two spring thwips (900 to 1,400 Hz, 40 ms) 80 ms later | S3: the host's Dispatch Console key goes down and the others pop up. 3D ATT_SFX_Small at the console | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_DispatchKeyClunk` |
+| `SFX/SFX_DispatchBell.wav` | A hotel desk bell: a soft plunger click, then a ding at A6 with partials at 2.76x and 5.4x, a 1.6 s ring | S3: a client suggests a run (the console's bell). 3D ATT_SFX_Medium at the bell, so the whole deck hears | one-shot (1.7 s) | `/Game/Audio/SFX/SFX_DispatchBell` |
+| `SFX/SFX_DispatchBuzz.wav` | A short dry bzzt: a 110 Hz square low-passed at 1.2 kHz, 0.25 s, a click at each end | S3: a press on a locked key, or after the gate opens (the code plays it at -6 dB then). 3D ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_DispatchBuzz` |
 
 ## Setup suggestions
 

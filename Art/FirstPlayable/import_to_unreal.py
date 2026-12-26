@@ -38,6 +38,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage9Board   (stage 9: Home_TicketBook = the book's pivot pose, + the stage 8 bracket tabs; in the editor)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DomeTerminal   (dome terminal T2: all new meshes; headless is fine)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6e   (F6e-3 Gibby Jets: backpack + locker re-import, the valve new, 12 sounds; headless with the editor CLOSED)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Dispatch   (S3 Dispatch Console: all new; run it through Art/UI/Dispatch/import_dispatch.py)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Vitals   (stage 17 V5: 6 new meshes, 11 sounds, ATT_SFX_Heartbeat, SMX_Blackout; headless is fine)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set RewardR2   (reward loop R2: 16 new meshes, 8 sounds; headless is fine)
 Headless (editor closed, or the assets not loaded in it):
@@ -445,9 +446,18 @@ SETS = {
     # material: Art/FirstPlayable/make_refuel_lamp_red.py.
     'RewardR3': ['SM_TieDown_QuickRatchet', 'SM_Fuel_LongReachCollar', 'SM_Cabin_Seat_Padded', 'SM_Cabin_Seat_Tufted',
                  'SM_Fuel_ShipPort_RingLamp', 'SM_Fuel_ShipPort'],
+    # Switch-on S3, the Gibby Dispatch Console (build_dispatch.py; Docs/Art/Brief_DispatchConsole.md): the cabinet (UCX),
+    # the three keys and their labels, the card face (slot M_DispatchCard: Art/UI/Dispatch/make_dispatch_card_material.py)
+    # and back, the diamond lamp off / on (MI_Palette_Lamp), the NOT YET! tape, the bell and its plunger. All new. Plus the
+    # 3 sounds. Run the whole lot with Art/UI/Dispatch/import_dispatch.py (texture, material, then this set).
+    'Dispatch': ['SM_Dispatch_Console', 'SM_Dispatch_Key_Freight', 'SM_Dispatch_Key_Passengers', 'SM_Dispatch_Key_Combo',
+                 'SM_Dispatch_KeyLabel_Freight', 'SM_Dispatch_KeyLabel_Passengers', 'SM_Dispatch_KeyLabel_Combo',
+                 'SM_Dispatch_CardFace', 'SM_Dispatch_CardBack', 'SM_Dispatch_Lamp_Off', 'SM_Dispatch_Lamp_On',
+                 'SM_Dispatch_LockTape', 'SM_Dispatch_Bell', 'SM_Dispatch_BellPlunger'],
 }
 # Sound waves per set: Art/Audio/SFX/SFX_<name>.wav into /Game/Audio/SFX with the settings in Tools/Audio/import_sfx.py
 SET_SOUNDS = {
+    'Dispatch': ['DispatchKeyClunk', 'DispatchBell', 'DispatchBuzz'],
     'RewardR3': ['QuickRatchetStrap', 'QuickRatchetRelease', 'ClampHeld', 'CushionSit'],
     'RewardR2': ['TubeThunk', 'TillKaChing', 'RejectedHonk', 'FitOutClatter', 'GateLeverClunk', 'GateLeverRatchet',
                  'ShutterRattle', 'BookPageFlip'],
@@ -600,6 +610,8 @@ SIGN_FACES |= {'SM_Body_Halo'}
 GLASS_SLOTS |= {'SM_WishBook_Tube'}
 SIGN_FACES |= {'SM_Decor_LavaBlob'}
 LAMPS |= {'SM_GateLever_Lamp_On'}
+# Switch-on S3: the Dispatch Console's lit diamond (Signal Blue: the chosen run, the objective colour)
+LAMPS |= {'SM_Dispatch_Lamp_On'}
 LAMPS |= {'SM_Dome_Cupola', 'SM_Dome_SputnikLamp', 'SM_Depot_FarModel'}
 
 # ---------------------------------------------------------------- textures
@@ -1094,7 +1106,9 @@ SLOT_MATS = {'PlayerColour': _load_or(f'{MAT_DIR}/{SUIT_DEFAULT[0]}', None, 'Pla
              'M_HullCamScreen': _load_or(f'{MAT_DIR}/M_HullCamScreen', None, 'the hull camera screen'),
              # the uniform's collar and cuffs, default player (Shuttle Orange): Cabin Teal bands, Ink piping (Review 1)
              'UniformBand': _load_or(f'{MAT_DIR}/MI_SuitTrim_CabinTeal', None, 'UniformBand'),
-             'UniformPiping': _load_or(f'{MAT_DIR}/MI_SuitTrim_Ink', None, 'UniformPiping')}
+             'UniformPiping': _load_or(f'{MAT_DIR}/MI_SuitTrim_Ink', None, 'UniformPiping'),
+             # S3: the Dispatch card face (Art/UI/Dispatch/make_dispatch_card_material.py, run first by import_dispatch.py)
+             'M_DispatchCard': _load_or(f'{MAT_DIR}/M_DispatchCard', None, 'the Dispatch card face')}
 
 # ---------------------------------------------------------------- meshes (legacy FBX path: honours UCX and our options)
 unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 0')

@@ -108,6 +108,11 @@ SETTINGS = {
     'QuickRatchetRelease': ('S', 0.5, False),
     'ClampHeld': ('S', 0.7, False),
     'CushionSit': ('S', 0.5, False),
+    # S3, the Gibby Dispatch Console (Docs/Art/Brief_DispatchConsole.md section 5): Hangar-quiet; the bell is the loudest
+    # of the three and still under the PA
+    'DispatchKeyClunk': ('S', 0.8, False),
+    'DispatchBell': ('M', 0.6, False),
+    'DispatchBuzz': ('S', 0.5, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large',
        'H': '/Game/Audio/ATT_SFX_Heartbeat'}
