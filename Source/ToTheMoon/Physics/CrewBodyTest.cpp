@@ -42,6 +42,7 @@
 #include "Camera/CameraComponent.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
@@ -422,6 +423,48 @@ namespace CrewBodyTestLocal
 
 		double SettleTraceAt = -1.0;
 
+		/** The settle's contacts (CREWTEST settle touch): every other component each simulating bone's bounds (plus 3 cm)
+		 *  overlap, by bone, so a body that rests on or against something says what it is. */
+		static void SettleContacts(const ACharacter* C, double Since)
+		{
+			const USkeletalMeshComponent* Mesh = C ? C->GetMesh() : nullptr;
+			UWorld* World = C ? C->GetWorld() : nullptr;
+			if (!Mesh || !World)
+			{
+				return;
+			}
+			FCollisionQueryParams Params(TEXT("CrewBodyTestTouch"), false, C);
+			TMap<FString, FString> ByThing;
+			for (const FBodyInstance* Body : Mesh->Bodies)
+			{
+				if (!Body || !Body->IsValidBodyInstance() || !Body->IsInstanceSimulatingPhysics())
+				{
+					continue;
+				}
+				const FBox Box = Body->GetBodyBounds().ExpandBy(3.0);
+				TArray<FOverlapResult> Hits;
+				World->OverlapMultiByObjectType(Hits, Box.GetCenter(), FQuat::Identity, FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),
+					FCollisionShape::MakeBox(Box.GetExtent()), Params);
+				const FString BoneName = Body->BodySetup.IsValid() ? Body->BodySetup->BoneName.ToString() : TEXT("?");
+				for (const FOverlapResult& Hit : Hits)
+				{
+					const UPrimitiveComponent* Prim = Hit.GetComponent();
+					if (!Prim || Prim->GetOwner() == C)
+					{
+						continue;
+					}
+					const FString Thing = FString::Printf(TEXT("%s.%s(%s, %s)"), *GetNameSafe(Prim->GetOwner()), *Prim->GetName(),
+						*Prim->GetCollisionProfileName().ToString(), Prim->IsSimulatingPhysics() ? TEXT("sim") : TEXT("static"));
+					FString& Bones = ByThing.FindOrAdd(Thing);
+					Bones += Bones.IsEmpty() ? BoneName : (TEXT(" ") + BoneName);
+				}
+			}
+			for (const TPair<FString, FString>& Pair : ByThing)
+			{
+				UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST settle touch %.2f %s: %s"), Since, *Pair.Key, *Pair.Value);
+			}
+		}
+
 		void SettleSample(const ACharacter* C, double Now)
 		{
 			FName Bone;
@@ -433,6 +476,7 @@ namespace CrewBodyTestLocal
 				const FVector Pelvis = C->GetMesh()->GetSocketLocation(TEXT("pelvis"));
 				UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST settle trace %.2f fastest %s %.0f cm/s pelvis z %.0f gap2d %.0f"), Now - StepAt,
 					*Bone.ToString(), Fastest, Pelvis.Z, FVector::Dist2D(Pelvis, C->GetActorLocation()));
+				SettleContacts(C, Now - StepAt);
 			}
 			SettleFastest = FMath::Max(SettleFastest, Fastest);
 			if (Fastest > CrewBodyTestSettleBoneCmS)
@@ -1228,6 +1272,10 @@ namespace CrewBodyTestLocal
 		bool bClientLimp = false;
 		bool bClientLogged = false;
 		double ClientFastAt = 0.0;
+		// This fall's frames (the ragdoll's end pose depends on the frame time): the longest and the mean (s)
+		float FallDtMax = 0.0f;
+		float FallDtSum = 0.0f;
+		int32 FallFrames = 0;
 
 		void Next(EPhase InPhase, double Now) { Phase = InPhase; PhaseAt = Now; }
 
@@ -1357,6 +1405,9 @@ namespace CrewBodyTestLocal
 					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL limp at %.0f cm/s"), Move->Velocity.Size2D());
 					TTMCrewBody::SetLimp(Me, true, TEXT("CrewFallLoop"));
 					FastAt = Now;
+					FallDtMax = 0.0f;
+					FallDtSum = 0.0f;
+					FallFrames = 0;
 					Next(EPhase::Fall, Now);
 				}
 				break;
@@ -1367,6 +1418,12 @@ namespace CrewBodyTestLocal
 					FastAt = Now;
 				}
 				FastAt = CrewFallLoopFastestBone(Me) > CrewFallLoopRestBoneCmS ? Now : FastAt;
+				if (!bMeasured)
+				{
+					FallDtMax = FMath::Max(FallDtMax, W->GetDeltaSeconds());
+					FallDtSum += W->GetDeltaSeconds();
+					++FallFrames;
+				}
 				// At rest for half a second (or out of time): the end pose
 				if (!bMeasured && ((In > 0.6 && Now - FastAt > 0.5) || In > CrewFallLoopRestSeconds + 0.5))
 				{
@@ -1382,9 +1439,10 @@ namespace CrewBodyTestLocal
 					Slow += bSlow ? 1 : 0;
 					Settles.Add(Settle);
 					++Done;
-					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL %s fall %d: ran %.2f s, at rest %.2f s; pelvis %.0f cm up, head %.0f cm below it, front Z %.2f, pelvis %.0f cm from the capsule; pelvis at %s capsule at %s%s%s%s"),
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL %s fall %d: ran %.2f s, at rest %.2f s; pelvis %.0f cm up, head %.0f cm below it, front Z %.2f, pelvis %.0f cm from the capsule; pelvis at %s capsule at %s; frames mean %.1f max %.1f ms%s%s%s"),
 						(bKneel || bDown || bSlow) ? TEXT("FAIL") : TEXT("ok"), Done, RunSeconds, Settle, Pose.PelvisUp, Pose.HeadBelow, Pose.FrontZ, Pose.FromCapsule,
 						*Pose.Pelvis.ToCompactString(), *Me->GetActorLocation().ToCompactString(),
+						FallFrames > 0 ? 1000.0f * FallDtSum / FallFrames : 0.0f, 1000.0f * FallDtMax,
 						bKneel ? TEXT(" KNEELING") : TEXT(""), bDown ? TEXT(" FACE DOWN") : TEXT(""), bSlow ? TEXT(" SLOW") : TEXT(""));
 				}
 				// The client logs its copy at its own rest: give it time before the body stands up

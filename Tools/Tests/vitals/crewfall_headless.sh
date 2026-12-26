@@ -10,6 +10,7 @@
 #   FPS=60              t.MaxFPS
 #   EXTRA=nofix         extra ttm.CrewFallLoop arguments (nofix: the kneel fix off, for a baseline)
 #   OUT=<dir>           absolute log folder (default Saved/CrewFall)
+#   PRE="cmd,cmd,"      console commands run first on every process, each with a trailing comma (e.g. "ttm.CrewBody.FallSideDeg 7,")
 ROOT="C:/Users/Mulli/Projects/To_the_Moon"
 EXE="C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 OUT="${OUT:-$ROOT/Saved/CrewFall}"
@@ -17,6 +18,7 @@ FALLS="${FALLS:-30}"
 FPS="${FPS:-60}"
 MODES="${MODES:-host 0 100}"
 EXTRA="${EXTRA:-}"
+PRE="${PRE:-}"
 mkdir -p "$OUT"
 win() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 rc=0
@@ -25,15 +27,15 @@ for mode in $MODES; do
   rm -f "$slog" "$clog"
   if [ "$mode" = "host" ]; then
     timeout 900 "$EXE" "$ROOT/ToTheMoon.uproject" "/Game/Maps/Test/Lvl_CargoRun?listen" -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
-      -log -abslog="$(win "$slog")" -ExecCmds="t.MaxFPS $FPS,ttm.CrewFallLoop $FALLS $EXTRA quit" >/dev/null 2>&1
+      -log -abslog="$(win "$slog")" -ExecCmds="t.MaxFPS $FPS,${PRE}ttm.CrewFallLoop $FALLS $EXTRA quit" >/dev/null 2>&1
   else
     loss=2; [ "$mode" = "0" ] && loss=0
     timeout 900 "$EXE" "$ROOT/ToTheMoon.uproject" "/Game/Maps/Test/Lvl_CargoRun?listen" -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
-      -log -abslog="$(win "$slog")" -ExecCmds="t.MaxFPS $FPS,ttm.CrewFallLoop $FALLS server $EXTRA quit" >/dev/null 2>&1 &
+      -log -abslog="$(win "$slog")" -ExecCmds="t.MaxFPS $FPS,${PRE}ttm.CrewFallLoop $FALLS server $EXTRA quit" >/dev/null 2>&1 &
     spid=$!
     sleep 20
     timeout 900 "$EXE" "$ROOT/ToTheMoon.uproject" 127.0.0.1 -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
-      -PktLag=$mode -PktLoss=$loss -log -abslog="$(win "$clog")" -ExecCmds="t.MaxFPS $FPS,ttm.CrewFallLoop client $EXTRA" >/dev/null 2>&1 &
+      -PktLag=$mode -PktLoss=$loss -log -abslog="$(win "$clog")" -ExecCmds="t.MaxFPS $FPS,${PRE}ttm.CrewFallLoop client $EXTRA" >/dev/null 2>&1 &
     cpid=$!
     wait $spid 2>/dev/null
     kill $cpid 2>/dev/null; wait $cpid 2>/dev/null

@@ -35,9 +35,11 @@ namespace TTMShipNavLocal
 	/** Without an AutoAdvanceSeconds on the Cruise entry the leg is drawn this long (s), but the director ends Cruise. */
 	constexpr float NavFallbackLegSeconds = 45.0f;
 
+#if !UE_BUILD_SHIPPING
 	/** Tests (not in Shipping): the Cruise time limit in seconds of leg time instead of LegBackstopMultiplier x the AUTO leg. */
 	TAutoConsoleVariable<float> CVarShipNavCruiseLimitSeconds(TEXT("ttm.Nav.CruiseLimitSeconds"), 0.0f,
 		TEXT("Tests: the Cruise leg's time limit (s of leg time); 0 = LegBackstopMultiplier x the AUTO leg (4x). Not in Shipping."));
+#endif
 
 	/** The fuel burnt per second for the speed (percent/s; SpeedRatio = speed / AUTO speed, LegRate = the leg's per-second
 	 *  burn, LegFuelPercentOnAuto / its seconds). On the Cruise leg: LegRate x speed cubed (faster costs more per km). Off

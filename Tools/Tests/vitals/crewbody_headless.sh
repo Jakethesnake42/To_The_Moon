@@ -6,10 +6,12 @@
 # correction or a camera under the floor, a smooth lift, no big snap after a carry ends). Real time (t.MaxFPS 60). The editor must be CLOSED.
 #   LAGS="0 100 200"   client -PktLag (ms) runs, each with -PktLoss 2 (0 for the 0 ms run)
 #   OUT=<dir>          absolute log folder (default Saved/CrewBody)
+#   PRE="cmd,cmd,"     console commands run first on both processes, each with a trailing comma
 ROOT="C:/Users/Mulli/Projects/To_the_Moon"
 EXE="C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 OUT="${OUT:-$ROOT/Saved/CrewBody}"
 LAGS="${LAGS:-0 100 200}"
+PRE="${PRE:-}"
 mkdir -p "$OUT"
 win() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 rc=0
@@ -18,12 +20,12 @@ for lag in $LAGS; do
   slog="$OUT/server_${lag}.log"; clog="$OUT/client_${lag}.log"
   rm -f "$slog" "$clog"
   timeout 300 "$EXE" "$ROOT/ToTheMoon.uproject" "/Game/Maps/Test/Lvl_CargoRun?listen" -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
-    -log -abslog="$(win "$slog")" -ExecCmds="t.MaxFPS 60,ttm.CrewBodyTest server quit" >/dev/null 2>&1 &
+    -log -abslog="$(win "$slog")" -ExecCmds="t.MaxFPS 60,${PRE}ttm.CrewBodyTest server quit" >/dev/null 2>&1 &
   spid=$!
   sleep 20
   timeout 240 "$EXE" "$ROOT/ToTheMoon.uproject" 127.0.0.1 -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
     -PktLag=$lag -PktLoss=$loss -log -abslog="$(win "$clog")" \
-    -ExecCmds="t.MaxFPS 60,ttm.CrewBodyTest client quit" >/dev/null 2>&1 &
+    -ExecCmds="t.MaxFPS 60,${PRE}ttm.CrewBodyTest client quit" >/dev/null 2>&1 &
   cpid=$!
   wait $spid 2>/dev/null
   kill $cpid 2>/dev/null; wait $cpid 2>/dev/null

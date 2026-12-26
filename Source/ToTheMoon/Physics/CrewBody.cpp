@@ -38,9 +38,16 @@
 #include "Engine/World.h"
 #include "CollisionQueryParams.h"
 #include "Serialization/Archive.h"
+#include "HAL/IConsoleManager.h"
 
 namespace TTMCrewBodyLocal
 {
+#if !UE_BUILD_SHIPPING
+	/** Test override of the fall kick's side angle (deg, -90..90); outside that range the movement component's own. */
+	TAutoConsoleVariable<float> CVarCrewBodyFallSideDeg(TEXT("ttm.CrewBody.FallSideDeg"), 1000.0f,
+		TEXT("Crew body: force the ragdoll fall kick's side angle (deg, -90..90) for tests; anything else uses the movement component's knob."));
+#endif
+
 	UToTheMoonCharacterMovementComponent* CrewBodyMoveOf(const ACharacter* Character)
 	{
 		return Character ? Cast<UToTheMoonCharacterMovementComponent>(Character->GetCharacterMovement()) : nullptr;
@@ -1491,7 +1498,11 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollFallKick()
 	// The same side for a body on every machine (its name), so each player sees it go down the same way
 	const FVector Up = -GetGravityDirection();
 	const uint32 Seed = GetTypeHash(CharacterOwner->GetFName());
-	const float SideDeg = (static_cast<float>(Seed % 1001u) / 500.0f - 1.0f) * RagdollFallSideMaxDeg;
+	float SideDeg = (static_cast<float>(Seed % 1001u) / 500.0f - 1.0f) * RagdollFallSideMaxDeg;
+#if !UE_BUILD_SHIPPING
+	const float ForcedSideDeg = TTMCrewBodyLocal::CVarCrewBodyFallSideDeg.GetValueOnGameThread();
+	SideDeg = FMath::Abs(ForcedSideDeg) <= 90.0f ? ForcedSideDeg : SideDeg;
+#endif
 	const FVector Forward = FVector::VectorPlaneProject(CharacterOwner->GetActorForwardVector(), Up).GetSafeNormal();
 	const FVector Dir = Forward.RotateAngleAxis(SideDeg, Up);
 	const FName PelvisBone = RagdollLeashBone;

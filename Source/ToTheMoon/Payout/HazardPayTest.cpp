@@ -26,6 +26,7 @@
 #include "Payout/PayoutTypes.h"
 #include "Company/CompanyComponent.h"
 #include "Company/CompanyTypes.h"
+#include "Company/TTMCompanySave.h"
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Hazards/AsteroidFieldTypes.h"
 #include "Flight/ShipNavComponent.h"
@@ -314,6 +315,13 @@ namespace TTMHazardPayTestLocal
 			case EHazardPayStep::Setup:
 				if (In > 1.0)
 				{
+					// The runs case deletes and remakes company 3: never on the real saves
+					if (bRuns && !UTTMCompanySave::IsUsingTestSaves())
+					{
+						Check(false, TEXT("refused: test saves are off (set ttm.Company.TestSaves 1 or run -unattended)"));
+						Finish(TEXT("real saves"));
+						return false;
+					}
 					Exec(W, TEXT("NavField template"));
 					Exec(W, TEXT("NavFieldGod on"));
 					Exec(W, TEXT("ttm.Field.Gentle auto"));
