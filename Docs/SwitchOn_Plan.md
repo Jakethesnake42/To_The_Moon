@@ -1,6 +1,6 @@
 # Switch-On Plan: turn on what is built, and let the crew pick the run (stages S1-S3)
 
-**Status (25 Dec 2026): spec only, nothing built.** Owner: game-designer. Comes **straight after R3 and before the
+**Status (25 Dec 2026): S1 and S2 being built.** Owner: game-designer. Comes **straight after R3 and before the
 pillbox (P1-P3)** in milestone 5 (`Docs/Roadmap.md`). Every call is **[Claude, 25 Dec 2026]** unless marked; Jake is
 away, so change any. Numbers are PLACEHOLDERS for economy-designer unless they quote the built game.
 
@@ -173,7 +173,7 @@ A waist-high 1960s console on the Gate 3 deck, beside the OPEN THE GATE lever.
 - **Three chunky piano-key buttons**, like an old radio's presets: **FREIGHT**, **PASSENGERS** and **COMBO**. One key is
   always down.
 - **Above each key, a flip card** shows the contract:
-  - its name (from the template: "Gibby Freight 001", "Gibby Scenic Shuttle 001", "Depot Combo 001");
+  - its name (from the template: "Gibby Freight 001", "Depot Shuttle 001", "Depot Combo 001");
   - what's aboard ("4 crates: 1 fragile, 1 heavy" / "4 passengers and their bags" / "3 crates and 4 passengers");
   - the pay;
   - crew advice;
@@ -196,7 +196,7 @@ A waist-high 1960s console on the Gate 3 deck, beside the OPEN THE GATE lever.
 
 | | FREIGHT | PASSENGERS | COMBO |
 | --- | --- | --- | --- |
-| Pay line | "Pays up to 2,500" (the best possible gross from the template and CSV) | the same idea, fares included | the same, at the Combo Saver rate |
+| Pay line | "Pays up to 3,100" (the best possible gross from the template and CSV) | the same idea, fares included | the same, at the Combo Saver rate |
 | Crew advice | "Any crew. Easiest solo." | "Best with 2+: someone flies, someone serves." | "Best with 3-4: the biggest job Gibby has." |
 | What's aboard | crates, with Fragile and Heavy named | passengers and bags | both |
 | Field | "ASTEROID AREA" when this run has one (none on a maiden run, "LIGHT" on the light field) | same | same |
