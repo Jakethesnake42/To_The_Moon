@@ -15,6 +15,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include "HAL/IConsoleManager.h"
 #include "Vitals/CrewVitalsComponent.h"
 
 namespace TTMShipNavLocal
@@ -33,6 +34,10 @@ namespace TTMShipNavLocal
 
 	/** Without an AutoAdvanceSeconds on the Cruise entry the leg is drawn this long (s), but the director ends Cruise. */
 	constexpr float NavFallbackLegSeconds = 45.0f;
+
+	/** Tests (not in Shipping): the Cruise time limit in seconds of leg time instead of LegBackstopMultiplier x the AUTO leg. */
+	TAutoConsoleVariable<float> CVarShipNavCruiseLimitSeconds(TEXT("ttm.Nav.CruiseLimitSeconds"), 0.0f,
+		TEXT("Tests: the Cruise leg's time limit (s of leg time); 0 = LegBackstopMultiplier x the AUTO leg (4x). Not in Shipping."));
 
 	/** The fuel burnt per second for the speed (percent/s; SpeedRatio = speed / AUTO speed, LegRate = the leg's per-second
 	 *  burn, LegFuelPercentOnAuto / its seconds). On the Cruise leg: LegRate x speed cubed (faster costs more per km). Off
@@ -1318,7 +1323,14 @@ void UShipNavComponent::CheckLegEnd(double Now)
 	const double Elapsed = Now - LegInfo.LegStartServerTime;
 	const bool bRailDone = Sim.bOnSchedule && Elapsed >= LegInfo.LegSeconds;
 	const bool bReached = Sim.Distance >= LegEnd || bRailDone;
-	const bool bBackstop = Elapsed >= LegInfo.LegSeconds * ActiveTuning.LegBackstopMultiplier;
+	double LimitSeconds = LegInfo.LegSeconds * ActiveTuning.LegBackstopMultiplier;
+#if !UE_BUILD_SHIPPING
+	if (const float LimitOverride = TTMShipNavLocal::CVarShipNavCruiseLimitSeconds.GetValueOnGameThread(); LimitOverride > 0.0f)
+	{
+		LimitSeconds = LimitOverride;	// tests: the time limit without a 6-minute crawl
+	}
+#endif
+	const bool bBackstop = Elapsed >= LimitSeconds;
 	if (!bReached && !bBackstop)
 	{
 		return;
@@ -1340,6 +1352,13 @@ void UShipNavComponent::CheckLegEnd(double Now)
 	{
 		UE_LOG(LogShipNav, Warning, TEXT("[Nav] Backstop: Cruise has run %.0f s (%.1fx the AUTO leg) at %.0f of %.0f m; arriving anyway."),
 			Elapsed, ActiveTuning.LegBackstopMultiplier, Sim.Distance - LegInfo.LegStartDistance, LegInfo.LegLength);
+
+		// Switch-On S1: the time limit passes the asteroid field (a crawling crew may still be in it), then the hook
+		if (UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this))
+		{
+			Field->PassFieldAtCruiseLimit(TEXT("the Cruise time limit"));
+		}
+		OnCruiseTimeLimit.Broadcast();
 	}
 	Sim.bOnSchedule = false;
 

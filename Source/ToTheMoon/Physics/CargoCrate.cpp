@@ -13,6 +13,8 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Net/UnrealNetwork.h"
 #include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/GameStateBase.h"
 #include "HAL/IConsoleManager.h"
@@ -144,6 +146,8 @@ ACargoCrate::ACargoCrate()
 	PrimaryActorTick.bStartWithTickEnabled = false;	// server only, see BeginPlay
 	PrimaryActorTick.TickInterval = 0.1f;			// safety clamps only
 
+	BumpSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/Audio/SFX/SFX_CrateBump.SFX_CrateBump")));
+
 	CrateMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CrateMesh"));
 	RootComponent = CrateMesh;
 	CrateMesh->SetCollisionProfileName(UCollisionProfile::PhysicsActor_ProfileName);
@@ -258,6 +262,12 @@ bool ACargoCrate::CanStrapInPose(const FVector& HoldAxis, FText& OutReason) cons
 void ACargoCrate::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// The bump sound is loaded up front (never from disk mid-knock); a dedicated server plays nothing
+	if (GetNetMode() != NM_DedicatedServer && !BumpSound.IsNull())
+	{
+		LoadedBumpSound = BumpSound.LoadSynchronous();
+	}
 
 	ApplyPhysicsSettings();
 	ApplyCenterOfMass();
@@ -568,8 +578,78 @@ void ACargoCrate::DispatchPhysicsCollisionHit(const FRigidBodyCollisionInfo& MyI
 		{
 			EvaluateSetDownLanding(OtherInfo, RigidCollisionData);
 		}
+		EvaluateBump(OtherInfo, RigidCollisionData);
 	}
 	Super::DispatchPhysicsCollisionHit(MyInfo, OtherInfo, RigidCollisionData);
+}
+
+void ACargoCrate::EvaluateBump(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData)
+{
+	const UWorld* World = GetWorld();
+	const AActor* OtherActor = OtherInfo.Actor.Get();
+	// Pawns (a walk into it, the holder's capsule) are not a knock; without this frame's start-of-step velocity there is
+	// nothing reliable to measure (the post-step one is already the bounce)
+	if (!World || !CrateMesh || !CrateMesh->IsSimulatingPhysics() || SecuredState.bSecured || (OtherActor && OtherActor->IsA<APawn>())
+		|| PreStepFrame != GFrameCounter || RigidCollisionData.ContactInfos.Num() == 0)
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	// The rate limit; a teleport's or a grab's settle (MissionStart puts every crate down at once); a dent this step plays
+	// its own sound
+	if (Now - LastBumpTime < 1.0 / FMath::Max(BumpMaxPerSecond, 0.5f) || Now < HardImpactIgnoreUntil || Now - LastHardImpactTime < 0.1)
+	{
+		return;
+	}
+	const UPrimitiveComponent* OtherComp = OtherInfo.Component.Get();
+	const FVector Theirs = (OtherComp && OtherComp->IsSimulatingPhysics()) ? OtherComp->GetPhysicsLinearVelocity() : FVector::ZeroVector;
+	const FVector MyCentre = CrateMesh->GetCenterOfMass();
+	float Closing = 0.f;
+	for (const FRigidBodyContactInfo& Contact : RigidCollisionData.ContactInfos)
+	{
+		if (Contact.bContactProbe)
+		{
+			continue;
+		}
+		FVector Normal = Contact.ContactNormal.GetSafeNormal();
+		if (Normal.IsNearlyZero())
+		{
+			continue;
+		}
+		if (FVector::DotProduct(MyCentre - Contact.ContactPosition, Normal) < 0.f)
+		{
+			Normal = -Normal;
+		}
+		const FVector MyPoint = PreStepLinearVelocity + FVector::CrossProduct(PreStepAngularVelocityRad, Contact.ContactPosition - MyCentre);
+		Closing = FMath::Max(Closing, static_cast<float>(-FVector::DotProduct(MyPoint - Theirs, Normal)));
+	}
+	if (Closing < BumpMinSpeedCmS)
+	{
+		return;
+	}
+	// Under the dent threshold only (a dent has its own sound); full volume at BumpFullSpeedCmS or the threshold
+	const float Threshold = ActiveHardImpactThresholdCmS;
+	if (Threshold > 0.f && Closing >= Threshold)
+	{
+		return;
+	}
+	const float Full = FMath::Max(Threshold > 0.f ? FMath::Min(BumpFullSpeedCmS, Threshold) : BumpFullSpeedCmS, BumpMinSpeedCmS + 1.f);
+	const float Alpha = FMath::Clamp((Closing - BumpMinSpeedCmS) / (Full - BumpMinSpeedCmS), 0.f, 1.f);
+	const float Volume = FMath::Lerp(BumpMinVolume, 1.f, Alpha);
+	LastBumpTime = Now;
+	++BumpCount;
+	UE_LOG(LogCargoPhysics, Verbose, TEXT("[Crate] %s bump %.0f cm/s against %s: volume %.2f."), *GetName(), Closing, *GetNameSafe(OtherActor), Volume);
+	MulticastCrateBump(static_cast<uint8>(FMath::RoundToInt(Volume * 255.f)));
+}
+
+void ACargoCrate::MulticastCrateBump_Implementation(uint8 Volume255)
+{
+	if (GetNetMode() == NM_DedicatedServer || !LoadedBumpSound || IsHidden())
+	{
+		return;
+	}
+	const FVector Where = CrateMesh ? CrateMesh->Bounds.Origin : GetActorLocation();
+	UGameplayStatics::PlaySoundAtLocation(this, LoadedBumpSound, Where, static_cast<float>(Volume255) / 255.f);
 }
 
 void ACargoCrate::EvaluatePassengerKnock(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData)

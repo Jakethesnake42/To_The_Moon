@@ -30,7 +30,7 @@
 //              least TaxiTestCheckMinFuel at the Cruise leg's start
 //   drycruise  MissionStart Cargo, LaunchNow, NavFuel 0 as the Cruise leg starts: she coasts at the minimum speed, the leg
 //              must end on its distance (not the backstop), then the depot's tug must tow her in the approach (TUG HAS
-//              CONTROL), back her in and latch, with one "Towed in: out of fuel" line under Consequences
+//              CONTROL), back her in and latch, with one "Towed in: out of fuel" line under Accidents and recovery
 //   drytow     the same, the tank emptied as the docking approach starts
 //   stray      the pilot drives straight on past the taxiway turn, swings right and away until 65+ m off the line, lets
 //              go (the stray hold must stop her), then AUTO: it must turn round, rejoin the line ahead of where she got
@@ -1138,7 +1138,8 @@ namespace TaxiTestLocal
 			{
 				for (const FMissionFeeEntry& Fee : Director->GetFeeLedger())
 				{
-					if (Fee.Reason.ToString() == TEXT("Towed in: out of fuel") && Fee.Category == EMissionFeeCategory::Consequences)
+					// V4 (bcba075) moved the tow line to Accidents and recovery, with the other tug lines
+					if (Fee.Reason.ToString() == TEXT("Towed in: out of fuel") && Fee.Category == EMissionFeeCategory::AirlockRecovery)
 					{
 						++TowLines;
 						TowFee += Fee.Amount;

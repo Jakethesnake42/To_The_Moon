@@ -11,6 +11,7 @@ class UGrabbableComponent;
 class APawn;
 class UPhysicalMaterial;
 class ACargoCrate;
+class USoundBase;
 enum class EGrabReleaseReason : uint8;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCargoSecuredChanged, ACargoCrate*, Crate, bool, bSecured);
@@ -271,6 +272,31 @@ public:
 	UStaticMeshComponent* GetCrateMesh() const { return CrateMesh; }
 	UGrabbableComponent* GetGrabbable() const { return Grabbable; }
 
+	// ---- The bump sound (Switch-On S2): a knock under the dent threshold, on every machine ----
+
+	/** SFX_CrateBump: the light knock of a hit that does not dent (missing: silent). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Sound")
+	TSoftObjectPtr<USoundBase> BumpSound;
+
+	/** A knock closing slower than this (cm/s) makes no sound (resting, rocking, sliding contact). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|Sound", meta=(ClampMin="0"))
+	float BumpMinSpeedCmS = 60.f;
+
+	/** At this closing speed (cm/s), or the dent threshold if that is lower, the bump plays at full volume. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|Sound", meta=(ClampMin="1"))
+	float BumpFullSpeedCmS = 350.f;
+
+	/** The volume of the softest bump (at BumpMinSpeedCmS). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|Sound", meta=(ClampMin="0", ClampMax="1"))
+	float BumpMinVolume = 0.2f;
+
+	/** At most this many bumps a second from one crate. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Crate|Sound", meta=(ClampMin="0.5", ClampMax="20"))
+	float BumpMaxPerSecond = 4.f;
+
+	/** Server (tests): bumps sent so far by this crate. */
+	int32 GetBumpCount() const { return BumpCount; }
+
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void FellOutOfWorld(const UDamageType& DamageType) override;
@@ -496,6 +522,19 @@ private:
 	/** Server: hard impacts are ignored until this world time (teleport, grab) and after the last one (cooldown). */
 	double HardImpactIgnoreUntil = -1.0;
 	double LastHardImpactTime = -1000.0;
+
+	/** Server: a knock under the dent threshold: the bump sound on every machine (rate-limited). */
+	void EvaluateBump(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData);
+
+	/** Every machine (cosmetic): one bump at Volume / 255. */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastCrateBump(uint8 Volume255);
+
+	double LastBumpTime = -1000.0;
+	int32 BumpCount = 0;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> LoadedBumpSound;
 
 	/** Server: the body's velocity at the start of this frame's physics step (game thread, TG_PrePhysics): the speed a
 	 *  contact in this step closes at. The post-step velocity is already the bounce. */

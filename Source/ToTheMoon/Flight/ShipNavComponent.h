@@ -26,6 +26,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipDockContactSignature, const FSh
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FShipDockEventSignature);
 DECLARE_MULTICAST_DELEGATE(FShipDockAutoReadyNative);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipEngineCoughSignature, bool, bLong);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FShipNavCruiseTimeLimitSignature);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FShipEngineCatchSignature);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipThrusterBackOnlineSignature, bool, bLeft);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FShipFlyDamageChangedSignature);
@@ -632,6 +633,13 @@ public:
 	/** Fires on every machine at a lane wall bump (clients up to a snapshot late; the speed is 0 there). */
 	UPROPERTY(BlueprintAssignable, Category = "Flight")
 	FShipNavLaneWallBumpSignature OnLaneWallBump;
+
+	/** Server only (Switch-On S1): the Cruise leg's time limit (LegBackstopMultiplier x the AUTO leg) ended it before the
+	 *  ship reached the leg's end. Fires after the asteroid field is passed (UAsteroidFieldComponent::PassFieldAtCruiseLimit)
+	 *  and before Cruise advances to the next phase. Bind it to close what the Cruise leg's distance end would close
+	 *  (gameplay-coder: the rear-door blowout window). */
+	UPROPERTY(BlueprintAssignable, Category = "Flight")
+	FShipNavCruiseTimeLimitSignature OnCruiseTimeLimit;
 
 	// ---- HUD and debug ----
 
