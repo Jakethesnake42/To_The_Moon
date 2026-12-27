@@ -1,6 +1,6 @@
 # Switch-On Plan: turn on what is built, and let the crew pick the run (stages S1-S3)
 
-**Status (25 Dec 2026): S1 and S2 built (claude/switchon-s1, cdba186), needs playtest; 4.2 (popped tie-down in the passenger level) not set yet. S3 built in C++ (0e20122), not run; templates not filled, console and C-02 not placed.** Owner: game-designer. Comes **straight after R3 and before the
+**Status (25 Dec 2026): S1 and S2 built (claude/switchon-s1, cdba186), needs playtest; 4.2 (popped tie-down in the passenger level) set with S3. S3 built and placed (0e20122, e9715b6), headless test passed, needs playtest.** Owner: game-designer. Comes **straight after R3 and before the
 pillbox (P1-P3)** in milestone 5 (`Docs/Roadmap.md`). Every call is **[Claude, 25 Dec 2026]** unless marked; Jake is
 away, so change any. Numbers are PLACEHOLDERS for economy-designer unless they quote the built game.
 
@@ -384,7 +384,7 @@ Try to break it:
 
 ### S3 playtest checklist (reviewer-qa, 27 Dec 2026)
 
-Before playing: fill the templates, place the console (fix and check the script first), run `dispatch_headless.sh`.
+Templates filled, console and C-02 placed, `dispatch_headless.sh` passed (27 Dec, e9715b6).
 
 Solo:
 - [ ] Fresh company: the session starts on FREIGHT; PASSENGERS and COMBO buzz and say what opens them.
@@ -394,6 +394,7 @@ Solo:
 - [ ] Order from the Wish Book, change run, open the gate: the order arrives and the bank is charged once.
 - [ ] A passenger run chosen at the console boards one roster; its launch, checklist and payout are that run's.
 - [ ] The console stands flat, clear of the lever, the rail and the departure board.
+- [ ] A hold hit on a run in `Lvl_PassengerRun` pops a tie-down; weld it back.
 
 2 players:
 - [ ] The client presses: bell and "would like" on both screens, nothing moves. Spam it: one notice per 5 s.
@@ -410,6 +411,28 @@ Try to break it:
 - [ ] Change run while wearing a suit, holding a welder, pushing the cart or holding the fuel nozzle: everything goes home cleanly.
 - [ ] Client disconnects just after ringing; host presses a key while the client is still loading in.
 - [ ] Packaged build: cards, tape, lamps and the three sounds present.
+
+### Knocked-out bodies playtest checklist (reviewer-qa, 27 Dec 2026)
+
+`Blackout`, `Kill`, `Revive` on a named player. Watch the body on the faller's screen, the host's and a third player's.
+
+Solo:
+- [ ] Black out standing, sprinting, crouching and jumping: the body ends on its back or side, not kneeling or on its face, and stops twitching within a few seconds.
+- [ ] Black out against a wall, on a seat, across a crate and on luggage: no endless shaking; it comes to rest.
+- [ ] Set a carried body down, and toss it: note if it stays face down (the roll only runs for the first 4 s of a ragdoll).
+
+3 players (host, A who blacks out, B who watches), then again with `Net PktLag=200`, `Net PktLoss=2` on A, then on B:
+- [ ] A sprints and blacks out: on all three screens the body goes down where A stopped, within half a second, without sitting up, sliding or being dragged.
+- [ ] A crouching when it hits: the same.
+- [ ] B joins after A is already down: the body is lying, in the right place (note if it visibly falls again).
+- [ ] Two or three down at once in the hold: no frame drop, all come to rest.
+
+Try to break it:
+- [ ] In the first half second: pick the body up, revive it, kill it, open the airlock around it.
+- [ ] Revive and black out again at once: the second fall looks like the first.
+- [ ] A disconnects while limp, and in the first half second of going limp.
+- [ ] Black out on the moving ship, in a jolt, and outside: nothing stretches or flies off.
+- [ ] After a respawn with lag, A walks off at once: no snap back.
 
 ## 9. Playtest checklist (Jake's crew, after S3)
 
