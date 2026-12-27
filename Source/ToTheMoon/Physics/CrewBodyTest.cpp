@@ -22,6 +22,10 @@
 //   nocontrol the body's controller unpossesses it: limp, it falls, it can be carried and set down
 //   repossess V3's MissionStart: the body is reset (limp off, moved to a fresh spot) and its controller possesses it again
 //             in the same frame; the owner then walks (holding W) with no burst of corrections (client check)
+//   cycle     a fast unpossess and re-possess of the walking body, with the owner's old moves in flight: once in the same
+//             frame, once CrewBodyTestCycleGapSeconds apart. The server must run the owner's new moves (its body walks), not
+//             take an old move's stamp for the new possession (ServerAckPossessionFromMove). "cycle" on both processes runs
+//             only this, with the owner's stamps first pushed CrewBodyTestCycleStampOffsetSeconds on (an old possession)
 //   ring      V4: the body floats outside the rear door, catches the life ring, goes limp and is unpossessed (death on the
 //             ring, then spectating): the ring keeps holding it, and the reel brings it back inside (LifeRing's crew test
 //             was IsPlayerControlled, which let go of every unpossessed body)
@@ -63,8 +67,21 @@ namespace CrewBodyTestLocal
 	enum class ECrewBodyTestStep : uint8
 	{
 		WaitClient, Place, Limp, CarryStart, CarryWalk, SetDownStart, SetDown, TossStart, Toss, Waking, WoozyHalf, WoozyFull,
-		CeilingLie, CeilingWake, CeilingLimp, CeilingDone, NoControl, NoControlCarry, Repossess, RingCatch, RingDead, RingReel, Finish
+		CeilingLie, CeilingWake, CeilingLimp, CeilingDone, NoControl, NoControlCarry, Repossess, CycleWalk, CycleGap, CycleCheck,
+		RingStart, RingCatch, RingDead, RingReel, Finish
 	};
+
+	/** The fast re-possess (cycle): the owner walks at this woozy factor (slow, so it stays in the hold), is re-possessed
+	 *  CrewBodyTestCycleWalkSeconds after it was placed (the second time with a gap of CrewBodyTestCycleGapSeconds between the
+	 *  unpossess and the possess), and the server's body must walk more than CrewBodyTestCycleMinCm between
+	 *  CrewBodyTestCycleFromSeconds and CrewBodyTestCycleToSeconds after it. The owner's stamps start this far on (cycle). */
+	constexpr float CrewBodyTestCycleWoozy = 0.35f;
+	constexpr double CrewBodyTestCycleWalkSeconds = 1.0;
+	constexpr double CrewBodyTestCycleGapSeconds = 0.1;
+	constexpr double CrewBodyTestCycleFromSeconds = 0.8;
+	constexpr double CrewBodyTestCycleToSeconds = 1.8;
+	constexpr float CrewBodyTestCycleMinCm = 100.0f;
+	constexpr float CrewBodyTestCycleStampOffsetSeconds = 60.0f;
 
 	/** The body may drift this far (cm) while limp with its owner holding W (after a half second for the news to arrive). */
 	constexpr float CrewBodyTestLimpDriftCm = 25.0f;
@@ -111,7 +128,8 @@ namespace CrewBodyTestLocal
 	class FCrewBodyTestRun
 	{
 	public:
-		FCrewBodyTestRun(UWorld* InWorld, bool bInServer, bool bInQuit) : World(InWorld), bServer(bInServer), bQuit(bInQuit)
+		FCrewBodyTestRun(UWorld* InWorld, bool bInServer, bool bInQuit, bool bInCycleOnly)
+			: World(InWorld), bServer(bInServer), bQuit(bInQuit), bCycleOnly(bInCycleOnly)
 		{
 			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FCrewBodyTestRun::Tick));
 			if (!bServer)
@@ -139,6 +157,7 @@ namespace CrewBodyTestLocal
 		TWeakObjectPtr<UWorld> World;
 		bool bServer = true;
 		bool bQuit = false;
+		bool bCycleOnly = false;
 		FTSTicker::FDelegateHandle Handle;
 		FDelegateHandle PostTickHandle;
 
@@ -232,6 +251,11 @@ namespace CrewBodyTestLocal
 		// The low ceiling (server)
 		TWeakObjectPtr<AStaticMeshActor> Ceiling;
 		bool bCeilingCrouched = false;
+		// The fast re-possess: which one (0 same frame, 1 with a gap), and where the body was at its window's start
+		int32 CycleIndex = 0;
+		FVector CycleMark = FVector::ZeroVector;
+		bool bClientStampOffsetDone = false;
+		double ClientFirstPawnAt = -1.0;
 
 		bool Once(uint32 Bit)
 		{
@@ -601,6 +625,20 @@ namespace CrewBodyTestLocal
 					UE_LOG(LogCargoPhysics, Display, TEXT("CREWWATCH repossessed at %s"), *Mine->GetActorLocation().ToCompactString());
 				}
 				bClientHadPawn |= Mine != nullptr;
+				ClientFirstPawnAt = (Mine && ClientFirstPawnAt < 0.0) ? Now : ClientFirstPawnAt;
+				if (bCycleOnly && !bClientStampOffsetDone && Mine && Now - ClientFirstPawnAt > 1.0)
+				{
+					// cycle: the owner's stamps as if it had owned its body for a minute already (after its first possession's
+					// ClientRestart, which starts them at 0)
+					UToTheMoonCharacterMovementComponent* Move = MoveOf(Mine);
+					if (FNetworkPredictionData_Client_Character* StampData = Move ? Move->GetPredictionData_Client_Character() : nullptr)
+					{
+						StampData->CurrentTimeStamp += CrewBodyTestCycleStampOffsetSeconds;
+						bClientStampOffsetDone = true;
+						UE_LOG(LogCargoPhysics, Display, TEXT("CREWWATCH test: the owner's move stamps pushed %.0f s on (now %.3f)"),
+							CrewBodyTestCycleStampOffsetSeconds, StampData->CurrentTimeStamp);
+					}
+				}
 				if (Mine && ClientRepossessAt >= 0.0 && Now - ClientRepossessAt > CrewBodyTestRepossessSeconds)
 				{
 					UToTheMoonCharacterMovementComponent* Move = MoveOf(Mine);
@@ -684,7 +722,8 @@ namespace CrewBodyTestLocal
 					});
 					UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST setup: door %s out %s; body %s, host %s"), *DoorCentre.ToCompactString(),
 						*DoorOut.ToCompactString(), *GetNameSafe(Body.Get()), *GetNameSafe(H));
-					Next(ECrewBodyTestStep::Place, Now);
+					StandHalfHeight = HalfHeightOf(Body.Get());
+					Next(bCycleOnly ? ECrewBodyTestStep::CycleWalk : ECrewBodyTestStep::Place, Now);
 				}
 				else if (In > 90.0)
 				{
@@ -1124,6 +1163,79 @@ namespace CrewBodyTestLocal
 				if (In > CrewBodyTestRepossessSeconds + 1.0)
 				{
 					Results.Add(FString::Printf(TEXT("repossess walked to %.0fcm/s"), FlatSpeed(B)));
+					CycleIndex = 0;
+					Next(ECrewBodyTestStep::CycleWalk, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::CycleWalk:
+				if (Once(1))
+				{
+					// The owner walks (holding W) toward the door from deep in the hold, slowed so it stays inside
+					TTMCrewBody::SetWoozyFactor(B, CrewBodyTestCycleWoozy);
+					Place(*H, HostSpot + FVector::CrossProduct(FVector::UpVector, In2D) * 150.0f + FVector(0.0f, 0.0f, StandHalfHeight - HalfHeightOf(H)), In2D);
+					Place(*B, DoorCentre - DoorOut * 700.0f, DoorOut);
+				}
+				if (In > CrewBodyTestCycleWalkSeconds)
+				{
+					// ServerBeginSpectatingNow then a revive (ServerRepossessBody), or BodyUnpossess twice: the owner's moves
+					// from before the unpossess are still on their way
+					APlayerController* PC = BodyPC.Get();
+					const FNetworkPredictionData_Server_Character* StampData = BM->HasPredictionData_Server() ? BM->GetPredictionData_Server_Character() : nullptr;
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST fast re-possess %d: unpossess%s (server stamp %.3f)"), CycleIndex,
+						CycleIndex == 0 ? TEXT(" and possess in one frame") : TEXT(", the possess follows"), StampData ? StampData->CurrentClientTimeStamp : -1.0f);
+					if (PC)
+					{
+						PC->UnPossess();
+						if (CycleIndex == 0)
+						{
+							PC->Possess(B);
+						}
+					}
+					Next(CycleIndex == 0 ? ECrewBodyTestStep::CycleCheck : ECrewBodyTestStep::CycleGap, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::CycleGap:
+				if (In > CrewBodyTestCycleGapSeconds)
+				{
+					if (APlayerController* PC = BodyPC.Get())
+					{
+						PC->Possess(B);
+					}
+					Next(ECrewBodyTestStep::CycleCheck, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::CycleCheck:
+				if (In > CrewBodyTestCycleFromSeconds && Once(1))
+				{
+					CycleMark = B->GetActorLocation();
+				}
+				if (In > CrewBodyTestCycleToSeconds)
+				{
+					const float Moved = static_cast<float>(FVector::Dist2D(CycleMark, B->GetActorLocation()));
+					const FNetworkPredictionData_Server_Character* StampData = BM->HasPredictionData_Server() ? BM->GetPredictionData_Server_Character() : nullptr;
+					Check(B->GetController() == BodyPC.Get() && BodyPC.IsValid() && Moved > CrewBodyTestCycleMinCm,
+						FString::Printf(TEXT("fast re-possess %d (%s): the server's body walked %.0f cm from +%.1f to +%.1f s after it (want > %.0f: the owner's new moves run); server stamp %.3f"),
+							CycleIndex, CycleIndex == 0 ? TEXT("one frame") : TEXT("0.1 s apart"), Moved, CrewBodyTestCycleFromSeconds, CrewBodyTestCycleToSeconds,
+							CrewBodyTestCycleMinCm, StampData ? StampData->CurrentClientTimeStamp : -1.0f));
+					Results.Add(FString::Printf(TEXT("cycle%d walked %.0fcm"), CycleIndex, Moved));
+					++CycleIndex;
+					if (CycleIndex < 2)
+					{
+						Next(ECrewBodyTestStep::CycleWalk, Now);
+					}
+					else
+					{
+						TTMCrewBody::SetWoozyFactor(B, 1.0f);
+						Next(bCycleOnly ? ECrewBodyTestStep::Finish : ECrewBodyTestStep::RingStart, Now);
+					}
+				}
+				break;
+
+			case ECrewBodyTestStep::RingStart:
+				{
 					// V4 ring: the body floats outside the rear door (as the CrewEject debug command puts it there), the host
 					// waits inside, and the ring is launched at the body
 					for (TActorIterator<ALifeRingReel> It(W); It; ++It)
@@ -1238,20 +1350,22 @@ namespace CrewBodyTestLocal
 	{
 		bool bQuit = false;
 		bool bServer = true;
+		bool bCycleOnly = false;
 		for (const FString& Arg : Args)
 		{
 			bQuit |= Arg.Equals(TEXT("quit"), ESearchCase::IgnoreCase);
 			bServer &= !Arg.Equals(TEXT("client"), ESearchCase::IgnoreCase);
+			bCycleOnly |= Arg.Equals(TEXT("cycle"), ESearchCase::IgnoreCase);
 		}
 		if (World)
 		{
-			FCrewBodyTestRun::Active() = MakeUnique<FCrewBodyTestRun>(World, bServer, bQuit);
+			FCrewBodyTestRun::Active() = MakeUnique<FCrewBodyTestRun>(World, bServer, bQuit, bCycleOnly);
 		}
 	}
 
 	static FAutoConsoleCommandWithWorldAndArgs GCrewBodyTestCommand(
 		TEXT("ttm.CrewBodyTest"),
-		TEXT("V2 headless limp body and carry test: ttm.CrewBodyTest server|client [quit]. Logs CREWTEST / CREWWATCH lines."),
+		TEXT("V2 headless limp body and carry test: ttm.CrewBodyTest server|client [cycle] [quit] (cycle: only the fast re-possess). Logs CREWTEST / CREWWATCH lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CrewBodyTestCommand));
 
 	// =================================================================================================================

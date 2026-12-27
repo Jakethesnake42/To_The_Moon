@@ -8,11 +8,15 @@
 #                      logs (server_100.log, server_100_2.log, ...)
 #   OUT=<dir>          absolute log folder (default Saved/CrewBody)
 #   PRE="cmd,cmd,"     console commands run first on both processes, each with a trailing comma
+#   MODE=cycle         only the fast unpossess and re-possess with an old stamp (ttm.CrewBodyTest ... cycle); logs
+#                      cycle_server_<lag>.log / cycle_client_<lag>.log
 ROOT="C:/Users/Mulli/Projects/To_the_Moon"
 EXE="C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 OUT="${OUT:-$ROOT/Saved/CrewBody}"
 LAGS="${LAGS:-0 100 200}"
 PRE="${PRE:-}"
+MODE="${MODE:-}"
+ARG=""; PFX=""; [ "$MODE" = "cycle" ] && { ARG="cycle "; PFX="cycle_"; }
 mkdir -p "$OUT"
 win() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 rc=0
@@ -21,15 +25,15 @@ for lag in $LAGS; do
   loss=2; [ "$lag" = "0" ] && loss=0
   n=$(echo $seen | tr ' ' '\n' | grep -cx "$lag"); seen="$seen$lag "
   tag="$lag"; [ "$n" -gt 0 ] && tag="${lag}_$((n + 1))"
-  slog="$OUT/server_${tag}.log"; clog="$OUT/client_${tag}.log"
+  slog="$OUT/${PFX}server_${tag}.log"; clog="$OUT/${PFX}client_${tag}.log"
   rm -f "$slog" "$clog"
   timeout 300 "$EXE" "$ROOT/ToTheMoon.uproject" "/Game/Maps/Test/Lvl_CargoRun?listen" -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
-    -log -abslog="$(win "$slog")" -ExecCmds="t.MaxFPS 60,${PRE}ttm.CrewBodyTest server quit" >/dev/null 2>&1 &
+    -log -abslog="$(win "$slog")" -ExecCmds="t.MaxFPS 60,${PRE}ttm.CrewBodyTest server ${ARG}quit" >/dev/null 2>&1 &
   spid=$!
   sleep 20
   timeout 240 "$EXE" "$ROOT/ToTheMoon.uproject" 127.0.0.1 -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
     -PktLag=$lag -PktLoss=$loss -log -abslog="$(win "$clog")" \
-    -ExecCmds="t.MaxFPS 60,${PRE}ttm.CrewBodyTest client quit" >/dev/null 2>&1 &
+    -ExecCmds="t.MaxFPS 60,${PRE}ttm.CrewBodyTest client ${ARG}quit" >/dev/null 2>&1 &
   cpid=$!
   wait $spid 2>/dev/null
   kill $cpid 2>/dev/null; wait $cpid 2>/dev/null
@@ -38,11 +42,15 @@ for lag in $LAGS; do
   # The owner's own view (blackout, each carry and its end): CREWWATCH ok|FAIL lines from the client
   cfail=""
   grep -aq "CREWWATCH FAIL" "$clog" 2>/dev/null && cfail="client FAIL"
-  grep -aq "CREWWATCH ok blackout" "$clog" 2>/dev/null || cfail="${cfail:-client FAIL} (no blackout check line)"
-  grep -aq "CREWWATCH ok repossess" "$clog" 2>/dev/null || cfail="${cfail:-client FAIL} (no repossess check line)"
+  if [ "$MODE" != "cycle" ]; then
+    grep -aq "CREWWATCH ok blackout" "$clog" 2>/dev/null || cfail="${cfail:-client FAIL} (no blackout check line)"
+    grep -aq "CREWWATCH ok repossess" "$clog" 2>/dev/null || cfail="${cfail:-client FAIL} (no repossess check line)"
+  fi
   verdict="PASS"
   echo "$line" | grep -q "^PASS" || verdict="FAIL (server)"
-  grep -aq "CREWTEST ok ring: reeled" "$slog" 2>/dev/null || verdict="FAIL (no V4 ring reel check line)"
+  [ "$MODE" = "cycle" ] || grep -aq "CREWTEST ok ring: reeled" "$slog" 2>/dev/null || verdict="FAIL (no V4 ring reel check line)"
+  # The fast re-possess with the owner's old moves in flight: both checks must have run
+  grep -aq "CREWTEST \(ok\|FAIL\) fast re-possess 1" "$slog" 2>/dev/null || verdict="FAIL (no fast re-possess check line)"
   [ -n "$cfail" ] && verdict="FAIL (${cfail})"
   # The ragdoll's wait for the Limp move must end by the move, never by the cap (CrewBody.cpp), on either machine
   grep -aq "ragdoll on without the Limp move" "$slog" "$clog" 2>/dev/null && verdict="FAIL (a ragdoll wait ended by the cap)"

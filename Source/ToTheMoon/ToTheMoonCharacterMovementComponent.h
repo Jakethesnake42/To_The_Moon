@@ -63,8 +63,9 @@ public:
 	uint8 CrewWoozyQ = 255;
 	/** V2: how long the body had been limp when the move started (s; the blackout stop window), for replays. */
 	float CrewLimpSeconds = 0.f;
-	/** The owner had acknowledged this pawn (ClientRestart) when it made the move (see ServerAckPossessionFromMove). */
-	bool bPossessionAcked = false;
+	/** The owner's restart count for this pawn when it made the move (ClientRestart, 4 bits, wraps; see
+	 *  ServerAckPossessionFromMove): which possession the move belongs to. */
+	uint8 CrewRestartSerial = 0;
 
 	virtual void Clear() override;
 	virtual void SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
@@ -116,8 +117,8 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	 *  (ServerResolveClientCrewBody). */
 	uint8 CrewBits = 0;
 	uint8 CrewWoozyQ = 255;
-	/** The owner had acknowledged this pawn when it made the move (1 bit). */
-	bool bPossessionAcked = false;
+	/** The owner's restart count for this pawn when it made the move (4 bits). */
+	uint8 CrewRestartSerial = 0;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
 	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType) override;
@@ -842,6 +843,8 @@ public:
 	uint8 CrewMoveWoozyQ = 255;
 	/** The time this move has been limp (s, 0 when not limp): the blackout stop window. Part of the saved move. */
 	float CrewLimpMoveSeconds = 0.f;
+	/** Owner: ClientRestarts of this pawn here (4 bits, wraps), sent with each move (ServerAckPossessionFromMove). */
+	uint8 CrewClientRestartSerial = 0;
 	bool IsCrewMoveLocked() const;
 	float GetCrewMoveWoozy() const { return static_cast<float>(FMath::Max<uint8>(CrewMoveWoozyQ, 1)) / 255.f; }
 
@@ -964,6 +967,8 @@ public:
 	virtual bool HandlePendingLaunch() override;
 
 	virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	/** Server: follows the pawn's controller changes (OnCrewControllerChanged) for the possession ack from a move. */
+	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/** Server: a TeleportTo of a remote player blocks the trust until the client is back in sync. */
@@ -1560,12 +1565,26 @@ private:
 	 *  packet that had it and the first move was lost and the RPC resent). The engine takes those moves with no movement
 	 *  (NotifyServerReceivedClientData) and the late ack resets the server's prediction data, so the next move runs the
 	 *  whole time since the owner's restart in one step from rest: the owner saw 41 and 69 cm corrections walking off at
-	 *  100 ms. A move that says the owner had acked (FSavedMove_ToTheMoon::bPossessionAcked) acks it here, as the RPC
-	 *  would (AcknowledgedPawn, a fresh ResetPredictionData_Server), and the late RPC's own reset is then skipped once. */
-	void ServerAckPossessionFromMove(const FCharacterNetworkMoveData& MoveData);
+	 *  100 ms. Each move carries the owner's restart count (FSavedMove_ToTheMoon::CrewRestartSerial, bumped by every
+	 *  ClientRestart of this pawn on the owner, which also starts its move stamps at 0). The first move of this possession
+	 *  (a count newer than the owner's last before it) acks it here, as the RPC would (AcknowledgedPawn, a fresh
+	 *  ResetPredictionData_Server), and so does each later restart; the ack RPCs' own resets are then skipped. A move with
+	 *  an older count was made before the possession (in flight across a fast unpossess and re-possess): it is dropped,
+	 *  never run, so its stamp can't stand for the new possession's. Returns false for a dropped move. */
+	bool ServerAckPossessionFromMove(const FCharacterNetworkMoveData& MoveData);
+	/** Server: a controller change of the pawn (APawn::ReceiveControllerChangedDelegate, before APlayerController::OnPossess
+	 *  resets the prediction data): a new possession, so nothing of the old one's ack carries over. */
+	UFUNCTION()
+	void OnCrewControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
 	bool bCrewAckedFromMove = false;
-	double CrewAckedFromMoveAt = -1000.0;
 	bool bCrewOwnServerReset = false;
+	/** Server: the newest restart count from CrewSerialPC's moves, the newest before this possession (-1: none, a new
+	 *  owner), the one this possession was acked with (-1: not yet), and when the possession began (world s). */
+	TWeakObjectPtr<APlayerController> CrewSerialPC;
+	uint8 CrewSerialLast = 0;
+	int32 CrewSerialBase = -1;
+	int32 CrewSerialNow = -1;
+	double CrewPossessedAt = -1000.0;
 #if !UE_BUILD_SHIPPING
 	/** Test (ttm.CrewBody.TestLateAckSeconds): the server holds the owner's possession ack back this long after a control
 	 *  change, as a lost and resent RPC does. */
