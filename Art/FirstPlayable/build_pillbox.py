@@ -153,6 +153,14 @@ def _pb_bubble():
     a.socket('Lamp_Hot', mat=GB @ T(0, -0.10, 0.066))
     for sy in (-1, 1):                                  # lamp bezels
         a.add(lathe_wind([(0.022, 0.0), (0.022, 0.006), (0.018, 0.007)], 12), 'ChromeTrim', mat=GB @ T(0, sy * 0.10, 0.065), smooth_angle=50)
+    # P1 threat repeater (RewardLoop_Plan "Threats in the dome", Must): the cockpit's own SM_FlightDeck_ThreatBar, full
+    # size, stands on a slate bracket on the grip arm just past the grip box, facing the gunner (its face leans back
+    # 40 deg toward -X, as it faces the pilot in the cockpit). Socket ThreatRepeater = the bar's pivot (its front bottom
+    # edge centre), deck axes; the bar's own Lamp_Rock / Lamp_Collision / Arrow_* sockets then take the cockpit lenses
+    # 1:1. Clear of the Hi-Vis grips (bar X 44.5-50.5 here, grips end by X 43), under the gunsight's eye line. Set
+    # 2.5 cm to the gunner's right so the gunsight post falls in the gap between ROCK and COLLISION (bar u -2.5).
+    a.add(bm_box(0.06, 0.30, 0.03), 'PanelSlate', (0.475, -0.025, 0.185))
+    a.socket('ThreatRepeater', (0.445, -0.025, 0.20))
     # reflector gunsight on the eye line
     cord(a, [(0.40, 0, 0.25), (0.40, 0, 0.43)], 0.010, 'ChromeTrim', 6)
     SG = T(0.40, 0, PB_EYE.z) @ R(0, 90, 0)            # +Z toward the nose: the sight's axis
@@ -291,6 +299,10 @@ def pillbox_previews():
     PB['safe'] = inst('SM_Pillbox_Lamp_Safe_Off', Matrix.Identity(4))
     PB['hot'] = inst('SM_Pillbox_Lamp_Hot_Off', Matrix.Identity(4))
     PB['ladder'] = inst('SM_Pillbox_RopeLadder_Down', TFm @ T(0, 0, -0.28))
+    # the P1 threat repeater: the cockpit threat bar and its lenses (ROCK and LEFT lit) on the bubble's ThreatRepeater
+    PB['tbar'] = inst('SM_FlightDeck_ThreatBar', Matrix.Identity(4))
+    PB['tlens'] = [(sn, inst(f'SM_FlightDeck_{kind}_' + ('On' if sn in ('Lamp_Rock', 'Arrow_Left') else 'Off'),
+                             Matrix.Identity(4))) for sn, kind in TB_LENS]
     # the gunner stand-in: orange suit legs hanging into the cabin, Ink boots on the footrest (preview only)
     PB['legs'] = pv_mesh('pv_pb_legs', [(bm_box(0.42, 0.13, 0.14, 0.03, 1), 'ShuttleOrange', T(0.12, sy * 0.09, -0.27)) for sy in (-1, 1)]
                          + [(bm_box(0.13, 0.12, 0.52, 0.03, 1), 'ShuttleOrange', T(0.28, sy * 0.09, -0.58) @ R(0, -8, 0)) for sy in (-1, 1)]
@@ -328,6 +340,10 @@ def pb_pose(yaw, pitch, heat=0.3, hot=False, safe=False, bolts=None, rock=None):
     PB['safe'].matrix_world = BB @ sk('SM_Pillbox_Bubble', 'Lamp_Safe')
     PB['hot'].matrix_world = BB @ sk('SM_Pillbox_Bubble', 'Lamp_Hot')
     PB['legs'].matrix_world = BB
+    TB_ = BB @ sk('SM_Pillbox_Bubble', 'ThreatRepeater')
+    PB['tbar'].matrix_world = TB_
+    for sn, o in PB['tlens']:
+        o.matrix_world = TB_ @ sk('SM_FlightDeck_ThreatBar', sn)
     mz = PB['barrels'][0].matrix_world @ sk('SM_Pillbox_Barrel', 'Muzzle')
     d = mz.to_3x3() @ Vector((1, 0, 0))
     for o, dist in zip(PB['bolts'], bolts or []):
@@ -398,6 +414,13 @@ def pillbox_renders():
     LX = PB['LX']
     shot(tiles.append(f'_pb{len(tiles):02d}.png') or tiles[-1], tuple((LX @ T(-0.2, -3.2, 1.3)).translation),
          tuple((LX @ T(-0.2, 0, 0.75)).translation), 28)          # 6. parts: rolled ladder and cord, barrel, bolt, lamps
+    BB = pb_pose(0, 0, heat=0.3, safe=True)
+    eye = (BB @ sk('SM_Pillbox_Bubble', 'GunnerEye')).translation
+    tv(eye, (1, 0, -0.75), 70.0)                                  # 7. P1: the gunner looks down: grip box, SAFE, repeater
+    PB['ladder'].data = ASSETS['SM_Pillbox_RopeLadder_Rolled'].obj.data
+    ts((12.6, -0.7, 1.55), (15.0, 0.0, 2.7), 18)                 # 8. P1: the cabin, nobody up: rolled ladder, cord, placard
+    PB['ladder'].data = ASSETS['SM_Pillbox_RopeLadder_Down'].obj.data
+    pb_pose(0, 0)
     contact_sheet(tiles, 3, '34_Pillbox.png', '34_Pillbox_Gray.png')
     tiles.clear()
     for o in hidden:
