@@ -328,6 +328,13 @@ namespace TTMHazardPayTestLocal
 					if (bRuns)
 					{
 						Exec(W, TEXT("EventBlowoutRoll off"));
+						// CompanyDelete refuses the company being flown for, and the last run left slot 3 active (the next
+						// session's company): fly for slot 1 first (test saves; made if empty), then remake slot 3
+						if (Company->GetNetState().Slot == 3)
+						{
+							Exec(W, TEXT("CompanyLoad 1"));
+							Exec(W, TEXT("CompanyNew 1 Hazard Pay Scratch"));
+						}
 						Exec(W, TEXT("CompanyDelete 3"));
 						Exec(W, TEXT("CompanyNew 3 Hazard Pay Test"));
 						Field->SetDebugRecordOverride(-1, 0);

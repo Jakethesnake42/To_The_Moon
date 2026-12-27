@@ -12,7 +12,7 @@ Run from the bridge in the open editor:
   import sys; sys.path.insert(0,'C:/Users/Mulli/Projects/To_the_Moon/Tools/Tests/mission'); import s3_place_console as s; s.place()
 or headless with the editor CLOSED:
   UnrealEditor-Cmd.exe ToTheMoon.uproject -run=pythonscript -script="<this file>" -unattended -nop4 -nosplash
-(then it calls place() itself). Logs [S3P] lines; s.report() lists what is there.
+(then it calls place() itself; -script="<this file> report" runs report()). Lines also go to Saved/S3Place.txt. Logs [S3P] lines; s.report() lists what is there.
 Not run by gameplay-coder: check the console sits flat on the deck (top z 35), clear of the lever's swing and the rail,
 and that C-02's spot in the passenger level is free (the script warns when another crate is within 60 cm)."""
 import unreal
@@ -27,8 +27,18 @@ MASK_CARGO = 1                              # ECargoRunTypeMask::Cargo
 FREE_RADIUS = 60.0
 
 
+_LINES = []
+
+
 def _log(s):
-    unreal.log('[S3P] ' + s)
+    # warning level: a commandlet drops plain unreal.log lines
+    unreal.log_warning('[S3P] ' + s)
+    _LINES.append(s)
+
+
+def _write():
+    with open(unreal.Paths.project_saved_dir() + 'S3Place.txt', 'w') as f:
+        f.write('\n'.join('S3P ' + line for line in _LINES) + '\n')
 
 
 def _les():
@@ -40,13 +50,14 @@ def _eas():
 
 
 def _load(path):
-    world = unreal.EditorLevelLibrary.get_editor_world()
+    world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     if world is None or world.get_path_name().split('.')[0] != path:
         # load_level drops unsaved map changes without asking (Docs/Gotchas.md)
         dirty = [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()]
         if dirty:
             raise RuntimeError('[S3P] unsaved map changes in %s: save or discard them first' % ', '.join(dirty))
-        _les().load_level(path)
+        # load_map, not LevelEditorSubsystem.load_level: it also loads the map in a -run=pythonscript commandlet
+        unreal.EditorLoadingAndSavingUtils.load_map(path)
     return _eas().get_all_level_actors()
 
 
@@ -108,7 +119,10 @@ def place():
             if c and (a.get_actor_location() - loc).length() < FREE_RADIUS:
                 _log('WARNING %s (%s) is %.0f cm from C-02\'s spot: move one' % (a.get_actor_label(), c.get_editor_property('manifest_id'),
                      (a.get_actor_location() - loc).length()))
-        crate = _eas().spawn_actor_from_object(bp, loc, crate_xf.rotation.rotator())
+        # spawn_actor_from_class with the generated class: spawn_actor_from_object spawns nothing in a commandlet
+        crate = _eas().spawn_actor_from_class(bp.generated_class(), loc, crate_xf.rotation.rotator()) if bp else None
+        if crate is None:
+            raise RuntimeError('[S3P] FAIL %s (%s) did not spawn at %s' % (CRATE_ID, CRATE_BP, loc))
         crate.set_actor_label(CRATE_ID)
         # Each set reruns the construction script and may replace the component: fetch it again every time
         _item(crate).set_editor_property('manifest_id', CRATE_ID)
@@ -129,8 +143,8 @@ def place():
         hold.modify()
         _log('%s: bUsePoppedTieDown on, TieDownRelative %s' % (hold.get_actor_label(), hold.get_editor_property('tie_down_relative').translation))
 
-    _les().save_current_level()
-    _log('saved %s' % unreal.EditorLevelLibrary.get_editor_world().get_path_name())
+    ok = unreal.EditorLoadingAndSavingUtils.save_current_level()
+    _log('saved %s: %s' % (unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world().get_path_name(), ok))
 
 
 def report():
@@ -142,8 +156,15 @@ def report():
             _log('%s at %s rot %s%s' % (lab, a.get_actor_location(), a.get_actor_rotation(),
                  ', %s mask %s' % (c.get_editor_property('manifest_id'), c.get_editor_property('run_type_mask')) if c else ''))
     hold = _hold_zone(acts)
-    _log('hold zone %s: bUsePoppedTieDown %s' % (hold.get_actor_label() if hold else 'MISSING', hold.get_editor_property('use_popped_tie_down') if hold else '-'))
+    _log('hold zone %s: bUsePoppedTieDown %s, TieDownRelative %s' % (hold.get_actor_label() if hold else 'MISSING',
+         hold.get_editor_property('use_popped_tie_down') if hold else '-', hold.get_editor_property('tie_down_relative') if hold else '-'))
+    _log('consoles: %d' % sum(1 for a in acts if a.get_class().get_name() == 'DispatchConsole'))
 
 
 if __name__ == '__main__':
-    place()
+    import sys
+    if 'report' in sys.argv[1:]:
+        report()
+    else:
+        place()
+    _write()

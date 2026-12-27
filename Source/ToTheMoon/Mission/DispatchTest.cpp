@@ -626,8 +626,12 @@ namespace TTMDispatchTestLocal
 					Company->RunDebugCommand(TEXT("Take"), DispatchTestLamp.ToString(), Host, Lines);
 					Company->RunDebugCommand(TEXT("Bank"), TEXT("1000"), Host, Lines);
 				}
-				Check(Company->ServerShopAction(EWishBookAction::Order, DispatchTestLamp, HostKey, HostName, true, Line, bMoney) && Net.PendingOrder.bValid && Net.Company.Bank == 1000,
-					FString::Printf(TEXT("the lava lamp ordered, pending a countersign (%s)"), *Line));
+			{
+				// (the action before the message: a Check's two arguments are evaluated in either order)
+				const bool bOrdered = Company->ServerShopAction(EWishBookAction::Order, DispatchTestLamp, HostKey, HostName, true, Line, bMoney);
+				Check(bOrdered && Net.PendingOrder.bValid && Net.Company.Bank == 1000,
+					FString::Printf(TEXT("the lava lamp ordered, pending a countersign (bank %d, \"%s\")"), Net.Company.Bank, *Line));
+			}
 				PaidBefore = Net.PaidSerial;
 				Press(*Console, 2, Host, TEXT("the host"));
 				break;
@@ -640,9 +644,12 @@ namespace TTMDispatchTestLocal
 				// Two switches (COMBO, PASSENGERS), then the countersign
 				CheckSwitched(W, *Console, 1);
 				Check(Net.PendingOrder.bValid && Net.Company.Bank == 1000, TEXT("PASSENGERS: the order still pending after two switches"));
-				Check(Company->ServerShopAction(EWishBookAction::Countersign, NAME_None, DispatchTestKeyB, TEXT("Bee"), false, Line, bMoney) && !Net.PendingOrder.bValid
+			{
+				const bool bSigned = Company->ServerShopAction(EWishBookAction::Countersign, NAME_None, DispatchTestKeyB, TEXT("Bee"), false, Line, bMoney);
+				Check(bSigned && !Net.PendingOrder.bValid
 					&& Net.Company.Bank == 600 && Net.PaidSerial == PaidBefore + 1 && Net.ReturnableIds.Contains(DispatchTestLamp),
 					FString::Printf(TEXT("countersigned: paid once (bank %d, paid serial +%d), returnable"), Net.Company.Bank, Net.PaidSerial - PaidBefore));
+			}
 				// FREIGHT, then COMBO at once: the second inside the 1 s settle is refused
 				Press(*Console, 0, Host, TEXT("the host"));
 				Press(*Console, 2, Host, TEXT("the host, at once"));
@@ -691,7 +698,8 @@ namespace TTMDispatchTestLocal
 				Check(Manifest->GetRosterStartsThisMission() == 1 && Manifest->GetManifest().Entries.Num() > 0,
 					FString::Printf(TEXT("PASSENGERS boarding: the roster once (%d start(s), %d passenger(s))"), Manifest->GetRosterStartsThisMission(),
 						Manifest->GetManifest().Entries.Num()));
-				Check(Tap.NextRun >= 4, FString::Printf(TEXT("\"Next run:\" notices to all: %d"), Tap.NextRun));
+				// One per accepted switch (COMBO, PASSENGERS, FREIGHT); none for a refused, a locked or an already-down press
+				Check(Tap.NextRun == 3, FString::Printf(TEXT("\"Next run:\" notices to all: %d (want 3)"), Tap.NextRun));
 				NextAt = Now + 3.0;	// the client's views settle
 				break;
 			default:
