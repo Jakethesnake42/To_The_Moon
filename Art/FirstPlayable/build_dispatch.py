@@ -36,8 +36,9 @@ DS_KEY_WORD = {'Freight': 'FREIGHT', 'Passengers': 'PASSENGERS', 'Combo': 'COMBO
 DS_KEY_L, DS_KEY_W, DS_KEY_T, DS_KEY_TOP = 0.30, 0.32, 0.08, 0.03   # a key 30 D x 32 W x 8 H; its top 3 cm over the bed
 DS_KEY_CAP = 0.10                                         # the Hi-Vis cap: the front 10 cm
 DS_HINGE = -0.28                                          # the hinge on the bed (bed frame x): the key front overhangs 2 cm
-DS_WELL = (-0.29, 0.05, 0.17, 0.10)                       # bed frame: x back, x front (past the edge), half width, depth
-DS_PRESS = 8.0                                            # selected: turned 8 deg about Key_n (the front drops 4.2 cm)
+DS_WELL = (-0.29, 0.05, 0.17, 0.13)                       # bed frame: x back, x front (past the edge), half width, depth
+#   13 deep (Review 2, from 10): the front corner of a key turned 12 deg reaches 11.1 under the bed
+DS_PRESS = 12.0                                           # selected: turned 12 deg about Key_n (Review 2; the cap front drops 6.2 cm)
 DS_WIN_W, DS_WIN_H, DS_WIN_S = 0.36, 0.40, 0.215          # card windows 36 x 40, centre 21.5 up the hood face
 DS_CARD_X = -0.002                                        # the card plane 2 mm behind the hood face (frame 3 mm proud)
 DS_LAMP_S = 0.455                                         # the lamp bosses' centre up the hood face
@@ -194,7 +195,7 @@ def ds_console():
 
 # ---------------------------------------------------------------- the keys, labels and tape
 def ds_key(k):
-    a = _ds(f'SM_Dispatch_Key_{k}', f"Dispatch Console key, {DS_KEY_WORD[k]} (switch-on S3 brief section 2, call 4): a piano key 30 D x 32 W x 8 H, rounded r 1.5, its body {DS_KEY_BODY[k]}, the front 10 cm a Hi-Vis cap wrapping the top and the front face (the use cue, 1.5x). Pivot = the hinge at the key's back on the bed surface (console socket Key_n): +X toward the player down the slope, +Z the bed's normal; the top stands 3 cm over the bed, the bottom 5 cm into the well. Selected: pitch the key 8 deg front-down about the socket's Y (the front drops 4.2 cm; the well is 10 deep); a client nudge: 0.5 cm. Add SM_Dispatch_KeyLabel_{k} at the same transform (it rides the key). Socket Tape (the cap top's centre: SM_Dispatch_LockTape while locked). No collision (Use_n is the trace target).")
+    a = _ds(f'SM_Dispatch_Key_{k}', f"Dispatch Console key, {DS_KEY_WORD[k]} (switch-on S3 brief section 2, call 4): a piano key 30 D x 32 W x 8 H, rounded r 1.5, its body {DS_KEY_BODY[k]}, the front 10 cm a Hi-Vis cap wrapping the top and the front face (the use cue, 1.5x). Pivot = the hinge at the key's back on the bed surface (console socket Key_n): +X toward the player down the slope, +Z the bed's normal; the top stands 3 cm over the bed, the bottom 5 cm into the well. Selected: pitch the key 12 deg front-down about the socket's Y (Review 2; the front drops 6.2 cm into the 13 cm well; the well is 10 deep); a client nudge: 0.5 cm. Add SM_Dispatch_KeyLabel_{k} at the same transform (it rides the key). Socket Tape (the cap top's centre: SM_Dispatch_LockTape while locked). No collision (Use_n is the trace target).")
     zc = DS_KEY_TOP - DS_KEY_T / 2
     body_l = DS_KEY_L - DS_KEY_CAP
     a.add(bm_box(body_l + 0.005, DS_KEY_W, DS_KEY_T, bev=0.015, segs=2), DS_KEY_BODY[k], mat=T((body_l + 0.005) / 2, 0, zc))
@@ -284,9 +285,13 @@ def ds_card():
     a = _ds('SM_Dispatch_CardFace', "Dispatch Console flip card, face (switch-on S3 brief section 3): a flat card 36 x 40, two triangles facing +X, UV 0-1 over the face (u = the viewer's right, v up; UE V 0 = the card's top). One material slot, M_DispatchCard (the card's render target x Brightness x EyeAdaptationInverse). Pivot = the card's centre (console socket Card_n, 2 mm behind the hood face, 5 mm behind the chrome frame's front): it flips about the socket's Y in 0.35 s, SM_Dispatch_CardBack showing mid-turn. No collision.")
     a.mats = [MAT_DCARD]
     a.add(_quad_uv(DS_WIN_W, DS_WIN_H), None, mat_index=0, keep_uv=True)
-    b = _ds('SM_Dispatch_CardBack', "Dispatch Console flip card, back (switch-on S3 brief section 3): the same 36 x 40 card facing -X, 0.5 mm behind the face, Starlight with a printed round G badge (r 6) in its centre (seen only mid-flip). Pivot = SM_Dispatch_CardFace's (add both at Card_n; they turn together). No collision.")
+    b = _ds('SM_Dispatch_CardBack', "Dispatch Console flip card, back (switch-on S3 brief section 3): the same 36 x 40 card facing -X, 0.5 mm behind the face, Starlight with a solid Shuttle Orange disc r 6 and a cream G in its centre (Review 2: reads mid-flip). Pivot = SM_Dispatch_CardFace's (add both at Card_n; they turn together). No collision.")
     b.add(_quad_uv(DS_WIN_W, DS_WIN_H), 'Starlight', mat=T(-0.0005, 0, 0) @ R(0, 0, 180))
-    badge_lite(b, 0.06, T(-0.0008, 0, 0) @ FACE['-X'], n=12)
+    # z = out of the back (-X). The G is drawn upside down on the card: the game turns the card a full 360 deg about
+    # Y (pitch), so the back faces the viewer when the card is upside down (180 deg) and the G then reads upright
+    BF = T(-0.0008, 0, 0) @ FACE['-X'] @ R(0, 0, 180)
+    b.add(bm_disc(0.06, 16), 'ShuttleOrange', mat=BF @ T(0, 0, 0.0003))
+    text(b, 'G', 0.066, 'HullCream', BF, 0, 0, 0.0006, res=2, bold=0.0025)   # cap 6.6, a heavy G in the disc's middle
 
 
 def ds_lamps():
@@ -322,6 +327,64 @@ def _ds_uer(m):
     return f'({p.x * 100:.1f}, {-p.y * 100:.1f}, {p.z * 100:.1f})'
 
 
+def _ds_key_sweep(con, key):
+    """Review 2: the key's clearance through its whole travel, 0 to DS_PRESS deg in 0.5 deg steps. Each angle: the
+    lowest key point against the well floor (bed frame), the back edge against the well's back wall, the side walls,
+    the distance of every key vertex to the cabinet's surface and of every cabinet vertex near the well to the key's
+    surface (so a well rim can't poke into the key's side), and a ray-parity inside test both ways (a vertex inside the
+    other mesh counts as a hit). All three keys share one geometry."""
+    from mathutils.bvhtree import BVHTree
+    cm_ = con.obj.data
+    cm_.calc_loop_triangles()
+    cab = BVHTree.FromPolygons([v.co.copy() for v in cm_.vertices], [t.vertices[:] for t in cm_.loop_triangles])
+    km = ASSETS['SM_Dispatch_Key_Freight'].obj.data
+    km.calc_loop_triangles()
+    x0, x1, hw, dep = DS_WELL
+    sk0 = dict(con.sockets)['Key_0']
+    inv_bed = DS_BED.inverted()
+    near = [v.co.copy() for v in cm_.vertices
+            if abs((inv_bed @ v.co).y - DS_KEY_Y[0]) < hw + 0.02 and x0 - 0.03 < (inv_bed @ v.co).x < x1 + 0.02
+            and (inv_bed @ v.co).z > -dep - 0.03]
+    def inside(tree, p):                                          # odd hits along a ray out of the well's open front = inside
+        d, n, o = Vector((0.95, 0.10, -0.30)).normalized(), 0, p.copy()
+        for _ in range(64):
+            hit = tree.ray_cast(o, d)
+            if hit[0] is None:
+                break
+            n += 1
+            o = hit[0] + d * 1e-5
+        return n % 2 == 1
+
+    worst = None
+    pen = 0
+    steps = int(round(DS_PRESS / 0.5))
+    for i in range(steps + 1):
+        a_ = DS_PRESS * i / steps
+        M = sk0 @ R(0, a_, 0)
+        pts = [M @ v.co for v in key]
+        bed = [inv_bed @ p for p in pts]
+        floor = min(p.z for p in bed) + dep                       # the well floor is at bed z -dep
+        backw = min(p.x for p in bed) - x0                        # the well's back wall at bed x x0
+        side = hw - max(abs(p.y - DS_KEY_Y[0]) for p in bed)      # the side walls
+        sd = min(cab.find_nearest(p)[3] for p in pts)
+        pen += sum(inside(cab, p) for p in pts)
+        kb = BVHTree.FromPolygons([M @ v.co for v in km.vertices], [t.vertices[:] for t in km.loop_triangles])
+        rim = min([kb.find_nearest(q)[3] for q in near] or [1.0])
+        pen += sum(inside(kb, q) for q in near)
+        row = (a_, floor, backw, side, sd, rim)
+        if i % 4 == 0 or i == steps:
+            print(f'DS SWEEP {a_:4.1f} deg: floor {floor * 100:5.2f} cm, back wall {backw * 100:5.2f}, sides {side * 100:4.2f}, '
+                  f'key to cabinet {sd * 100:5.2f}, cabinet near the well to key {rim * 100:5.2f}')
+        if worst is None or min(row[1:]) < min(worst[1:]):
+            worst = row
+    a_, floor, backw, side, sd, rim = worst
+    ok = min(worst[1:]) > 0.0 and pen == 0
+    print(f'DS CHECK key sweep 0-{DS_PRESS:.0f} deg ({steps + 1} steps): tightest at {a_:.1f} deg, floor {floor * 100:.2f} cm, '
+          f'back wall {backw * 100:.2f}, sides {side * 100:.2f}, key to cabinet {sd * 100:.2f}, cabinet to key {rim * 100:.2f} '
+          f'(vertices inside the other mesh: {pen}; {"clear" if ok else "HITS"})')
+
+
+
 def dispatch_post_build():
     total = 0
     for nm, b in DS_BUDGET.items():
@@ -344,10 +407,7 @@ def dispatch_post_build():
     print(f'DS TRIS the placed set (all three keys taped): {n} (brief about 4,300)')
     # the pressed key against the well floor, the key against the hood, the card's flip against the window
     key = ASSETS['SM_Dispatch_Key_Freight'].obj.data.vertices
-    P = R(0, DS_PRESS, 0)
-    low = min((P @ v.co).z for v in key)
-    print(f'DS CHECK pressed key: lowest point {low * 100:.1f} cm under the bed; the well floor at {-DS_WELL[3] * 100:.1f} '
-          f'({"clear" if low > -DS_WELL[3] else "HITS"})')
+    _ds_key_sweep(con, key)
     back = min(v.co.x for v in key) + DS_HINGE
     print(f'DS CHECK key back at bed x {back * 100:.1f} cm; the well ends at {DS_WELL[0] * 100:.1f}, the hood at '
           f'{-DS_BED_L * 100:.1f}')
@@ -441,11 +501,11 @@ def dispatch_previews():
     _ds_console_at(C2, ('up', 'up', 'selected'),
                    ('Card_Freight_Selected.png', 'Card_Passengers_Unselected.png', 'Card_Combo_Selected.png'), flip=(0, 70))
     DS['con2'] = C2
-    # 3. the longest-line cards: a third console
+    # 3. the longest-line cards: a third console; the locked PASSENGERS card past 90 deg, its back (the orange G) out
     C3 = B @ T(10.0, 0, 0) @ YAW
     pv_mesh('pv_ds_deck3', [(bm_box(4.0, 4.0, 0.05), 'StationPanel', B @ T(10.0, 1.0, -0.025))])
     _ds_console_at(C3, ('selected', 'up', 'locked'),
-                   ('Card_Longest_Realistic.png', 'Card_Longest_Worst.png', 'Card_Passengers_Locked.png'))
+                   ('Card_Longest_Realistic.png', 'Card_Longest_Worst.png', 'Card_Passengers_Locked.png'), flip=(2, 120))
     DS['con3'] = C3
     for o_ in [o_ for o_ in PREVIEW.objects if o_.name not in start]:
         PREVIEW.objects.unlink(o_)
@@ -488,6 +548,13 @@ def dispatch_renders():
     ts(C3, (1.0, 0.0, 1.62), (-0.35, 0.0, 1.12), 30)                  # the longest lines on the cards
     ts(C3, (0.55, 0.05, 1.25), (-0.33, -0.02, 1.20), 30)              # the worst case close
     contact_sheet(tiles, 4, '64_DispatchConsole.png', '64_DispatchConsole_Gray.png')
+    # Review 2: the card back mid-flip (120 deg) and the selected key at 12 deg in its 13 cm well
+    tiles = []
+    ts(C3, (1.0, 0.0, 1.62), (-0.35, 0.15, 1.15), 30)                 # the host at 1 m: the third card past 90 deg
+    ts(C3, (0.60, 0.70, 1.45), (-0.37, 0.38, 1.18), 35)               # the card back close: the orange disc, cream G
+    ts(C, (0.75, -0.38, 0.86), (0.0, -0.38, 0.86), 30)                # FREIGHT down 12 deg: into the well's open front
+    ts(C, (0.70, -0.85, 1.15), (0.0, -0.38, 0.90), 30)                # FREIGHT down, from the front corner
+    contact_sheet(tiles, 2, '65_Dispatch_Review2.png', '65_Dispatch_Review2_Gray.png')
     sun.rotation_euler, sun_d.energy = keep[0], keep[1]
     cam_d.clip_end, cam_d.clip_start = keep[2], keep[3]
     scene.render.resolution_x, scene.render.resolution_y = keep[4], keep[5]
