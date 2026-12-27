@@ -393,7 +393,8 @@ Solo:
 - [ ] Each card reads clearly from the deck; the pay matches what a perfect run pays.
 - [ ] Order from the Wish Book, change run, open the gate: the order arrives and the bank is charged once.
 - [ ] A passenger run chosen at the console boards one roster; its launch, checklist and payout are that run's.
-- [ ] The console stands flat, clear of the lever, the rail and the departure board.
+- [ ] The console stands flat, clear of the lever, the rail, the departure board and the lounge corridor; you can walk the corridor and the staff door.
+- [ ] Pick each run: the blue border and lamp move to it with no card flip, on the host's and a client's screen; all text is readable and unclipped.
 - [ ] A hold hit on a run in `Lvl_PassengerRun` pops a tie-down; weld it back.
 
 2 players:
@@ -410,7 +411,7 @@ Try to break it:
 - [ ] Alternate COMBO and FREIGHT as fast as allowed: one oversize item on COMBO (it can reroll), never two, no crates under the deck.
 - [ ] Change run while wearing a suit, holding a welder, pushing the cart or holding the fuel nozzle: everything goes home cleanly.
 - [ ] Client disconnects just after ringing; host presses a key while the client is still loading in.
-- [ ] Packaged build: cards, tape, lamps and the three sounds present.
+- [ ] Packaged build: cards, header font, tape, lamps and the three sounds present; `Content/Legal/ThirdPartyNotices.txt` is in the build folder.
 
 ### Knocked-out bodies playtest checklist (reviewer-qa, 27 Dec 2026)
 
@@ -432,7 +433,10 @@ Try to break it:
 - [ ] Revive and black out again at once: the second fall looks like the first.
 - [ ] A disconnects while limp, and in the first half second of going limp.
 - [ ] Black out on the moving ship, in a jolt, and outside: nothing stretches or flies off.
-- [ ] After a respawn with lag, A walks off at once: no snap back.
+- [ ] After a respawn with `Net PktLag=100`, `Net PktLoss=2`, A walks off at once: no snap back. Repeat 10 times.
+- [ ] Kill A, then start a new mission (or `Revive`) within a second, while A holds W: A can still move on the host's screen afterwards.
+- [ ] A has been in the body for over a minute before that: same check (a stuck server copy would last about that long).
+- [ ] A joins while B's body is already lying: it does not jump or fall again.
 
 ## 9. Playtest checklist (Jake's crew, after S3)
 
