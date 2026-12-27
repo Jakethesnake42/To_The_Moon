@@ -437,6 +437,8 @@ Try to break it:
 - [ ] Kill A, then start a new mission (or `Revive`) within a second, while A holds W: A can still move on the host's screen afterwards.
 - [ ] A has been in the body for about a minute (under two) before that: same check (a stuck server copy would last about as long as A had been in the body).
 - [ ] A joins while B's body is already down (open floor, against a wall, between crates): it appears lying, without a second fall, shaking or passing through a wall. Also with two bodies down.
+- [ ] The same with the body in a doorway, or pressed against a thin wall or door: no part of it shows on the other side.
+- [ ] With `Net PktLag=500`, A is killed and revived at once, several times: A can always walk on the host's screen within 2 s.
 - [ ] A dies with the body far from the living crew (adrift outside, over 150 m from whoever A watches, for 10 s), then a new mission puts A back in it: A can walk on the host's screen.
 - [ ] Join a host that is still loading or stuttering, then die and be revived: A can walk on the host's screen.
 - [ ] Lying bodies: hands and head come to rest without sliding, and nothing falls in slow motion.
