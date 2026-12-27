@@ -10,6 +10,18 @@
 class UCargoCrateType;
 class UMaterialInterface;
 class UStaticMeshComponent;
+enum class EMissionRunType : uint8;
+
+/** Switch-on S3 (Docs/SwitchOn_Plan.md 6.1): the run types a manifest item flies on, when not the default by kind. */
+UENUM(meta = (Bitflags, UseEnumValuesAsMaskValuesInEditor = "true"))
+enum class ECargoRunTypeMask : uint8
+{
+	None = 0 UMETA(Hidden),
+	Cargo = 1,
+	Passenger = 2,
+	Mixed = 4
+};
+ENUM_CLASS_FLAGS(ECargoRunTypeMask);
 
 /**
  *  Marks an actor as a manifest crate: its manifest id (C-01...) and its crate type.
@@ -58,6 +70,18 @@ public:
 	/** Bags only (a crate type with bIsLuggage): the passenger who owns it (P-01..), for "Fitch's trunk" labels. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
 	FName OwnerPassengerId;
+
+	/**
+	 *  Switch-on S3: the run types this item flies on. Empty (0, the default) = by kind, as before: crates on cargo and
+	 *  mixed runs, bags on passenger and mixed runs. Set it to sit an item out of some runs: Lvl_PassengerRun's C-02
+	 *  (Standard) flies on Cargo only, so a mixed run keeps its three crates and a cargo run gets four. Python:
+	 *  set_editor_property('run_type_mask', 1). The ground crew hold the item out at MissionStart on the other runs.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo", meta = (Bitmask, BitmaskEnum = "/Script/ToTheMoon.ECargoRunTypeMask"))
+	int32 RunTypeMask = 0;
+
+	/** Any side (level data): this manifest item flies on a run of this type (RunTypeMask, else by kind). */
+	bool IsCarriedOnRun(EMissionRunType RunType) const;
 
 	/** Where the crate was placed in the level (recorded at BeginPlay). MissionStart puts it back here. */
 	const FTransform& GetPlacedTransform() const { return PlacedTransform; }

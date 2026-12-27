@@ -116,6 +116,81 @@ FText UMissionTemplate::GetContractName(const UMissionTemplate* Template, EMissi
 		: GetDefault<UMissionTemplate>()->ContractName;
 }
 
+FText UMissionTemplate::GetCrewAdvice(const UMissionTemplate* Template, EMissionRunType InRunType)
+{
+	if (Template && !Template->CrewAdvice.IsEmpty())
+	{
+		return Template->CrewAdvice;
+	}
+	// Docs/SwitchOn_Plan.md 6.2, the card table
+	switch (InRunType)
+	{
+	case EMissionRunType::Passenger:	return NSLOCTEXT("MissionTemplate", "AdvicePassenger", "Best with 2+: someone flies, someone serves.");
+	case EMissionRunType::Mixed:		return NSLOCTEXT("MissionTemplate", "AdviceMixed", "Best with 3-4: the biggest job Gibby has.");
+	default:							return NSLOCTEXT("MissionTemplate", "AdviceCargo", "Any crew. Easiest solo.");
+	}
+}
+
+FText UMissionTemplate::GetAboardText(const UMissionTemplate* Template, EMissionRunType InRunType)
+{
+	if (Template && !Template->AboardText.IsEmpty())
+	{
+		return Template->AboardText;
+	}
+	switch (InRunType)
+	{
+	case EMissionRunType::Passenger:	return NSLOCTEXT("MissionTemplate", "AboardPassenger", "4 passengers and their bags");
+	case EMissionRunType::Mixed:		return NSLOCTEXT("MissionTemplate", "AboardMixed", "3 crates and 4 passengers");
+	default:							return NSLOCTEXT("MissionTemplate", "AboardCargo", "4 crates: 1 fragile, 1 heavy");
+	}
+}
+
+int32 UMissionTemplate::GetBestCrewSize(const UMissionTemplate* Template, EMissionRunType InRunType)
+{
+	if (Template && Template->BestCrewSize > 0)
+	{
+		return FMath::Clamp(Template->BestCrewSize, 1, 4);
+	}
+	return InRunType == EMissionRunType::Mixed ? 3 : (InRunType == EMissionRunType::Passenger ? 2 : 1);
+}
+
+void UMissionTemplate::GetUnlock(const UMissionTemplate* Template, EMissionRunType InRunType, FString& OutKey, int32& OutCount)
+{
+	if (Template && !Template->UnlockRecordKey.TrimStartAndEnd().IsEmpty())
+	{
+		OutKey = Template->UnlockRecordKey.TrimStartAndEnd();
+		OutCount = FMath::Max(0, Template->UnlockCount);
+		return;
+	}
+	// Docs/SwitchOn_Plan.md 6.3 [Claude, 25 Dec 2026]: FREIGHT open, PASSENGERS after 1 run, COMBO after 1 passenger run
+	switch (InRunType)
+	{
+	case EMissionRunType::Passenger:	OutKey = TEXT("RunsCompleted"); OutCount = 1; break;
+	case EMissionRunType::Mixed:		OutKey = TEXT("PassengerRunsCompleted"); OutCount = 1; break;
+	default:							OutKey = TEXT("None"); OutCount = 0; break;
+	}
+}
+
+void UMissionTemplate::CheckDispatchText(const UMissionTemplate* Template, EMissionRunType InRunType, TArray<FString>& OutProblems)
+{
+	const FString Name = GetContractName(Template, InRunType).ToString();
+	const FString Aboard = GetAboardText(Template, InRunType).ToString();
+	const FString Advice = GetCrewAdvice(Template, InRunType).ToString();
+	const FString Who = Template ? Template->GetName() : FString::Printf(TEXT("the built-in %s run"), *UEnum::GetValueAsString(InRunType));
+	if (Name.Len() > 22)
+	{
+		OutProblems.Add(FString::Printf(TEXT("%s: ContractName \"%s\" is %d characters (the card and the board fit 22)"), *Who, *Name, Name.Len()));
+	}
+	if (Aboard.Len() > 30)
+	{
+		OutProblems.Add(FString::Printf(TEXT("%s: AboardText \"%s\" is %d characters (30)"), *Who, *Aboard, Aboard.Len()));
+	}
+	if (Advice.Len() > 61)
+	{
+		OutProblems.Add(FString::Printf(TEXT("%s: CrewAdvice \"%s\" is %d characters (two lines of 30)"), *Who, *Advice, Advice.Len()));
+	}
+}
+
 FText UMissionTemplate::GetDefaultDestinationName()
 {
 	return NSLOCTEXT("MissionTemplate", "DefaultDestination", "Gibby's Orbital Depot");

@@ -465,8 +465,19 @@ void UCompanyComponent::HandleMissionStarted(EMissionRunType RunType)
 	{
 		return;
 	}
-	// R2: a new mission drops any pending order and the last visit's returns (the Hangar, if any, opens a new visit)
-	ShopResetVisit(TEXT("a new mission"), true);
+	// R2: a new mission drops any pending order and the last visit's returns (the Hangar, if any, opens a new visit).
+	// Switch-on S3: a run-type change at the Dispatch Console is the same Hangar visit: the order and returns stay.
+	const UMissionDirectorComponent* VisitDirector = UMissionDirectorComponent::Get(this);
+	if (VisitDirector && VisitDirector->IsKeepingHangarVisit())
+	{
+		UE_LOG(LogCompany, Log, TEXT("[WishBook] Run type changed in the Hangar (%s run): the visit stays open (order %s, %d return(s))."),
+			*UMissionDirectorComponent::GetRunTypeDisplayName(RunType).ToString(), NetState.PendingOrder.bValid ? TEXT("pending") : TEXT("none"),
+			NetState.ReturnableIds.Num());
+	}
+	else
+	{
+		ShopResetVisit(TEXT("a new mission"), true);
+	}
 	// A new run: the last statement is closed (the results screen closes on every machine)
 	bRunBanked = false;
 	bLedgerOpen = false;
@@ -655,6 +666,19 @@ void UCompanyComponent::EndTestSandbox()
 	CommitNetState();
 	UE_LOG(LogCompany, Display, TEXT("[Company] Test sandbox off (%s): %s is back as it was (bank %d); the save was never written."),
 		*TestSandboxWho, *NetState.Company.CompanyName, NetState.Company.Bank);
+}
+
+bool UCompanyComponent::DebugSetRecordForTest(const FCompanyRecord& Record)
+{
+	if (!HasServerAuthority() || !bTestSandbox)
+	{
+		return false;
+	}
+	NetState.Company.Record = Record;
+	CommitNetState();
+	UE_LOG(LogCompany, Log, TEXT("[Company] Test (%s): record set to runs %d, passenger runs %d, field runs %d."), *TestSandboxWho,
+		Record.RunsCompleted, Record.PassengerRunsCompleted, Record.FieldRunsCompleted);
+	return true;
 }
 #endif
 

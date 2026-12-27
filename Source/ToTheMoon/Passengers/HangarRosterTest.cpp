@@ -163,8 +163,10 @@ namespace TTMHangarRosterTestLocal
 				Check(bIn, FString::Printf(TEXT("%s: every line of %s's front sits on its own flip-card row"), *When, *It->GetName()));
 				if (bHangar)
 				{
-					Check(It->GetFrontLineText(0) == TEXT("GATE 3  CLOSED") && It->GetFrontLineText(1) == TEXT("BOARDING SOON") && It->GetFrontLineText(2).IsEmpty(),
-						FString::Printf(TEXT("%s: the front reads GATE 3 CLOSED / BOARDING SOON (\"%s\" / \"%s\")"), *When, *It->GetFrontLineText(0), *It->GetFrontLineText(1)));
+					// Switch-on S3: the contract's name sits between them
+					Check(It->GetFrontLineText(0) == TEXT("GATE 3  CLOSED") && !It->GetFrontLineText(1).IsEmpty() && It->GetFrontLineText(2) == TEXT("BOARDING SOON"),
+						FString::Printf(TEXT("%s: the front reads GATE 3 CLOSED / <contract> / BOARDING SOON (\"%s\" / \"%s\" / \"%s\")"), *When,
+							*It->GetFrontLineText(0), *It->GetFrontLineText(1), *It->GetFrontLineText(2)));
 				}
 				else
 				{

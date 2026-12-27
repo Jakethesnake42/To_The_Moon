@@ -151,6 +151,19 @@ void UCargoItemComponent::BeginPlay()
 	}
 }
 
+bool UCargoItemComponent::IsCarriedOnRun(EMissionRunType RunType) const
+{
+	if (RunTypeMask != 0)
+	{
+		const int32 Bit = RunType == EMissionRunType::Cargo ? static_cast<int32>(ECargoRunTypeMask::Cargo)
+			: (RunType == EMissionRunType::Passenger ? static_cast<int32>(ECargoRunTypeMask::Passenger) : static_cast<int32>(ECargoRunTypeMask::Mixed));
+		return (RunTypeMask & Bit) != 0;
+	}
+	// By kind (stage 14a): crates on cargo and mixed runs, bags on passenger and mixed runs
+	const bool bLuggage = CrateType && CrateType->bIsLuggage;
+	return bLuggage ? RunType != EMissionRunType::Cargo : RunType != EMissionRunType::Passenger;
+}
+
 FVector UCargoItemComponent::GetCargoCentre() const
 {
 	const AActor* Owner = GetOwner();

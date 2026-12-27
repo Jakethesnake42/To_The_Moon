@@ -130,6 +130,7 @@ bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMis
 
 	ActivePhases = MoveTemp(CleanPhases);
 	PhaseState.RunType = RunType;
+	PhaseState.SelectedTemplate = const_cast<UMissionTemplate*>(Template);
 	PhaseState.bCrewLost = false;
 	PhaseState.CrewLostServerTime = 0.0;
 	PhaseState.CrewLostWhere = 0;
@@ -177,6 +178,20 @@ bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMis
 
 	EnterPhaseAtIndex(0);
 	return true;
+}
+
+bool UMissionDirectorComponent::ServerChangeRunTypeInHangar(EMissionRunType RunType, const UMissionTemplate* Template, const TCHAR* Why)
+{
+	if (!HasServerAuthority() || !PhaseState.bInHangar || bKeepingHangarVisit)
+	{
+		return false;
+	}
+	UE_LOG(LogMission, Log, TEXT("Hangar: the run type changes to %s (%s); the Hangar visit stays open."),
+		*GetRunTypeDisplayName(RunType).ToString(), Why ? Why : TEXT(""));
+	bKeepingHangarVisit = true;
+	const bool bStarted = StartMission(RunType, Template, true);
+	bKeepingHangarVisit = false;
+	return bStarted;
 }
 
 bool UMissionDirectorComponent::ServerOpenGate(const TCHAR* Why)

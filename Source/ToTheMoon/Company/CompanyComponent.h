@@ -157,6 +157,10 @@ public:
 	 */
 	void BeginTestSandbox(const TCHAR* Who);
 	void EndTestSandbox();
+
+	/** Tests, inside the sandbox only (false otherwise): sets the company record (the Dispatch Console's unlocks) and
+	 *  commits it, so clients see it. Nothing is written. */
+	bool DebugSetRecordForTest(const FCompanyRecord& Record);
 #endif
 	bool IsTestSandbox() const { return bTestSandbox; }
 

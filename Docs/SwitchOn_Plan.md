@@ -423,3 +423,24 @@ Try to break it:
     1.7 s into Cruise, so Gibby's field call came as Cruise began; at 2,800 they wake about 15 s in on AUTO, reach the
     ship at 23 s and are passed at about 46 s, inside the cargo 90 s and passenger 120 s legs. The maiden-run line
     (12 s in) only plays on a run with no field, so the two never meet [Claude, 25 Dec 2026].
+
+### S3 build calls (gameplay-coder, 27 Dec 2026; change any)
+
+11. Each key's Use target is its own small replicated actor (`ADispatchKeyTarget`, spawned by the console on the
+    server at the `Use_n` socket), because the Use trace and `ServerBeginUse` address actors, not components
+    [Claude, 27 Dec 2026].
+12. The locks are worked out on every machine from the replicated company record (the Wish Book's way); the chosen
+    key from the director's replicated `SelectedTemplate`. No new saved or replicated key state [Claude, 27 Dec 2026].
+13. A template with an empty card field uses the run type's default text (the same text `s3_fill_templates.py` writes),
+    so the console reads right before the templates are filled [Claude, 27 Dec 2026].
+14. The departure board in the Hangar reads GATE 3 CLOSED / the contract / BOARDING SOON, three flip clacks on a
+    change, none on joining [Claude, 27 Dec 2026].
+15. "NEW AT GATE 3: passenger runs!" is a `[Company]` notice on every HUD when a key opens (same company, locked to
+    open), not a statement line [Claude, 27 Dec 2026].
+16. The session-start rule (the newest open key) only applies where the level has a console and the Hangar is on;
+    otherwise the level rule stands, so `-unattended`, `ttm.SkipHangar 1` and `Lvl_CargoRun` are unchanged. CONTINUE
+    reuses the last run's type through `TryRequestNextRun`, unchanged [Claude, 27 Dec 2026].
+17. The pay line is the statement's best gross worked out from the level's crates and the template (per line rounding,
+    as `UPayoutComponent` builds it): FREIGHT 3,100, PASSENGERS 3,100, COMBO 5,102 (the planned 5,100 is rounded per
+    line). The solo combo contract (3,135) is not built (MixedRuns "Not built: the solo contract"), so solo shows the
+    crew figure [Claude, 27 Dec 2026].
