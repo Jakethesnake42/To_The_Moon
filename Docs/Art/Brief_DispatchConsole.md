@@ -35,8 +35,9 @@ this brief `Docs/Art/SwitchOn_Brief.md`; this file is that brief.
 
    Each key has a **Hi-Vis cap** (where the finger goes) carrying its word and an icon in Ink. The plan listed orange
    and teal; slate is the third colour.
-5. **The chosen run is marked twice:** its key is down, and a **Signal Blue diamond lamp** lights above its card (the
-   objective). The other two cards dim to 70 %.
+5. **The chosen run is marked three times:** its key is down, a **Signal Blue diamond lamp** lights above its card
+   (the objective), and its card gets a **Signal Blue border** (Review 2: the brightness gap alone did not read in
+   game). The other cards are dimmer, to the grey targets in section 3.
 6. **A locked key gets a strip of Gibby tape** that reads **NOT YET!** (the same on every key). The card explains the
    unlock with its progress, so the tape never carries text that could go stale.
 7. **The bell is a chrome hotel-desk bell** on a side shelf. It is not a use target (clients ring it by pressing a
@@ -98,8 +99,11 @@ bell about 320).
 ## 3. The cards: material and layout (gameplay-coder draws them; pipeline-artist makes the base texture)
 
 **Material `M_DispatchCard`** (pipeline-artist, from the `M_RadarScope` pattern):
-- unlit; emissive = the card's render target x `EyeAdaptationInverse` x `Brightness` (1.0 for the selected card, 0.7
-  for the others, 0.6 for a locked one);
+- unlit; emissive = the card's render target x `EyeAdaptationInverse` x `Brightness`, one value per state, set by
+  measurement to the grey targets below (the first guesses of 1.0 / 0.7 / 0.6 landed at 209 / 195 / 163 in game:
+  Review 2);
+- the selected card's render target also draws a **Signal Blue border** 0.6 cm wide just inside the card edge (over
+  the face, under nothing; the rows keep their boxes). Unselected and locked cards have none;
 - no translucency;
 - **pass test in game** (grey of the face's empty area, from the host's place on both machines; Review 1):
   - selected: **225 to 245**;
@@ -153,8 +157,8 @@ flip for a late joiner's first read: they get the end state.
 
 | State | Key | Card | Lamp | Tape |
 | --- | --- | --- | --- | --- |
-| **Selected** | Down: 4 cm travel, turned 8 deg about `Key_n` | Brightness 1.0 | On (Signal Blue) | – |
-| **Unlocked, not selected** | Up | Brightness 0.7 | Off | – |
+| **Selected** | Down: about 6 cm at the cap front, turned 12 deg about `Key_n` (Review 2; was 8 deg; needs the wells 13 deep) | Brightest, with the Signal Blue border | On (Signal Blue) | – |
+| **Unlocked, not selected** | Up | Dimmer, no border | Off | – |
 | **Locked** | Up, can't move | Locked layout, brightness 0.6 | Off | Shown |
 | **Gate open** (console locked until the next Hangar) | All stay as they are | As they are | As it is | – |
 
@@ -299,3 +303,32 @@ board took three passes to do:
 | DN3 | **The departure board** must show the same name as the card | Once D1 lands, select the passenger run and check that the Hangar board reads `GATE 3 · DEPOT SHUTTLE 001 · BOARDING SOON`, the card's name. One check shot | editor-operator |
 
 **Re-shoot after the fixes:** `63_DispatchCards` with D1, and one mid-flip frame for DN1 and DN2.
+
+## Review 2: the console in game (art-director, 27 Dec 2026)
+
+Shots: `Saved/Shots/S3/` (offscreen renders from the game, 12 PNGs). Sections 0, 3 and 4 above are corrected for the
+two calls below.
+
+**Verdict: fix before merge.** The console reads as a Gibby object, the palette is right, the locked card and key
+read as locked, and the board and mid-flip work. One thing fails: from the host's place, the chosen card is not clearly
+the chosen card.
+
+**Measured (grey of the card face's empty area):**
+
+| State | Target | In game |
+| --- | --- | --- |
+| Selected | 225-245 | 207-209 |
+| Unselected | 195-215 | 194-195 |
+| Locked | 160-180 | 158-168 |
+
+The step from selected to unselected is 13-15 grey, under the 25 the targets need. The lit lamp is the only clear
+cue, and it is 5 cm across.
+
+**Calls [Claude, 27 Dec 2026] (Jake is away; any can be overruled):**
+1. **The selected card also gets a Signal Blue border,** 0.6 cm, drawn into its render target (section 3). Signal Blue
+   already means "the objective" and it already marks this run with the lamp, so the border is the same signal, card
+   sized. No new colour.
+2. **The selected key travels further:** 12 deg (about 6 cm at the cap front), up from 8 deg. In the shots the
+   selected cap sits only about 12 px lower than its neighbours at 1 m. The key's bottom sits 5 cm into a 10 cm well,
+   so at 12 deg its front corner would hit the floor of the well (about 11 cm). The wells go to 13 cm deep. Until then,
+   the code caps the turn at 9 deg.
