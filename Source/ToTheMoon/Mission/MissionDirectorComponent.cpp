@@ -2,6 +2,7 @@
 
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
+#include "Flight/ShipNavComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -496,22 +497,56 @@ void UMissionDirectorComponent::EnterPhaseAtIndex(int32 Index)
 			FTimerDelegate::CreateUObject(this, &UMissionDirectorComponent::HandleAutoAdvanceElapsed, PhaseState.PhaseSerial),
 			Entry.AutoAdvanceSeconds, false);
 	}
-	const FString AutoText = Entry.AutoAdvanceSeconds > 0.0f ? FString::Printf(TEXT(", moves on by itself in %.0f s"), Entry.AutoAdvanceSeconds) : FString();
+	// The listeners first: on the server the nav state takes Cruise over in its phase handler (StartCruiseLeg), so the
+	// line below can say how the phase really ends. Cruise on a leg the nav ends lasts the leg (at least the asteroid
+	// field's Cruise floor), not the template's AutoAdvanceSeconds (27 Dec 2026 two-player round: "45 s", ran 73-90 s)
+	// Copies: a listener may move the run on or end it (ActivePhases can change under the Entry reference)
+	const int32 SerialAtEntry = PhaseState.PhaseSerial;
+	const FMissionPhaseEntry EntryAtStart = Entry;
+	const float DurationAtStart = PhaseState.PhaseDuration;
+	const int32 PhaseCount = ActivePhases.Num();
+	BroadcastPhaseChange(OldPhase);
 
-	if (PhaseState.PhaseDuration > 0.0f)
+	FString AutoText;
+	if (PhaseState.PhaseSerial != SerialAtEntry || !IsMissionActive())
 	{
-		const FString SoloText = !FMath::IsNearlyEqual(PhaseState.PhaseDuration, Entry.TimerSeconds)
-			? FString::Printf(TEXT(", solo x%.2f of %.0f s"), PhaseState.PhaseDuration / Entry.TimerSeconds, Entry.TimerSeconds) : FString();
+		AutoText = TEXT(", left at once by a listener");	// the next phase's line is already out
+	}
+	else if (EntryAtStart.AutoAdvanceSeconds > 0.0f && !PhaseState.bAutoAdvanceSuspended)
+	{
+		AutoText = FString::Printf(TEXT(", moves on by itself in %.0f s"), EntryAtStart.AutoAdvanceSeconds);
+	}
+	else if (EntryAtStart.AutoAdvanceSeconds > 0.0f)
+	{
+		const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+		const FShipNavLegInfo* Leg = Nav && Nav->GetLegInfo().bLegActive && Nav->GetLegInfo().bLegEndsCruise ? &Nav->GetLegInfo() : nullptr;
+		if (Leg && Leg->LegSeconds > EntryAtStart.AutoAdvanceSeconds + 0.5f)
+		{
+			AutoText = FString::Printf(TEXT(", ends at the arrival distance: %.0f s at AUTO speed, held from %.0f s by the asteroid field"),
+				Leg->LegSeconds, EntryAtStart.AutoAdvanceSeconds);
+		}
+		else if (Leg)
+		{
+			AutoText = FString::Printf(TEXT(", ends at the arrival distance: %.0f s at AUTO speed"), Leg->LegSeconds);
+		}
+		else
+		{
+			AutoText = TEXT(", ends when another system says so (auto-advance taken over)");
+		}
+	}
+
+	if (DurationAtStart > 0.0f)
+	{
+		const FString SoloText = !FMath::IsNearlyEqual(DurationAtStart, EntryAtStart.TimerSeconds)
+			? FString::Printf(TEXT(", solo x%.2f of %.0f s"), DurationAtStart / EntryAtStart.TimerSeconds, EntryAtStart.TimerSeconds) : FString();
 		UE_LOG(LogMission, Log, TEXT("Phase %d/%d: %s (timer %.0f s%s, late fee %d%s)."),
-			Index + 1, ActivePhases.Num(), *GetPhaseDisplayName(Entry.Phase).ToString(), PhaseState.PhaseDuration, *SoloText, Entry.LateFee, *AutoText);
+			Index + 1, PhaseCount, *GetPhaseDisplayName(EntryAtStart.Phase).ToString(), DurationAtStart, *SoloText, EntryAtStart.LateFee, *AutoText);
 	}
 	else
 	{
 		UE_LOG(LogMission, Log, TEXT("Phase %d/%d: %s (untimed%s)."),
-			Index + 1, ActivePhases.Num(), *GetPhaseDisplayName(Entry.Phase).ToString(), *AutoText);
+			Index + 1, PhaseCount, *GetPhaseDisplayName(EntryAtStart.Phase).ToString(), *AutoText);
 	}
-
-	BroadcastPhaseChange(OldPhase);
 }
 
 void UMissionDirectorComponent::CompleteMission()
