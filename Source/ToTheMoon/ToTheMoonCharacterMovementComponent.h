@@ -1495,9 +1495,6 @@ private:
 	/** Limp but the ragdoll not on yet: how long (s) it has waited for the Limp move (not driven here); -1 once the wait has
 	 *  ended and been logged, back to 0 when the body is not Limp. */
 	float CrewRagdollWaitLieSeconds = 0.f;
-	/** This machine has seen the body upright (not Limp) since it began play. A late joiner that first sees it lying gets
-	 *  no fall kick (it went down before this machine came in); a later blackout kicks as usual. */
-	bool bCrewSawUpright = false;
 	/** How long (s) the body has been face down (the righting roll grows with it). */
 	float CrewRagdollFaceDownSeconds = 0.f;
 	/** The kneel leg drive is on. */
@@ -1509,6 +1506,11 @@ private:
 	float GetCrewRagdollBoneDamping() const;
 	void ApplyCrewRagdollLimits();
 	void ApplyCrewRagdollFallKick();
+	/** A late joiner's ragdoll (the body was down before this machine first saw it): the reference pose laid on its back,
+	 *  turned to where it has room. False (nothing done) when there is no room. */
+	bool ApplyCrewRagdollLyingStart();
+	/** This machine has seen the body up (not Limp) since it began play: else its ragdoll starts lying, not with a fall. */
+	bool bCrewSawUpright = false;
 	void ApplyCrewRagdollProfile(uint8 Profile);
 	/** The owner's camera, held off the head bone while the ragdoll is on: where it was attached, to put it back. */
 	TWeakObjectPtr<USceneComponent> CrewCamera;

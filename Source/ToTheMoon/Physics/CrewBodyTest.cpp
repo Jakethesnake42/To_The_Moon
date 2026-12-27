@@ -1372,8 +1372,10 @@ namespace CrewBodyTestLocal
 	// ttm.CrewFallLoop [falls, default 30] [server|client] [nofix] [quit]: many falls in one session. With no role the
 	// host's own body runs; with server the client's body does (a second process runs ttm.CrewFallLoop client, which holds
 	// W and logs its own copy of each end pose). server watch: a third process (ttm.CrewFallLoop watch) watches the body as
-	// a simulated proxy; the first fall stays down until it has joined (a late joiner: no fall kick for a body already
-	// lying), and it logs its copy of every fall (the ragdoll's start, the capsule's travel after it, the end pose). The body sprints across the hold in a different direction each time, goes
+	// a simulated proxy; the first fall stays down until it has joined (a late joiner: its copy starts from the animated
+	// pose, and is kicked like any fall), and it logs its copy of every fall (the ragdoll's start, the capsule's travel after
+	// it, the end pose). server watch rejoin<N>: every N falls the watcher is sent away and back (ClientTravel) as the body
+	// goes down, and that fall stays down until 6 s after it is in again: a late join each time. The body sprints across the hold in a different direction each time, goes
 	// limp at a random point of the run, and its ragdoll's end pose is checked once at rest: hips under
 	// CrewFallLoopPelvisMaxCm off the floor, the head not below the hips by more than CrewFallLoopHeadBelowMaxCm, not face
 	// down, and at rest within CrewFallLoopRestSeconds. nofix sets RagdollKneelPushAccel 0 (the kneel fix off) for a
@@ -1472,8 +1474,9 @@ namespace CrewBodyTestLocal
 	public:
 		enum class ERole : uint8 { Host, Server, Client, Watch };
 
-		FCrewFallLoopRun(UWorld* InWorld, int32 InFalls, ERole InRole, bool bInNoFix, bool bInForceKneel, bool bInQuit, bool bInWatched)
-			: World(InWorld), Falls(InFalls), Role(InRole), bNoFix(bInNoFix), bForceKneel(bInForceKneel), bQuit(bInQuit), bWatched(bInWatched)
+		FCrewFallLoopRun(UWorld* InWorld, int32 InFalls, ERole InRole, bool bInNoFix, bool bInForceKneel, bool bInQuit, bool bInWatched, int32 InRejoinEvery)
+			: World(InWorld), Falls(InFalls), Role(InRole), bNoFix(bInNoFix), bForceKneel(bInForceKneel), bQuit(bInQuit), bWatched(bInWatched),
+			RejoinEvery(InRejoinEvery)
 		{
 			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FCrewFallLoopRun::Tick));
 			UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL started: %d falls, %s%s%s%s"), Falls,
@@ -1492,6 +1495,16 @@ namespace CrewBodyTestLocal
 		bool bForceKneel = false;
 		bool bQuit = false;
 		bool bWatched = false;
+		// Server with a watcher: every this many falls the watcher is sent away and back (ClientTravel) while the body lies,
+		// so it is a late joiner again (0: it joins once, at the first fall)
+		int32 RejoinEvery = 0;
+		TWeakObjectPtr<APlayerController> WatcherPC;
+		TWeakObjectPtr<APlayerController> OldWatcherPC;
+		bool bRejoinFall = false;
+		// The watcher: the world it watches in (a rejoin is a new one), and whether the fall it was watching when it left
+		// was not logged yet (the late copy in the new world is the same fall, so it keeps its number)
+		TWeakObjectPtr<UWorld> WatchWorld;
+		bool bWatchReuseNumber = false;
 		FTSTicker::FDelegateHandle Handle;
 		enum class EPhase : uint8 { Wait, Run, Fall, Wake } Phase = EPhase::Wait;
 		// Server with a watcher: when the watcher's client had its pawn (-1 not yet)
@@ -1588,6 +1601,21 @@ namespace CrewBodyTestLocal
 
 		bool TickWatch(UWorld* W, double Now)
 		{
+			if (W != WatchWorld.Get())
+			{
+				// A rejoin (or the first world): the copies here are new, and every body found lying is a late joiner's view
+				for (const TPair<TWeakObjectPtr<ACharacter>, FWatchedBody>& Pair : Watched)
+				{
+					bWatchReuseNumber |= Pair.Value.bLimp && !Pair.Value.bLogged;
+				}
+				if (WatchWorld.IsValid() || Watched.Num() > 0)
+				{
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL watch rejoined (a new world); the fall it left %s"),
+						bWatchReuseNumber ? TEXT("was not logged yet: its late copy keeps the number") : TEXT("was logged"));
+				}
+				Watched.Reset();
+				WatchWorld = W;
+			}
 			// Every other player's body here is a simulated proxy: follow each one that goes limp, log its fall once at rest
 			for (TActorIterator<ACharacter> It(W); It; ++It)
 			{
@@ -1611,7 +1639,8 @@ namespace CrewBodyTestLocal
 					Seen = FWatchedBody();
 					Seen.bLimp = true;
 					Seen.bLate = bNew;
-					Seen.Num = ++Done;
+					Seen.Num = (bNew && bWatchReuseNumber && Done > 0) ? Done : ++Done;
+					bWatchReuseNumber = false;
 					Seen.LimpAt = Now;
 					Seen.FastAt = Now;
 					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL watch limp %d: %s%s"), Seen.Num, *GetNameSafe(C),
@@ -1636,10 +1665,22 @@ namespace CrewBodyTestLocal
 				{
 					Seen.bLogged = true;
 					const FCrewFallLoopPose Pose = CrewFallLoopMeasure(*C);
-					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL watch fall %d%s: ragdoll on %.2f s after the limp here, the capsule moved %.0f cm after it; at rest %.2f s; pelvis %.0f cm up, head %.0f cm below it, front Z %.2f, pelvis %.0f cm from the capsule; pelvis at %s capsule at %s"),
+					// What still moves at the end (a fall that never came to rest says which bone, and whether the capsule does)
+					FName WatchFastBone = NAME_None;
+					float WatchFastSpeed = 0.0f;
+					for (const FBodyInstance* WatchBody : C->GetMesh()->Bodies)
+					{
+						if (WatchBody && WatchBody->IsValidBodyInstance() && WatchBody->IsInstanceSimulatingPhysics() && WatchBody->BodySetup.IsValid())
+						{
+							const float WatchSpeed = static_cast<float>(WatchBody->GetUnrealWorldVelocity().Size());
+							WatchFastBone = WatchSpeed > WatchFastSpeed ? WatchBody->BodySetup->BoneName : WatchFastBone;
+							WatchFastSpeed = FMath::Max(WatchFastSpeed, WatchSpeed);
+						}
+					}
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL watch fall %d%s: ragdoll on %.2f s after the limp here, the capsule moved %.0f cm after it; at rest %.2f s; pelvis %.0f cm up, head %.0f cm below it, front Z %.2f, pelvis %.0f cm from the capsule; pelvis at %s capsule at %s; fastest now %s %.0f cm/s, capsule %.0f cm/s"),
 						Seen.Num, Seen.bLate ? TEXT(" (late)") : TEXT(""), Seen.RagdollAt >= 0.0 ? Seen.RagdollAt - Seen.LimpAt : -1.0, Seen.MovedAfter,
 						Seen.FastAt - Seen.LimpAt, Pose.PelvisUp, Pose.HeadBelow, Pose.FrontZ, Pose.FromCapsule, *Pose.Pelvis.ToCompactString(),
-						*C->GetActorLocation().ToCompactString());
+						*C->GetActorLocation().ToCompactString(), *WatchFastBone.ToString(), WatchFastSpeed, C->GetVelocity().Size());
 				}
 			}
 			return true;
@@ -1654,10 +1695,12 @@ namespace CrewBodyTestLocal
 			}
 			for (FConstPlayerControllerIterator It = W->GetPlayerControllerIterator(); It; ++It)
 			{
-				const APlayerController* PC = It->Get();
-				if (PC && !PC->IsLocalController() && PC->GetPawn() && PC->GetPawn() != Body.Get() && PC->AcknowledgedPawn == PC->GetPawn())
+				APlayerController* PC = It->Get();
+				if (PC && PC != OldWatcherPC.Get() && !PC->IsLocalController() && PC->GetPawn() && PC->GetPawn() != Body.Get()
+					&& PC->AcknowledgedPawn == PC->GetPawn())
 				{
 					WatcherAt = Now;
+					WatcherPC = PC;
 					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL watcher joined at fall %d (body %s, %s); its pawn %s at %s, %.0f cm from the body"),
 						Done, *GetNameSafe(Body.Get()), TTMCrewBody::IsLimp(Body.Get()) ? TEXT("lying") : TEXT("up"), *GetNameSafe(PC->GetPawn()),
 						*PC->GetPawn()->GetActorLocation().ToCompactString(), FVector::Dist(PC->GetPawn()->GetActorLocation(), Body->GetActorLocation()));
@@ -1747,6 +1790,16 @@ namespace CrewBodyTestLocal
 				{
 					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL limp at %.0f cm/s"), Move->Velocity.Size2D());
 					TTMCrewBody::SetLimp(Me, true, TEXT("CrewFallLoop"));
+					if (bWatched && RejoinEvery > 0 && Done > 0 && Done % RejoinEvery == 0 && WatcherPC.IsValid())
+					{
+						// This fall (Done + 1) lies while the watcher leaves and joins again: a late joiner's view of it
+						UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL watcher sent to rejoin at fall %d"), Done + 1);
+						WatcherPC->ClientTravel(TEXT("127.0.0.1"), TRAVEL_Absolute);
+						OldWatcherPC = WatcherPC;
+						WatcherPC = nullptr;
+						WatcherAt = -1.0;
+						bRejoinFall = true;
+					}
 					FastAt = Now;
 					FallDtMax = 0.0f;
 					FallDtSum = 0.0f;
@@ -1791,14 +1844,16 @@ namespace CrewBodyTestLocal
 				}
 				// The client logs its copy at its own rest: give it time before the body stands up. With a watcher, the first
 				// fall stays down until it has joined (it sees a body already lying) and has had time to log it
-				if (bWatched && Done == 1 && WatcherAt < 0.0 && In > 300.0)
+				if (bWatched && (Done == 1 || bRejoinFall) && WatcherAt < 0.0 && In > 300.0)
 				{
 					Finish(TEXT("no watcher"));
 					return false;
 				}
-				if (bMeasured && (Role == ERole::Host || Now - MeasuredAt > 2.5) && (!bWatched || Done > 1 || (WatcherAt >= 0.0 && Now - WatcherAt > 6.0)))
+				if (bMeasured && (Role == ERole::Host || Now - MeasuredAt > 2.5)
+					&& (!bWatched || (Done > 1 && !bRejoinFall) || (WatcherAt >= 0.0 && Now - WatcherAt > 6.0)))
 				{
 					bMeasured = false;
+					bRejoinFall = false;
 					TTMCrewBody::SetLimp(Me, false, TEXT("CrewFallLoop"));
 					Next(EPhase::Wake, Now);
 				}
@@ -1838,9 +1893,14 @@ namespace CrewBodyTestLocal
 		bool bNoFix = false;
 		bool bForceKneel = false;
 		bool bWatch = false;
+		int32 RejoinEvery = 0;
 		FCrewFallLoopRun::ERole Role = FCrewFallLoopRun::ERole::Host;
 		for (const FString& Arg : Args)
 		{
+			if (Arg.StartsWith(TEXT("rejoin"), ESearchCase::IgnoreCase))
+			{
+				RejoinEvery = FMath::Clamp(FCString::Atoi(*Arg.RightChop(6)), 0, 100);
+			}
 			bWatch |= Arg.Equals(TEXT("watch"), ESearchCase::IgnoreCase);
 			bQuit |= Arg.Equals(TEXT("quit"), ESearchCase::IgnoreCase);
 			bNoFix |= Arg.Equals(TEXT("nofix"), ESearchCase::IgnoreCase);
@@ -1854,13 +1914,13 @@ namespace CrewBodyTestLocal
 		Role = bWatch && Role == FCrewFallLoopRun::ERole::Host ? FCrewFallLoopRun::ERole::Watch : Role;
 		if (World)
 		{
-			FCrewFallLoopRun::Active() = MakeUnique<FCrewFallLoopRun>(World, Falls, Role, bNoFix, bForceKneel, bQuit, bWatched);
+			FCrewFallLoopRun::Active() = MakeUnique<FCrewFallLoopRun>(World, Falls, Role, bNoFix, bForceKneel, bQuit, bWatched, RejoinEvery);
 		}
 	}
 
 	static FAutoConsoleCommandWithWorldAndArgs GCrewFallLoopCommand(
 		TEXT("ttm.CrewFallLoop"),
-		TEXT("V5 ragdoll end pose: ttm.CrewFallLoop [falls] [server [watch]|client|watch] [nofix] [kneel] [quit]. Logs CREWFALL lines."),
+		TEXT("V5 ragdoll end pose: ttm.CrewFallLoop [falls] [server [watch [rejoin<N>]]|client|watch] [nofix] [kneel] [quit]. Logs CREWFALL lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CrewFallLoopCommand));
 }
 
