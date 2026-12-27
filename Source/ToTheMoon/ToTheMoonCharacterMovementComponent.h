@@ -63,6 +63,8 @@ public:
 	uint8 CrewWoozyQ = 255;
 	/** V2: how long the body had been limp when the move started (s; the blackout stop window), for replays. */
 	float CrewLimpSeconds = 0.f;
+	/** The owner had acknowledged this pawn (ClientRestart) when it made the move (see ServerAckPossessionFromMove). */
+	bool bPossessionAcked = false;
 
 	virtual void Clear() override;
 	virtual void SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
@@ -114,6 +116,8 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	 *  (ServerResolveClientCrewBody). */
 	uint8 CrewBits = 0;
 	uint8 CrewWoozyQ = 255;
+	/** The owner had acknowledged this pawn when it made the move (1 bit). */
+	bool bPossessionAcked = false;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
 	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType) override;
@@ -968,6 +972,10 @@ public:
 	/** Server: notes teleports that happened between the client's moves (see ServerTeleportDetectCm). */
 	virtual void ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData) override;
 
+	/** Logged for a few seconds after a control change (the possession ack resets the server's, ClientRestart the client's). */
+	virtual void ResetPredictionData_Client() override;
+	virtual void ResetPredictionData_Server() override;
+
 	/** Owning client: a correction that carries the F6e jets' state (FToTheMoonMoveResponseDataContainer) puts it back too. */
 	virtual void ClientHandleMoveResponse(const FCharacterMoveResponseDataContainer& MoveResponse) override;
 
@@ -1401,6 +1409,12 @@ private:
 	UPROPERTY(Replicated)
 	uint8 ReplicatedCrewWoozyQ = 255;
 
+	/** Server, to everyone: the body's capsule now moves as Limp. A remote owner's body from its first Limp move (the server
+	 *  accepts the owner's old moves for a round trip, and they keep the capsule running); a body the server drives itself
+	 *  (the host's own, one with no controller) at once. Where the body is not driven, the ragdoll waits for it. */
+	UPROPERTY(Replicated)
+	bool bReplicatedCrewLimpMoving = false;
+
 	/** On the carried body: its carrier; on the carrier: the body. To everyone. */
 	UPROPERTY(ReplicatedUsing = OnRep_CrewBody)
 	TObjectPtr<ACharacter> ReplicatedCrewCarrier = nullptr;
@@ -1473,8 +1487,12 @@ private:
 	float CrewRagdollFallSeconds = 0.f;
 	/** Kneeling or face down now (the righting's end-pose test): no sleep. Cleared once RagdollRightingSeconds is over. */
 	bool bCrewRagdollKneeling = false;
-	/** Limp but the ragdoll not on yet: how long (s) it has waited for the capsule to lie down (not driven here). */
+	/** Limp but the ragdoll not on yet: how long (s) it has waited for the Limp move (not driven here); -1 once the wait has
+	 *  ended and been logged, back to 0 when the body is not Limp. */
 	float CrewRagdollWaitLieSeconds = 0.f;
+	/** This machine has seen the body upright (not Limp) since it began play. A late joiner that first sees it lying gets
+	 *  no fall kick (it went down before this machine came in); a later blackout kicks as usual. */
+	bool bCrewSawUpright = false;
 	/** How long (s) the body has been face down (the righting roll grows with it). */
 	float CrewRagdollFaceDownSeconds = 0.f;
 	/** The kneel leg drive is on. */
@@ -1537,5 +1555,22 @@ private:
 	bool bCrewControlSeen = false;
 	/** World time of the last control change here (the moves and corrections after it are logged for a few seconds). */
 	double CrewControlChangedAt = -1000.0;
+
+	/** Server, a remote owner's new pawn: the owner's possession ack (a reliable RPC) can arrive after its first moves (the
+	 *  packet that had it and the first move was lost and the RPC resent). The engine takes those moves with no movement
+	 *  (NotifyServerReceivedClientData) and the late ack resets the server's prediction data, so the next move runs the
+	 *  whole time since the owner's restart in one step from rest: the owner saw 41 and 69 cm corrections walking off at
+	 *  100 ms. A move that says the owner had acked (FSavedMove_ToTheMoon::bPossessionAcked) acks it here, as the RPC
+	 *  would (AcknowledgedPawn, a fresh ResetPredictionData_Server), and the late RPC's own reset is then skipped once. */
+	void ServerAckPossessionFromMove(const FCharacterNetworkMoveData& MoveData);
+	bool bCrewAckedFromMove = false;
+	double CrewAckedFromMoveAt = -1000.0;
+	bool bCrewOwnServerReset = false;
+#if !UE_BUILD_SHIPPING
+	/** Test (ttm.CrewBody.TestLateAckSeconds): the server holds the owner's possession ack back this long after a control
+	 *  change, as a lost and resent RPC does. */
+	double CrewTestAckHoldUntil = -1.0;
+	bool bCrewTestAckHeld = false;
+#endif
 	void UpdateCrewControlChange();
 };

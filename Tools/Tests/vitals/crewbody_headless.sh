@@ -4,7 +4,8 @@
 # ttm.CrewBodyTest server (Source/ToTheMoon/Physics/CrewBodyTest.cpp): limp, carry to the rear door plane, set down,
 # toss, waking, woozy x0.5, the body with no controller, and (V3) its re-possess; the client checks its own view (the blackout without a
 # correction or a camera under the floor, a smooth lift, no big snap after a carry ends). Real time (t.MaxFPS 60). The editor must be CLOSED.
-#   LAGS="0 100 200"   client -PktLag (ms) runs, each with -PktLoss 2 (0 for the 0 ms run)
+#   LAGS="0 100 200"   client -PktLag (ms) runs, each with -PktLoss 2 (0 for the 0 ms run); a repeated lag gets its own
+#                      logs (server_100.log, server_100_2.log, ...)
 #   OUT=<dir>          absolute log folder (default Saved/CrewBody)
 #   PRE="cmd,cmd,"     console commands run first on both processes, each with a trailing comma
 ROOT="C:/Users/Mulli/Projects/To_the_Moon"
@@ -15,9 +16,12 @@ PRE="${PRE:-}"
 mkdir -p "$OUT"
 win() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 rc=0
+seen=" "
 for lag in $LAGS; do
   loss=2; [ "$lag" = "0" ] && loss=0
-  slog="$OUT/server_${lag}.log"; clog="$OUT/client_${lag}.log"
+  n=$(echo $seen | tr ' ' '\n' | grep -cx "$lag"); seen="$seen$lag "
+  tag="$lag"; [ "$n" -gt 0 ] && tag="${lag}_$((n + 1))"
+  slog="$OUT/server_${tag}.log"; clog="$OUT/client_${tag}.log"
   rm -f "$slog" "$clog"
   timeout 300 "$EXE" "$ROOT/ToTheMoon.uproject" "/Game/Maps/Test/Lvl_CargoRun?listen" -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
     -log -abslog="$(win "$slog")" -ExecCmds="t.MaxFPS 60,${PRE}ttm.CrewBodyTest server quit" >/dev/null 2>&1 &
@@ -40,8 +44,10 @@ for lag in $LAGS; do
   echo "$line" | grep -q "^PASS" || verdict="FAIL (server)"
   grep -aq "CREWTEST ok ring: reeled" "$slog" 2>/dev/null || verdict="FAIL (no V4 ring reel check line)"
   [ -n "$cfail" ] && verdict="FAIL (${cfail})"
+  # The ragdoll's wait for the Limp move must end by the move, never by the cap (CrewBody.cpp), on either machine
+  grep -aq "ragdoll on without the Limp move" "$slog" "$clog" 2>/dev/null && verdict="FAIL (a ragdoll wait ended by the cap)"
   [ "$verdict" = "PASS" ] || rc=1
-  printf "lag %-4s %s: %s [client %s]\n" "$lag" "$verdict" "${line:-NO RESULT (see $slog)}" "${corr:-no watch line}"
+  printf "lag %-6s %s: %s [client %s]\n" "$tag" "$verdict" "${line:-NO RESULT (see $slog)}" "${corr:-no watch line}"
   grep -a "CREWWATCH \(ok\|FAIL\)" "$clog" 2>/dev/null | sed 's/.*CREWWATCH /         client /'
 done
 exit $rc

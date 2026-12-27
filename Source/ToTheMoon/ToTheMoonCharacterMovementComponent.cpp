@@ -24,6 +24,7 @@
 #include "Engine/OverlapResult.h"
 #include "CollisionQueryParams.h"
 #include "GameFramework/PlayerState.h"
+#include "GameFramework/PlayerController.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "Physics/PhysicsInterfaceCore.h"
 #include "Chaos/Collision/CollisionConstraintFlags.h"
@@ -46,6 +47,25 @@ namespace ToTheMoonMovementLocal
 		TEXT("1 = on the owning client, crate copies you stand on or land on are not pushed by your capsule's physics body ")
 		TEXT("or your weight (experimental, known to sink the client on the Small crate). 0 = off (default)."),
 		ECVF_Default);
+
+#if !UE_BUILD_SHIPPING
+	/** The possession ack from a move (ServerAckPossessionFromMove): 1 on (always in Shipping), 0 the engine's own wait. */
+	static int32 GTTMCrewAckFromMove = 1;
+	static FAutoConsoleVariableRef CVarTTMCrewAckFromMove(
+		TEXT("ttm.CrewBody.AckFromMove"),
+		GTTMCrewAckFromMove,
+		TEXT("1 = a remote owner's move that says it acknowledged its pawn acks the possession on the server (default). 0 = wait for the ack RPC (engine)."),
+		ECVF_Default);
+	/** Test: hold a remote owner's possession ack back this long (s) after a control change, as a lost and resent RPC does. */
+	static float GTTMCrewTestLateAckSeconds = 0.f;
+	static FAutoConsoleVariableRef CVarTTMCrewTestLateAckSeconds(
+		TEXT("ttm.CrewBody.TestLateAckSeconds"),
+		GTTMCrewTestLateAckSeconds,
+		TEXT("Test: the server holds a remote owner's possession ack (ServerAcknowledgePossession) back this long (s) after a control change. 0 = off."),
+		ECVF_Default);
+#endif
+	/** The possession ack from a move is kept ready to skip the late RPC's reset this long (s). */
+	constexpr double TTMCrewAckFromMoveSkipSeconds = 10.0;
 
 	/** "Trusted client position" log: at most once per this many seconds, and only for errors at least this big. */
 	constexpr double TTMMoveTrustLogIntervalSeconds = 0.25;
@@ -141,6 +161,7 @@ void UToTheMoonCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLi
 	// Stage 17 V2 crew body: everyone (the limp look, the carry, the woozy prediction)
 	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, ReplicatedCrewBodyState);
 	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, ReplicatedCrewWoozyQ);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, bReplicatedCrewLimpMoving);
 	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, ReplicatedCrewCarrier);
 	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, ReplicatedCarriedCrew);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedPassengerCarryMode, COND_OwnerOnly);
@@ -1402,17 +1423,140 @@ void UToTheMoonCharacterMovementComponent::ServerMove_PerformMovement(const FCha
 {
 	UpdateCrewControlChange();	// V3: a re-possess seen before its first move judges anything
 	CheckServerDisplacement(TEXT("between moves"));
+	ServerAckPossessionFromMove(MoveData);	// before the engine's possession check in Super
 	const FVector BeforeMove = UpdatedComponent ? UpdatedComponent->GetComponentLocation() : FVector::ZeroVector;
+#if !UE_BUILD_SHIPPING
+	const FNetworkPredictionData_Server_Character* StampData = HasPredictionData_Server() ? GetPredictionData_Server_Character() : nullptr;
+	const float StampBefore = StampData ? StampData->CurrentClientTimeStamp : -1.0f;
+	const APlayerController* StampPC = CharacterOwner ? Cast<APlayerController>(CharacterOwner->GetController()) : nullptr;
+	const bool bStampAcked = StampPC && StampPC->AcknowledgedPawn == CharacterOwner;
+#endif
 	Super::ServerMove_PerformMovement(MoveData);
 	if (const UWorld* World = GetWorld(); World && UpdatedComponent && World->GetTimeSeconds() - CrewControlChangedAt < 4.0)
 	{
 		// V3: the first moves after a re-possess, in detail
+#if !UE_BUILD_SHIPPING
+		const FNetworkPredictionData_Server_Character* StampAfterData = HasPredictionData_Server() ? GetPredictionData_Server_Character() : nullptr;
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: move stamp %.3f after the control change (+%.2f s): client at %s, server %s -> %s, mode %d; server stamp %.3f -> %.3f, possession acked %d, accel %.0f."),
+			*GetNameSafe(CharacterOwner), MoveData.TimeStamp, World->GetTimeSeconds() - CrewControlChangedAt, *MoveData.Location.ToCompactString(),
+			*BeforeMove.ToCompactString(), *UpdatedComponent->GetComponentLocation().ToCompactString(), static_cast<int32>(MovementMode),
+			StampBefore, StampAfterData ? StampAfterData->CurrentClientTimeStamp : -1.0f, bStampAcked ? 1 : 0, MoveData.Acceleration.Size());
+#else
 		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: move stamp %.3f after the control change (+%.2f s): client at %s, server %s -> %s, mode %d."),
 			*GetNameSafe(CharacterOwner), MoveData.TimeStamp, World->GetTimeSeconds() - CrewControlChangedAt, *MoveData.Location.ToCompactString(),
 			*BeforeMove.ToCompactString(), *UpdatedComponent->GetComponentLocation().ToCompactString(), static_cast<int32>(MovementMode));
+#endif
 	}
 	// After the move and its error handling (a trusted or engine adopt moves the capsule too)
 	TrackServerLocation();
+}
+
+void UToTheMoonCharacterMovementComponent::ResetPredictionData_Client()
+{
+#if !UE_BUILD_SHIPPING
+	if (const UWorld* World = GetWorld(); World && CharacterOwner && World->GetTimeSeconds() - CrewControlChangedAt < 4.0)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: client prediction data reset (+%.2f s after the control change, role %d)."),
+			*GetNameSafe(CharacterOwner), World->GetTimeSeconds() - CrewControlChangedAt, static_cast<int32>(CharacterOwner->GetLocalRole()));
+	}
+#endif
+	Super::ResetPredictionData_Client();
+}
+
+void UToTheMoonCharacterMovementComponent::ServerAckPossessionFromMove(const FCharacterNetworkMoveData& MoveData)
+{
+	using namespace ToTheMoonMovementLocal;
+	const UWorld* World = GetWorld();
+	APlayerController* PC = CharacterOwner ? Cast<APlayerController>(CharacterOwner->GetController()) : nullptr;
+	if (!World || !PC || PC->GetPawn() != CharacterOwner || !IsServerForRemoteClient())
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	if (bCrewAckedFromMove && Now - CrewAckedFromMoveAt > TTMCrewAckFromMoveSkipSeconds)
+	{
+		bCrewAckedFromMove = false;	// the late RPC never came: its reset is no longer expected
+	}
+	bool bAckFromMove = true;
+#if !UE_BUILD_SHIPPING
+	bAckFromMove = GTTMCrewAckFromMove != 0;
+	if (CrewTestAckHoldUntil >= 0.0)
+	{
+		if (Now < CrewTestAckHoldUntil)
+		{
+			if (PC->AcknowledgedPawn == CharacterOwner && !bCrewAckedFromMove)
+			{
+				// The RPC "has not arrived yet"
+				PC->AcknowledgedPawn = nullptr;
+				if (!bCrewTestAckHeld)
+				{
+					UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: test: the possession ack is held back until +%.2f s."), *GetNameSafe(CharacterOwner),
+						CrewTestAckHoldUntil - CrewControlChangedAt);
+				}
+				bCrewTestAckHeld = true;
+			}
+		}
+		else
+		{
+			CrewTestAckHoldUntil = -1.0;
+			if (bCrewTestAckHeld)
+			{
+				// The held RPC arrives now, late: what APlayerController::ServerAcknowledgePossession does
+				bCrewTestAckHeld = false;
+				PC->AcknowledgedPawn = CharacterOwner;
+				UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: test: the held possession ack arrives (+%.2f s)."), *GetNameSafe(CharacterOwner),
+					Now - CrewControlChangedAt);
+				ResetPredictionData_Server();
+			}
+		}
+	}
+#endif
+	const bool bMoveAcked = static_cast<const FToTheMoonCharacterNetworkMoveData&>(MoveData).bPossessionAcked;
+	if (bAckFromMove && bMoveAcked && PC->AcknowledgedPawn != CharacterOwner)
+	{
+		// The owner had acked when it made this move: its ack RPC is late. Ack here, as the RPC would, so this move and the
+		// ones after it are simulated (not taken with no movement), and the late RPC's reset is skipped (ResetPredictionData_Server)
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: possession acked from the owner's move (stamp %.3f, +%.2f s after the control change): its ack RPC has not arrived."),
+			*GetNameSafe(CharacterOwner), MoveData.TimeStamp, Now - CrewControlChangedAt);
+		PC->AcknowledgedPawn = CharacterOwner;
+		bCrewOwnServerReset = true;
+		ResetPredictionData_Server();
+		bCrewOwnServerReset = false;
+		bCrewAckedFromMove = true;
+		CrewAckedFromMoveAt = Now;
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::ResetPredictionData_Server()
+{
+	const UWorld* ResetWorld = GetWorld();
+	const APlayerController* ResetPC = CharacterOwner ? Cast<APlayerController>(CharacterOwner->GetController()) : nullptr;
+	const bool bAckReset = !bCrewOwnServerReset && ResetPC && ResetPC->AcknowledgedPawn == CharacterOwner && ResetPC->GetPawn() == CharacterOwner;
+#if !UE_BUILD_SHIPPING
+	if (bAckReset && ResetWorld && CrewTestAckHoldUntil >= 0.0 && ResetWorld->GetTimeSeconds() < CrewTestAckHoldUntil && !bCrewAckedFromMove)
+	{
+		// Test: the ack RPC came in during the hold; it is delivered (with this reset) when the hold ends
+		bCrewTestAckHeld = true;
+		return;
+	}
+#endif
+	if (bAckReset && bCrewAckedFromMove)
+	{
+		// The late ack RPC of a possession already acked from a move: its reset would throw away the moves since
+		bCrewAckedFromMove = false;
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: the late possession ack arrived; its server move reset skipped (acked from a move already)."),
+			*GetNameSafe(CharacterOwner));
+		return;
+	}
+#if !UE_BUILD_SHIPPING
+	if (const UWorld* World = ResetWorld; World && CharacterOwner && World->GetTimeSeconds() - CrewControlChangedAt < 4.0)
+	{
+		const FNetworkPredictionData_Server_Character* Data = HasPredictionData_Server() ? GetPredictionData_Server_Character() : nullptr;
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: server prediction data reset (+%.2f s after the control change, server stamp was %.3f)."),
+			*GetNameSafe(CharacterOwner), World->GetTimeSeconds() - CrewControlChangedAt, Data ? Data->CurrentClientTimeStamp : -1.0f);
+	}
+#endif
+	Super::ResetPredictionData_Server();
 }
 
 void UToTheMoonCharacterMovementComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -1961,6 +2105,7 @@ void FSavedMove_ToTheMoon::Clear()
 	CrewBits = 0;
 	CrewWoozyQ = 255;
 	CrewLimpSeconds = 0.f;
+	bPossessionAcked = false;
 }
 
 void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData)
@@ -2000,6 +2145,8 @@ void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector 
 		CrewWoozyQ = Movement->CrewMoveWoozyQ;
 		CrewLimpSeconds = Movement->CrewLimpMoveSeconds;
 	}
+	const APlayerController* PC = C ? Cast<APlayerController>(C->GetController()) : nullptr;
+	bPossessionAcked = PC && PC->AcknowledgedPawn == C;
 }
 
 void FSavedMove_ToTheMoon::PrepMoveFor(ACharacter* C)
@@ -2090,7 +2237,9 @@ bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharact
 		// Stage 11: never across a pull or anchor change
 		|| PeopleFlags != Other->PeopleFlags
 		// V2: nor a limp or woozy change
-		|| CrewBits != Other->CrewBits || CrewWoozyQ != Other->CrewWoozyQ)
+		|| CrewBits != Other->CrewBits || CrewWoozyQ != Other->CrewWoozyQ
+		// nor across the owner's possession ack
+		|| bPossessionAcked != Other->bPossessionAcked)
 	{
 		return false;
 	}
@@ -2118,7 +2267,8 @@ bool FSavedMove_ToTheMoon::IsImportantMove(const FSavedMovePtr& LastAckedMove) c
 	{
 		if (CarrySpeedQ != Acked->CarrySpeedQ || bCarryNoJump != Acked->bCarryNoJump || PassengerMode != Acked->PassengerMode
 			|| bRollActive != Acked->bRollActive || EvaFlags != Acked->EvaFlags || EvaJetFlags != Acked->EvaJetFlags
-			|| PeopleFlags != Acked->PeopleFlags || CrewBits != Acked->CrewBits || CrewWoozyQ != Acked->CrewWoozyQ)
+			|| PeopleFlags != Acked->PeopleFlags || CrewBits != Acked->CrewBits || CrewWoozyQ != Acked->CrewWoozyQ
+			|| bPossessionAcked != Acked->bPossessionAcked)
 		{
 			return true;
 		}
@@ -2155,6 +2305,7 @@ void FToTheMoonCharacterNetworkMoveData::ClientFillNetworkMoveData(const FSavedM
 	PeopleFlags = Move.PeopleFlags;
 	CrewBits = Move.CrewBits;
 	CrewWoozyQ = Move.CrewWoozyQ;
+	bPossessionAcked = Move.bPossessionAcked;
 }
 
 bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType)
@@ -2201,6 +2352,11 @@ bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& 
 
 	// V2 crew body: 1 bit when normal; else the 2 bits and, woozy, 8 bits of factor
 	TTMCrewBody::SerializeMoveBits(Ar, CrewBits, CrewWoozyQ);
+
+	// The owner had acked its pawn: 1 bit
+	uint8 AckedBit = bPossessionAcked ? 1 : 0;
+	Ar.SerializeBits(&AckedBit, 1);
+	bPossessionAcked = (AckedBit & 1) != 0;
 
 	return bSuperOk && !Ar.IsError();
 }

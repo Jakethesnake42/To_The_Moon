@@ -93,10 +93,11 @@ namespace TTMCrewBodyLocal
 	/** The face-down roll grows by this much of itself per second face down (capped at x3). */
 	constexpr float TTMCrewBodyRightingGrowPerS = 2.0f;
 	/** On a machine that does not drive the body (the server of a remote client's body, a simulated proxy) the ragdoll
-	 *  waits for the capsule to lie down, at most this long (s): the owner's moves from before it knew keep the capsule
-	 *  running (limp to lying measured 32 / 166 / 250 ms at 0 / 100 / 200 ms lag, 18 / 97 / 144 cm), and a ragdoll
-	 *  already down was dragged that far by its leash (sat up or rolled face down). A client that never answers: the cap. */
-	constexpr float TTMCrewBodyRagdollWaitLieMaxSeconds = 0.5f;
+	 *  waits for the owner's first Limp move (bReplicatedCrewLimpMoving): the owner's moves from before it knew keep the
+	 *  capsule running (limp to lying measured 32 / 166 / 250 ms at 0 / 100 / 200 ms lag, 18 / 97 / 144 cm), and a ragdoll
+	 *  already down was dragged that far by its leash (sat up or rolled face down). The cap (s) is only for an owner that
+	 *  never answers: a proxy waits the faller's round trip plus a net update, so 1.0 covers 400 ms round trips. */
+	constexpr float TTMCrewBodyRagdollWaitLieMaxSeconds = 1.0f;
 	/** The ragdoll starts with at most this speed (cm/s) of the capsule's. V5: 100 (was 200), so a body that blacks out at a
 	 *  run lands near its capsule and the leash does not drag it back for a second after the fall (the settle). */
 	constexpr float TTMCrewBodyRagdollStartMaxCmS = 100.0f;
@@ -994,6 +995,14 @@ void UToTheMoonCharacterMovementComponent::UpdateCrewControlChange()
 		bServerTrackedLocationValid = false;
 		TrackServerLocation();
 		TeleportTrustBlockStart = -1.0;
+		// A new owner's possession ack is its own (ServerAckPossessionFromMove)
+		bCrewAckedFromMove = false;
+#if !UE_BUILD_SHIPPING
+		bCrewTestAckHeld = false;
+		const IConsoleVariable* LateAck = IConsoleManager::Get().FindConsoleVariable(TEXT("ttm.CrewBody.TestLateAckSeconds"));
+		const float LateAckSeconds = LateAck ? LateAck->GetFloat() : 0.0f;
+		CrewTestAckHoldUntil = bGained && LateAckSeconds > 0.0f && IsServerForRemoteClient() ? CrewControlChangedAt + LateAckSeconds : -1.0;
+#endif
 	}
 	if (bLocal && !bWasLocal && !bCrewRagdollOn)
 	{
@@ -1038,6 +1047,19 @@ void UToTheMoonCharacterMovementComponent::UpdateCrewBodyLocal(float DeltaTime)
 		UE_LOG(LogCargoPhysics, Verbose, TEXT("[CrewBody] %s is %s here (role %d)."), *GetNameSafe(CharacterOwner),
 			TTMCrewBody::BodyStateName(State), static_cast<int32>(CharacterOwner->GetLocalRole()));
 		CrewLastSeenState = ReplicatedCrewBodyState;
+	}
+	bCrewSawUpright |= State != TTMCrewBody::EBodyState::Limp;
+	if (CharacterOwner->HasAuthority())
+	{
+		// The capsule moves as Limp: a remote owner's from its first Limp move (CrewMoveBits only takes Limp from a move made
+		// after the owner knew, ServerResolveClientCrewBody); one the server drives itself at once. Crouched or not.
+		const bool bLimpMoving = State == TTMCrewBody::EBodyState::Limp
+			&& (!IsServerForRemoteClient() || (CrewMoveBits & TTMCrewMoveBit::Limp) != 0);
+		if (bLimpMoving != bReplicatedCrewLimpMoving)
+		{
+			bReplicatedCrewLimpMoving = bLimpMoving;
+			CharacterOwner->ForceNetUpdate();
+		}
 	}
 
 	// The carry on this machine (the server did its own in ServerBeginCrewCarry / ServerEndCrewCarry)
@@ -1115,29 +1137,34 @@ void UToTheMoonCharacterMovementComponent::UpdateCrewBodyLocal(float DeltaTime)
 	if (!IsNetMode(NM_DedicatedServer))
 	{
 		bool bRagdoll = State == TTMCrewBody::EBodyState::Limp;
-		// Not driven here and lying down inside: the ragdoll comes on once the capsule lies (bIsCrouched, from the owner's
-		// Limp move on the server, replicated to a simulated proxy), or after the wait
+		// Not driven here and lying down inside: the ragdoll comes on with the owner's first Limp move (the server's
+		// bReplicatedCrewLimpMoving, replicated to a simulated proxy with the stopped capsule), or after the cap. Logged once
+		// per limp (-1 after; with no physics asset the ragdoll never turns on and this would repeat every frame)
 		const bool bDrivenElsewhere = IsServerForRemoteClient() || CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy;
 		if (!bRagdoll)
 		{
 			CrewRagdollWaitLieSeconds = 0.0f;
 		}
-		else if (!bCrewRagdollOn && bDrivenElsewhere && !CharacterOwner->bIsCrouched && !IsOutside() && !IsFloating()
-			&& GetCrewCarrierHere() == nullptr)
+		else if (!bCrewRagdollOn && bDrivenElsewhere && CrewRagdollWaitLieSeconds >= 0.0f && !bReplicatedCrewLimpMoving
+			&& !IsOutside() && !IsFloating() && GetCrewCarrierHere() == nullptr)
 		{
 			CrewRagdollWaitLieSeconds += DeltaTime;
 			bRagdoll = CrewRagdollWaitLieSeconds >= TTMCrewBodyLocal::TTMCrewBodyRagdollWaitLieMaxSeconds;
 			if (bRagdoll)
 			{
-				UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on without the capsule lying (waited %.2f s)."),
+				UE_LOG(LogCargoPhysics, Warning, TEXT("[CrewBody] %s ragdoll on without the Limp move (waited %.2f s, the cap)."),
 					*GetNameSafe(CharacterOwner), CrewRagdollWaitLieSeconds);
+				CrewRagdollWaitLieSeconds = -1.0f;
 			}
 		}
 		else if (!bCrewRagdollOn && bDrivenElsewhere && CrewRagdollWaitLieSeconds > 0.0f)
 		{
-			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on once the capsule lies (waited %.2f s)."),
-				*GetNameSafe(CharacterOwner), CrewRagdollWaitLieSeconds);
-			CrewRagdollWaitLieSeconds = 0.0f;
+			const TCHAR* Why = bReplicatedCrewLimpMoving ? TEXT("once the Limp move arrived")
+				: GetCrewCarrierHere() != nullptr ? TEXT("picked up while waiting")
+				: TEXT("outside or floating while waiting");
+			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on %s (waited %.2f s)."), *GetNameSafe(CharacterOwner), Why,
+				CrewRagdollWaitLieSeconds);
+			CrewRagdollWaitLieSeconds = -1.0f;
 		}
 		SetCrewRagdoll(bRagdoll);
 		TickCrewRagdoll(DeltaTime);
@@ -1192,9 +1219,14 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 			// A stumble, not a dive: the capsule stops within the blackout's 30 cm, so the limbs keep only part of the speed
 			// (full speed sent a sprinter's ragdoll 1.5 m past its capsule, and it was put to sleep there)
 			Mesh->SetAllPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(TTMCrewBodyLocal::TTMCrewBodyRagdollStartMaxCmS));
-			if (bCrewRagdollGravity && GetCrewCarrierHere() == nullptr)
+			if (bCrewRagdollGravity && GetCrewCarrierHere() == nullptr && bCrewSawUpright)
 			{
 				ApplyCrewRagdollFallKick();
+			}
+			else if (bCrewRagdollGravity && GetCrewCarrierHere() == nullptr)
+			{
+				// A late joiner: the body was already lying when this machine first saw it (it went down before)
+				UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: no fall kick, already lying when first seen here."), *GetNameSafe(CharacterOwner));
 			}
 			bCrewLeashTargetValid = false;
 			bCrewLeashResting = false;

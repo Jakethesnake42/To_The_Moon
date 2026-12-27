@@ -16,6 +16,9 @@
 //   setdown   carry again, EndCrewCarry(SetDown): off the shoulder, in front, inside, not stuck in anything
 //   toss      carry again, EndCrewCarry(Toss): it flies off (speed > 150 cm/s)
 //   woozy     Waking (stands up, still no input), then Normal x0.5: walks at about half the speed of Normal x1
+//   ceiling   a blackout that starts crouched: the body lies down, a low slab (replicated) is put over it, it wakes and
+//             cannot stand (the engine's uncrouch check), walks on crouched, and blacks out again. The ragdoll must still
+//             wait for the owner's Limp move (not the crouch) and not be dragged by the capsule's run on the old moves
 //   nocontrol the body's controller unpossesses it: limp, it falls, it can be carried and set down
 //   repossess V3's MissionStart: the body is reset (limp off, moved to a fresh spot) and its controller possesses it again
 //             in the same frame; the owner then walks (holding W) with no burst of corrections (client check)
@@ -42,6 +45,9 @@
 #include "Camera/CameraComponent.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
@@ -57,7 +63,7 @@ namespace CrewBodyTestLocal
 	enum class ECrewBodyTestStep : uint8
 	{
 		WaitClient, Place, Limp, CarryStart, CarryWalk, SetDownStart, SetDown, TossStart, Toss, Waking, WoozyHalf, WoozyFull,
-		NoControl, NoControlCarry, Repossess, RingCatch, RingDead, RingReel, Finish
+		CeilingLie, CeilingWake, CeilingLimp, CeilingDone, NoControl, NoControlCarry, Repossess, RingCatch, RingDead, RingReel, Finish
 	};
 
 	/** The body may drift this far (cm) while limp with its owner holding W (after a half second for the news to arrive). */
@@ -94,6 +100,12 @@ namespace CrewBodyTestLocal
 	constexpr float CrewBodyTestRingLaunchCmS = 250.0f;
 	constexpr double CrewBodyTestRingReelSeconds = 30.0;
 	constexpr float CrewBodyTestRingReelMinCm = 200.0f;
+	/** The low ceiling: its underside this far (cm) over the floor (a standing capsule is 192 cm, a lying one 80), and its
+	 *  size (cm) along the body's walk and across it, starting CrewBodyTestCeilingBehindCm behind the body. */
+	constexpr float CrewBodyTestCeilingUnderCm = 120.0f;
+	constexpr float CrewBodyTestCeilingLongCm = 800.0f;
+	constexpr float CrewBodyTestCeilingWideCm = 300.0f;
+	constexpr float CrewBodyTestCeilingBehindCm = 50.0f;
 	const FName CrewBodyTestHeadBone(TEXT("head"));
 
 	class FCrewBodyTestRun
@@ -217,6 +229,9 @@ namespace CrewBodyTestLocal
 		bool bRingDropped = false;
 		float RingStartGap = 0.0f;
 		float RingMinGap = 0.0f;
+		// The low ceiling (server)
+		TWeakObjectPtr<AStaticMeshActor> Ceiling;
+		bool bCeilingCrouched = false;
 
 		bool Once(uint32 Bit)
 		{
@@ -958,6 +973,92 @@ namespace CrewBodyTestLocal
 					Check(FullSpeed > 100.0f && Ratio > 0.4f && Ratio < 0.6f,
 						FString::Printf(TEXT("woozy: %.0f cm/s vs %.0f cm/s normal (x%.2f, want about x0.5)"), HalfSpeed, FullSpeed, Ratio));
 					Results.Add(FString::Printf(TEXT("woozy %.0f/%.0f cm/s"), HalfSpeed, FullSpeed));
+					// The low ceiling: the body lies down first (the slab goes in over a lying capsule), once the owner has taken
+					// this teleport (its correction is not the blackout's)
+					Place(*B, BodySpot, In2D);
+					bCeilingCrouched = false;
+					Next(ECrewBodyTestStep::CeilingLie, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::CeilingLie:
+				if (In > 0.6 && Once(1))
+				{
+					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest ceiling"));
+				}
+				if (In > 1.8 && Once(2))
+				{
+					UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+					const float Floor = static_cast<float>(B->GetActorLocation().Z - HalfHeightOf(B));
+					const FVector Centre = FVector(B->GetActorLocation().X, B->GetActorLocation().Y, Floor + CrewBodyTestCeilingUnderCm + 10.0f)
+						+ In2D * (0.5f * CrewBodyTestCeilingLongCm - CrewBodyTestCeilingBehindCm);
+					FActorSpawnParameters Params;
+					Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+					AStaticMeshActor* Slab = Cube ? W->SpawnActor<AStaticMeshActor>(Centre, In2D.Rotation(), Params) : nullptr;
+					if (Slab && Slab->GetStaticMeshComponent())
+					{
+						Slab->SetMobility(EComponentMobility::Movable);
+						Slab->SetReplicates(true);
+						Slab->SetReplicateMovement(true);
+						Slab->GetStaticMeshComponent()->SetIsReplicated(true);
+						Slab->GetStaticMeshComponent()->SetStaticMesh(Cube);
+						Slab->GetStaticMeshComponent()->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+						Slab->SetActorScale3D(FVector(CrewBodyTestCeilingLongCm, CrewBodyTestCeilingWideCm, 20.0f) / 100.0f);
+						Ceiling = Slab;
+					}
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST ceiling slab %s at %s (underside %.0f cm over the floor), body half height %.0f"),
+						*GetNameSafe(Slab), *Centre.ToCompactString(), CrewBodyTestCeilingUnderCm, HalfHeightOf(B));
+				}
+				if (In > 2.6)
+				{
+					// Awake under the slab: it cannot stand, and its owner (holding W) walks on crouched
+					TTMCrewBody::SetLimp(B, false, TEXT("CrewBodyTest ceiling"));
+					Next(ECrewBodyTestStep::CeilingWake, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::CeilingWake:
+				bCeilingCrouched |= B->bIsCrouched && !TTMCrewBody::IsLimp(B);
+				// The blackout once the last ragdoll has blended out and the body walks crouched (or the setup failed)
+				if ((In > 0.6 && B->bIsCrouched && FlatSpeed(B) > 100.0f && B->GetMesh() && !B->GetMesh()->IsSimulatingPhysics()) || In > 3.0)
+				{
+					Check(Ceiling.IsValid() && B->bIsCrouched && TTMCrewBody::GetBodyState(B) == TTMCrewBody::EBodyState::Normal,
+						FString::Printf(TEXT("ceiling: awake and crouched under the slab (crouched %d, walking %.0f cm/s, ragdoll %d)"), B->bIsCrouched ? 1 : 0,
+							FlatSpeed(B), B->GetMesh() && B->GetMesh()->IsSimulatingPhysics() ? 1 : 0));
+					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest ceiling blackout"));
+					LimpMark = B->GetActorLocation();
+					RagdollOnAt = -1.0;
+					Next(ECrewBodyTestStep::CeilingLimp, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::CeilingLimp:
+				if (RagdollOnAt < 0.0 && B->GetMesh() && B->GetMesh()->IsSimulatingPhysics())
+				{
+					RagdollOnAt = In;
+					RagdollMark = B->GetActorLocation();
+				}
+				if (In > 2.0)
+				{
+					const float AfterLimp = static_cast<float>(FVector::Dist2D(LimpMark, B->GetActorLocation()));
+					const float AfterRagdoll = RagdollOnAt >= 0.0 ? static_cast<float>(FVector::Dist2D(RagdollMark, B->GetActorLocation())) : -1.0f;
+					Check(RagdollOnAt >= 0.0 && AfterRagdoll < CrewBodyTestBlackoutSlideCm,
+						FString::Printf(TEXT("ceiling blackout (crouched at the start): the capsule ran %.0f cm after the limp; the ragdoll came on %.2f s in, and the capsule moved %.0f cm after that (want < %.0f: not dragged)"),
+							AfterLimp, RagdollOnAt, AfterRagdoll, CrewBodyTestBlackoutSlideCm));
+					Results.Add(FString::Printf(TEXT("ceiling ran %.0fcm after the limp, %.0fcm after the ragdoll"), AfterLimp, AfterRagdoll));
+					if (AStaticMeshActor* Slab = Ceiling.Get())
+					{
+						Slab->Destroy();
+					}
+					TTMCrewBody::SetLimp(B, false, TEXT("CrewBodyTest ceiling"));
+					Next(ECrewBodyTestStep::CeilingDone, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::CeilingDone:
+				// The ragdoll blended out first, so the no-controller fall below starts as it always did
+				if ((In > 1.0 && B->GetMesh() && !B->GetMesh()->IsSimulatingPhysics()) || In > 3.0)
+				{
 					// No controller: V3 unpossesses the dead
 					if (APlayerController* PC = BodyPC.Get())
 					{
@@ -1156,7 +1257,9 @@ namespace CrewBodyTestLocal
 	// =================================================================================================================
 	// ttm.CrewFallLoop [falls, default 30] [server|client] [nofix] [quit]: many falls in one session. With no role the
 	// host's own body runs; with server the client's body does (a second process runs ttm.CrewFallLoop client, which holds
-	// W and logs its own copy of each end pose). The body sprints across the hold in a different direction each time, goes
+	// W and logs its own copy of each end pose). server watch: a third process (ttm.CrewFallLoop watch) watches the body as
+	// a simulated proxy; the first fall stays down until it has joined (a late joiner: no fall kick for a body already
+	// lying), and it logs its copy of every fall (the ragdoll's start, the capsule's travel after it, the end pose). The body sprints across the hold in a different direction each time, goes
 	// limp at a random point of the run, and its ragdoll's end pose is checked once at rest: hips under
 	// CrewFallLoopPelvisMaxCm off the floor, the head not below the hips by more than CrewFallLoopHeadBelowMaxCm, not face
 	// down, and at rest within CrewFallLoopRestSeconds. nofix sets RagdollKneelPushAccel 0 (the kneel fix off) for a
@@ -1253,15 +1356,16 @@ namespace CrewBodyTestLocal
 	class FCrewFallLoopRun
 	{
 	public:
-		enum class ERole : uint8 { Host, Server, Client };
+		enum class ERole : uint8 { Host, Server, Client, Watch };
 
-		FCrewFallLoopRun(UWorld* InWorld, int32 InFalls, ERole InRole, bool bInNoFix, bool bInForceKneel, bool bInQuit)
-			: World(InWorld), Falls(InFalls), Role(InRole), bNoFix(bInNoFix), bForceKneel(bInForceKneel), bQuit(bInQuit)
+		FCrewFallLoopRun(UWorld* InWorld, int32 InFalls, ERole InRole, bool bInNoFix, bool bInForceKneel, bool bInQuit, bool bInWatched)
+			: World(InWorld), Falls(InFalls), Role(InRole), bNoFix(bInNoFix), bForceKneel(bInForceKneel), bQuit(bInQuit), bWatched(bInWatched)
 		{
 			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FCrewFallLoopRun::Tick));
-			UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL started: %d falls, %s%s%s"), Falls,
-				Role == ERole::Host ? TEXT("the host's body") : Role == ERole::Server ? TEXT("the client's body (server)") : TEXT("client"),
-				bNoFix ? TEXT(", kneel fix OFF") : TEXT(""), bForceKneel ? TEXT(", forced kneel") : TEXT(""));
+			UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL started: %d falls, %s%s%s%s"), Falls,
+				Role == ERole::Host ? TEXT("the host's body") : Role == ERole::Server ? TEXT("the client's body (server)")
+					: Role == ERole::Watch ? TEXT("watcher") : TEXT("client"),
+				bNoFix ? TEXT(", kneel fix OFF") : TEXT(""), bForceKneel ? TEXT(", forced kneel") : TEXT(""), bWatched ? TEXT(", with a watcher") : TEXT(""));
 		}
 		~FCrewFallLoopRun() { FTSTicker::GetCoreTicker().RemoveTicker(Handle); }
 		static TUniquePtr<FCrewFallLoopRun>& Active() { static TUniquePtr<FCrewFallLoopRun> Run; return Run; }
@@ -1273,8 +1377,25 @@ namespace CrewBodyTestLocal
 		bool bNoFix = false;
 		bool bForceKneel = false;
 		bool bQuit = false;
+		bool bWatched = false;
 		FTSTicker::FDelegateHandle Handle;
 		enum class EPhase : uint8 { Wait, Run, Fall, Wake } Phase = EPhase::Wait;
+		// Server with a watcher: when the watcher's client had its pawn (-1 not yet)
+		double WatcherAt = -1.0;
+		// The watcher: its copy of each limp body (a simulated proxy)
+		struct FWatchedBody
+		{
+			bool bLimp = false;
+			bool bLogged = false;
+			bool bLate = false;
+			int32 Num = 0;
+			double LimpAt = 0.0;
+			double FastAt = 0.0;
+			double RagdollAt = -1.0;
+			FVector RagdollMark = FVector::ZeroVector;
+			float MovedAfter = 0.0f;
+		};
+		TMap<TWeakObjectPtr<ACharacter>, FWatchedBody> Watched;
 		double PhaseAt = -1.0;
 		double FastAt = 0.0;
 		float RunSeconds = 1.0f;
@@ -1351,9 +1472,88 @@ namespace CrewBodyTestLocal
 			return true;
 		}
 
+		bool TickWatch(UWorld* W, double Now)
+		{
+			// Every other player's body here is a simulated proxy: follow each one that goes limp, log its fall once at rest
+			for (TActorIterator<ACharacter> It(W); It; ++It)
+			{
+				ACharacter* C = *It;
+				if (!C || C->GetLocalRole() != ROLE_SimulatedProxy || !C->GetMesh())
+				{
+					continue;
+				}
+				const bool bNew = !Watched.Contains(C);
+				FWatchedBody& Seen = Watched.FindOrAdd(C);
+				const bool bLimp = TTMCrewBody::IsLimp(C);
+				if (!bLimp && Seen.bLimp && !Seen.bLogged)
+				{
+					// Up again before this copy came to rest: logged as never at rest (a bad fall)
+					Seen.bLogged = true;
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL watch fall %d%s: ragdoll on %.2f s after the limp here, the capsule moved %.0f cm after it; at rest -1.00 s (up again first)"),
+						Seen.Num, Seen.bLate ? TEXT(" (late)") : TEXT(""), Seen.RagdollAt >= 0.0 ? Seen.RagdollAt - Seen.LimpAt : -1.0, Seen.MovedAfter);
+				}
+				if (bLimp && !Seen.bLimp)
+				{
+					Seen = FWatchedBody();
+					Seen.bLimp = true;
+					Seen.bLate = bNew;
+					Seen.Num = ++Done;
+					Seen.LimpAt = Now;
+					Seen.FastAt = Now;
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL watch limp %d: %s%s"), Seen.Num, *GetNameSafe(C),
+						Seen.bLate ? TEXT(", already lying when this machine first saw it") : TEXT(""));
+				}
+				Seen.bLimp = bLimp;
+				if (!bLimp || Seen.bLogged)
+				{
+					continue;
+				}
+				if (Seen.RagdollAt < 0.0 && C->GetMesh()->IsSimulatingPhysics())
+				{
+					Seen.RagdollAt = Now;
+					Seen.RagdollMark = C->GetActorLocation();
+				}
+				if (Seen.RagdollAt >= 0.0)
+				{
+					Seen.MovedAfter = FMath::Max(Seen.MovedAfter, static_cast<float>(FVector::Dist2D(Seen.RagdollMark, C->GetActorLocation())));
+				}
+				Seen.FastAt = CrewFallLoopFastestBone(C) > CrewFallLoopRestBoneCmS ? Now : Seen.FastAt;
+				if ((Seen.RagdollAt >= 0.0 && Now - Seen.LimpAt > 0.6 && Now - Seen.FastAt > 0.5) || Now - Seen.LimpAt > CrewFallLoopRestSeconds + 0.4)
+				{
+					Seen.bLogged = true;
+					const FCrewFallLoopPose Pose = CrewFallLoopMeasure(*C);
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL watch fall %d%s: ragdoll on %.2f s after the limp here, the capsule moved %.0f cm after it; at rest %.2f s; pelvis %.0f cm up, head %.0f cm below it, front Z %.2f, pelvis %.0f cm from the capsule; pelvis at %s capsule at %s"),
+						Seen.Num, Seen.bLate ? TEXT(" (late)") : TEXT(""), Seen.RagdollAt >= 0.0 ? Seen.RagdollAt - Seen.LimpAt : -1.0, Seen.MovedAfter,
+						Seen.FastAt - Seen.LimpAt, Pose.PelvisUp, Pose.HeadBelow, Pose.FrontZ, Pose.FromCapsule, *Pose.Pelvis.ToCompactString(),
+						*C->GetActorLocation().ToCompactString());
+				}
+			}
+			return true;
+		}
+
+		/** Server with a watcher: notes when the watcher's client has its pawn (any other remote player than the body's). */
+		void ServerSpotWatcher(UWorld* W, double Now)
+		{
+			if (!bWatched || WatcherAt >= 0.0 || !Body.IsValid())
+			{
+				return;
+			}
+			for (FConstPlayerControllerIterator It = W->GetPlayerControllerIterator(); It; ++It)
+			{
+				const APlayerController* PC = It->Get();
+				if (PC && !PC->IsLocalController() && PC->GetPawn() && PC->GetPawn() != Body.Get() && PC->AcknowledgedPawn == PC->GetPawn())
+				{
+					WatcherAt = Now;
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL watcher joined at fall %d (body %s, %s); its pawn %s at %s, %.0f cm from the body"),
+						Done, *GetNameSafe(Body.Get()), TTMCrewBody::IsLimp(Body.Get()) ? TEXT("lying") : TEXT("up"), *GetNameSafe(PC->GetPawn()),
+						*PC->GetPawn()->GetActorLocation().ToCompactString(), FVector::Dist(PC->GetPawn()->GetActorLocation(), Body->GetActorLocation()));
+				}
+			}
+		}
+
 		bool Tick(float)
 		{
-			if (Role == ERole::Client && GEngine)
+			if ((Role == ERole::Client || Role == ERole::Watch) && GEngine)
 			{
 				// The client's ExecCmds may run before it joins: follow whichever game world it is in now
 				for (const FWorldContext& Context : GEngine->GetWorldContexts())
@@ -1374,6 +1574,11 @@ namespace CrewBodyTestLocal
 			{
 				return TickClient(W, Now);
 			}
+			if (Role == ERole::Watch)
+			{
+				return TickWatch(W, Now);
+			}
+			ServerSpotWatcher(W, Now);
 			ACharacter* Me = Body.Get();
 			UToTheMoonCharacterMovementComponent* Move = Me ? Cast<UToTheMoonCharacterMovementComponent>(Me->GetCharacterMovement()) : nullptr;
 			if (PhaseAt < 0.0)
@@ -1394,7 +1599,7 @@ namespace CrewBodyTestLocal
 				{
 					APlayerController* PC = It->Get();
 					// A client's body only once that client has the pawn (its map load can take minutes on a cold cache)
-					if (PC && PC->IsLocalController() == (Role == ERole::Host) && Cast<ACharacter>(PC->GetPawn())
+					if (!Body.IsValid() && PC && PC->IsLocalController() == (Role == ERole::Host) && Cast<ACharacter>(PC->GetPawn())
 						&& (Role == ERole::Host || PC->AcknowledgedPawn == PC->GetPawn()))
 					{
 						Body = Cast<ACharacter>(PC->GetPawn());
@@ -1470,8 +1675,14 @@ namespace CrewBodyTestLocal
 						FallFrames > 0 ? 1000.0f * FallDtSum / FallFrames : 0.0f, 1000.0f * FallDtMax,
 						bKneel ? TEXT(" KNEELING") : TEXT(""), bDown ? TEXT(" FACE DOWN") : TEXT(""), bSlow ? TEXT(" SLOW") : TEXT(""));
 				}
-				// The client logs its copy at its own rest: give it time before the body stands up
-				if (bMeasured && (Role == ERole::Host || Now - MeasuredAt > 2.5))
+				// The client logs its copy at its own rest: give it time before the body stands up. With a watcher, the first
+				// fall stays down until it has joined (it sees a body already lying) and has had time to log it
+				if (bWatched && Done == 1 && WatcherAt < 0.0 && In > 300.0)
+				{
+					Finish(TEXT("no watcher"));
+					return false;
+				}
+				if (bMeasured && (Role == ERole::Host || Now - MeasuredAt > 2.5) && (!bWatched || Done > 1 || (WatcherAt >= 0.0 && Now - WatcherAt > 6.0)))
 				{
 					bMeasured = false;
 					TTMCrewBody::SetLimp(Me, false, TEXT("CrewFallLoop"));
@@ -1512,9 +1723,11 @@ namespace CrewBodyTestLocal
 		bool bQuit = false;
 		bool bNoFix = false;
 		bool bForceKneel = false;
+		bool bWatch = false;
 		FCrewFallLoopRun::ERole Role = FCrewFallLoopRun::ERole::Host;
 		for (const FString& Arg : Args)
 		{
+			bWatch |= Arg.Equals(TEXT("watch"), ESearchCase::IgnoreCase);
 			bQuit |= Arg.Equals(TEXT("quit"), ESearchCase::IgnoreCase);
 			bNoFix |= Arg.Equals(TEXT("nofix"), ESearchCase::IgnoreCase);
 			bForceKneel |= Arg.Equals(TEXT("kneel"), ESearchCase::IgnoreCase);
@@ -1522,15 +1735,18 @@ namespace CrewBodyTestLocal
 				: Arg.Equals(TEXT("client"), ESearchCase::IgnoreCase) ? FCrewFallLoopRun::ERole::Client : Role;
 			Falls = Arg.IsNumeric() ? FMath::Clamp(FCString::Atoi(*Arg), 1, 200) : Falls;
 		}
+		// watch alone: this process is the watcher; with server: the server waits for one
+		const bool bWatched = bWatch && Role == FCrewFallLoopRun::ERole::Server;
+		Role = bWatch && Role == FCrewFallLoopRun::ERole::Host ? FCrewFallLoopRun::ERole::Watch : Role;
 		if (World)
 		{
-			FCrewFallLoopRun::Active() = MakeUnique<FCrewFallLoopRun>(World, Falls, Role, bNoFix, bForceKneel, bQuit);
+			FCrewFallLoopRun::Active() = MakeUnique<FCrewFallLoopRun>(World, Falls, Role, bNoFix, bForceKneel, bQuit, bWatched);
 		}
 	}
 
 	static FAutoConsoleCommandWithWorldAndArgs GCrewFallLoopCommand(
 		TEXT("ttm.CrewFallLoop"),
-		TEXT("V5 ragdoll end pose: ttm.CrewFallLoop [falls] [server|client] [nofix] [kneel] [quit]. Logs CREWFALL lines."),
+		TEXT("V5 ragdoll end pose: ttm.CrewFallLoop [falls] [server [watch]|client|watch] [nofix] [kneel] [quit]. Logs CREWFALL lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CrewFallLoopCommand));
 }
 
