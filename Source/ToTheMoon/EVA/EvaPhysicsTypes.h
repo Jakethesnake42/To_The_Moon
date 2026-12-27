@@ -761,6 +761,28 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
 	float HullFinHalfThicknessCm = 7.0f;
 
+	/** The Rock-Buster pillbox (when UPG_Pillbox is fitted; the low roof cap before it was never in the wrap): its collar
+	 *  and dome as a second obstacle on the crown, a profile in the turret frame's (X, Z) cm (Docs/Art/Pillbox_Brief.md:
+	 *  the collar skirt r 94 from -22 to +12, the band r 80 to +28, the glass dome r 66 to the top at +94) at the turret
+	 *  origin HF (HullPillboxHfXCm, HullPillboxHfZCm), HullPillboxHalfWidthCm across. A line that would cut it goes over
+	 *  its top or round its side. The barrels are not in it (they turn with the aim and never block a pawn either). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap")
+	TArray<FVector2D> HullPillboxOutlineTf = { FVector2D(-94.0, -22.0), FVector2D(94.0, -22.0), FVector2D(94.0, 12.0), FVector2D(80.0, 28.0),
+		FVector2D(47.0, 75.0), FVector2D(0.0, 94.0), FVector2D(-47.0, 75.0), FVector2D(-80.0, 28.0), FVector2D(-94.0, 12.0) };
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HullPillboxHfXCm = 1500.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HullPillboxHfZCm = 370.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HullPillboxHalfWidthCm = 94.0f;
+
+	/** The rim the line goes over sits this far outside the pillbox's test outline (cm, on top of the standoff). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HullPillboxRimClearCm = 3.0f;
+
 	/** Self-reel (R) from behind the hatch plane or well off to the side of the door: first out to this far behind the
 	 *  aft face (cm), then in to the door, so the reel never pins you against the hull or the aft face's edge. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "0", Units = "Centimeters"))

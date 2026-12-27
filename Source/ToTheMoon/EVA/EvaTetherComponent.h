@@ -94,11 +94,20 @@ struct FTTMEvaTetherPath
 	float BaseBottomY = 0.0f;
 	float CrownY = 0.0f;
 	FVector2D Middle = FVector2D::ZeroVector;
-	/** The fin in the hatch frame's (forward, up) plane on the centre line, counter-clockwise: grown by the standoff (the
-	 *  "cuts the fin" test) and by the standoff plus its half thickness (the rim the line goes over); its test half width. */
-	TArray<FVector2D, TInlineAllocator<4>> FinTest;
-	TArray<FVector2D, TInlineAllocator<4>> FinRim;
-	float FinSlabCm = 0.0f;
+	/** An obstacle on the crown's centre line in the hatch frame's (forward, up) plane, counter-clockwise, as a slab of
+	 *  half width SlabCm (standoff included) across: its outline grown by the standoff (the "cuts it" test) and a little
+	 *  more (the rim the line goes over, beside it or across its top). */
+	struct FObstacle
+	{
+		TArray<FVector2D, TInlineAllocator<12>> Test;
+		TArray<FVector2D, TInlineAllocator<12>> Rim;
+		float SlabCm = 0.0f;
+	};
+	/** The tail fin (FEvaPhysicsTuning::HullFinOutlineHf), then the pillbox's collar and dome while it is fitted
+	 *  (HullPillboxOutlineTf). */
+	TArray<FObstacle, TInlineAllocator<2>> Obstacles;
+	/** The pillbox was fitted when this path was made (its obstacle is in Obstacles). */
+	bool bPillboxInWrap = false;
 
 	/** The bends of a line, in order after the D-ring. */
 	using FBends = TArray<FVector, TInlineAllocator<32>>;
