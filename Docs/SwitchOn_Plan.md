@@ -362,7 +362,7 @@ Set `ttm.Company.TestSaves 1` first. Use `ttm.HazardPayTest` only through its sc
 Covered by the headless scripts (no picture, no sound; `field_headless.sh`, `hazard_pay_headless.sh`): field kind for each record and the crossers in it, solo and 2-player (no lag by default); the maiden line once and the field call once per field run; the field passed at the Cruise limit, no later hits, the blowout skipped; a full-field AUTO cargo run docking on default fuel; hazard pay 0, 40, 40, 100, 0 through real statements.
 
 Solo:
-- [ ] A packaged build opens `Lvl_PassengerRun` in the Hangar; a passenger run with a field, then `open Lvl_CargoRun` and a cargo run. Nothing missing or silent.
+- [ ] A packaged build opens `Lvl_PassengerRun` in the Hangar; a passenger run with a field, then a freight run picked on the console. Nothing missing or silent.
 - [ ] Fresh company: maiden line and no field on run 1, light field on runs 2 and 3, full on run 4.
 - [ ] Crawl at 40 m/s to the real Cruise limit (about 6 minutes, no cvar): field clears, late fee billed, no blowout.
 - [ ] Mixed run, hit the hold: a tie-down pops and welds back (after 4.2 is set).
@@ -436,7 +436,10 @@ Try to break it:
 - [ ] After a respawn with `Net PktLag=100`, `Net PktLoss=2`, A walks off at once: no snap back. Repeat 10 times.
 - [ ] Kill A, then start a new mission (or `Revive`) within a second, while A holds W: A can still move on the host's screen afterwards.
 - [ ] A has been in the body for about a minute (under two) before that: same check (a stuck server copy would last about as long as A had been in the body).
-- [ ] A joins while B's body is already lying: it does not jump or fall again.
+- [ ] A joins while B's body is already down (open floor, against a wall, between crates): it appears lying, without a second fall, shaking or passing through a wall. Also with two bodies down.
+- [ ] A dies with the body far from the living crew (adrift outside, over 150 m from whoever A watches, for 10 s), then a new mission puts A back in it: A can walk on the host's screen.
+- [ ] Join a host that is still loading or stuttering, then die and be revived: A can walk on the host's screen.
+- [ ] Lying bodies: hands and head come to rest without sliding, and nothing falls in slow motion.
 
 ## 9. Playtest checklist (Jake's crew, after S3)
 
