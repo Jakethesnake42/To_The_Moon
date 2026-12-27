@@ -77,8 +77,10 @@ void TTMHullCam::SetUpFeedCapture(USceneCaptureComponent2D* Capture, float Expos
 	// Cost rule: no fog, motion blur or bloom. Dynamic shadows are on since the clear 512 x 384 feed (20 Dec 2026: a walker's
 	// shadow on the hull reads; the capture only runs while someone is outside and a viewer is near a monitor, at most
 	// two captures); ttm.HullCam.Shadows 0 turns them off. Post processing stays on for one thing only, a fixed exposure
-	// and the tone curve (without it the sunlit hull clipped to flat white); the rest of it is off
-	Capture->ShowFlags.SetDynamicShadows(TTMHullCamMountLocal::CVarHullCamShadows.GetValueOnGameThread() != 0);
+	// and the tone curve (without it the sunlit hull clipped to flat white); the rest of it is off. Any-thread read: this
+	// runs in actor constructors (AHullCamMonitor, ADockingStation), which a packaged build calls on the async loading
+	// thread (GetValueOnGameThread ensures there); PrepareFeedCapture sets the flag again on the game thread per capture
+	Capture->ShowFlags.SetDynamicShadows(TTMHullCamMountLocal::CVarHullCamShadows.GetValueOnAnyThread() != 0);
 	Capture->ShowFlags.SetFog(false);
 	Capture->ShowFlags.SetMotionBlur(false);
 	Capture->ShowFlags.SetBloom(false);

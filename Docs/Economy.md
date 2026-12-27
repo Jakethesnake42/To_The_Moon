@@ -3519,7 +3519,7 @@ run order with the new field rules, `--career old` is the career before S1; `--q
 | --- | --- | --- | --- | --- |
 | FREIGHT | 3,100 | 3,100 | 2,214-2,446 (69-76% of pay + hazard) | 876-1,073 (27-34%) |
 | PASSENGERS | 3,100 | 3,100 | 2,677-2,765 (84-86%) | 435-543 (14-17%) |
-| COMBO | 3,135 | 5,100 | 2,401 solo, 4,301-4,333 crew (74-83%) | 456 solo, 1,698-1,722 crew (14-33%) |
+| COMBO | 5,100 as built (3,135 on the unbuilt solo contract) | 5,100 | 3,398 solo as built, 4,301-4,333 crew (65-83%) | 1,014 solo as built, 1,698-1,722 crew (19-33%) |
 
 Why the gross, and not a typical net or a range:
 - It is the one number known before the run. It is also the pay line the statement prints, so the card and the
@@ -3636,6 +3636,51 @@ A solo crew's share of runs that lose money, without the V4 vitals layer / with 
 - So quiet runs are a pacing and feel call, not a balance need.
 - If Jake wants them, 2 in 3 costs a clean crew about 33 hazard pay a run. It also slows the pillbox gate, which counts
   field runs, by about one run.
+
+### Solo COMBO as built: the crew contract (re-check, 27 Dec 2026)
+
+The solo contract (2 crates + 2 passengers at `Mixed.SoloContractPayMultiplier` 1.1, pay 3,135) is **not built**
+(`Docs/MixedRuns_Plan.md`, "Not built: the solo contract"). A solo player who picks COMBO gets the crew's job:
+- 3 crates plus the oversize item, and 4 passengers;
+- the crew's Combo Saver rate, 0.85: the contract pays 5,102 (the card can say 5,100);
+- the x1.25 solo timers.
+
+The solo rows in sections 1, 2, 4 and 5 above used the solo contract. The sims now default to the built game
+(`--solo-combo built`); `--solo-combo planned` gives the old rows. One player needs 8.9 more minutes for the full
+contract's boarding and turnaround (`mixed_sim`, sloppy), so a solo COMBO run is about 29 minutes. switchon_sim counts
+that time.
+
+Solo, full field (`switchon_sim.py --quick`, 250 runs a row):
+
+| Solo crew | FREIGHT a minute / a run | PASSENGERS | COMBO as built | COMBO on the solo contract |
+| --- | --- | --- | --- | --- |
+| clean | **163** / 2,221 | 145 / 2,700 | 117 / **3,398** | 119 / 2,405 |
+| sloppy | **65** / 882 | 28 / 526 | 35 / **1,014** | 23 / 468 |
+| chaotic | -101 / **-1,382** | -129 / -2,408 | -83 / -2,411 | -90 / -1,816 |
+
+A sloppy solo loses money on 16% of built COMBO runs (17% with deaths), against 29-31% on the solo contract.
+
+- **Not dominant, and not a trap.**
+  - Per minute, FREIGHT still wins for a clean or sloppy solo, so the card's "Best with 3-4" stays true.
+  - Per run, built COMBO pays a solo the most of any key: an evening of runs for a solo who doesn't mind the length.
+  - A chaotic solo loses about 2,400 on it, the same as on PASSENGERS. The Easy Credit floor and the Lone Crew Policy
+    cover that, as on any bad run.
+  - It would become dominant per minute for a clean solo only if the full contract took under 2.5 extra minutes, not
+    8.9. That needs a playtest stopwatch.
+- **Solo careers get faster as built** (`reward_sim.py --quick --players 1`; all of W1-W14 pass both ways). The
+  careers count runs, not minutes, so they ignore the longer COMBO run:
+
+  | Solo career | Padded Seats | Pillbox | Careers ever in debt |
+  | --- | --- | --- | --- |
+  | clean, built | 3 | 6 (was 7) | 2% |
+  | sloppy, built | 5 (was 7) | 15 (was not within 20 runs) | 57% (was 73%) |
+
+- **Call [Claude, 27 Dec 2026]: ship S3 as built, and don't build the solo contract now.**
+  - On its 2+2 job, solo COMBO is worse than FREIGHT per minute and worse than PASSENGERS per run.
+  - It also doubles a sloppy solo's losing runs. So building it now would turn a good key into a poor one.
+  - Revisit if the playtest stopwatch shows a solo full contract in under about 2.5 extra minutes.
+  - If it is ever built, it changes 3 crates + oversize → 2 crates (Small, Fragile), 4 → 2 passengers (CarryOn,
+    Suitcase), and the rate 0.85 → 1.1 (pay 5,102 → 3,135).
 
 ### The full upgrade_sim at HEAD (R3, 3,000 runs)
 
@@ -3937,6 +3982,8 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
       only 2-3 points, so they are a feel call for Jake, not a balance need.
     - Passengers win per run only for a clean solo. If playtests show crews skipping them, raise passenger pay x1.15.
     - A clean crew of 2-4 owns the pillbox on run 5 (was 6).
+    - Solo COMBO ships as built: the crew contract, which pays 5,100 (27 Dec re-check). It pays a solo the most per
+      run, but FREIGHT still wins per minute. The solo contract waits.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

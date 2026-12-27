@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "Engine/TimerHandle.h"
 #include "ShipPASubsystem.generated.h"
 
 class USoundBase;
@@ -13,6 +14,8 @@ class USoundBase;
  *  announcement is local and cosmetic. Whatever decides it (a replicated state change seen on every machine) calls
  *  Announce on each machine; this machine plays the chime (2D) and AToTheMoonHUD shows the line as a subtitle until
  *  Gibby has a voice. Nothing replicates through it; late joiners hear nothing for what already happened.
+ *  Switch-on S2: a local player outside in a suit hears the line "over the radio": a SFX_RadioCrackle_01-03 squelch (2D,
+ *  random variant) as it starts and another as it ends (no voice chat exists, so the PA stands in for it).
  */
 UCLASS()
 class TOTHEMOON_API UShipPASubsystem : public UWorldSubsystem
@@ -40,6 +43,15 @@ protected:
 private:
 
 	double GetNow() const;
+
+	/** Local: is this machine's player outside in a suit now (the PA comes over the suit radio)? */
+	bool IsLocalPlayerOnRadio() const;
+
+	/** Local: one radio squelch (a random SFX_RadioCrackle_01-03, 2D). */
+	void PlayRadioCrackle();
+
+	/** The end-of-line squelch for the line shown now (replaced by the next line). */
+	FTimerHandle RadioEndTimer;
 
 	FString CurrentText;
 	double ShownAt = -100.0;

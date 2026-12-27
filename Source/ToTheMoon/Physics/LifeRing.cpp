@@ -24,6 +24,8 @@
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "HAL/IConsoleManager.h"
 #include "EngineUtils.h"
 
@@ -145,6 +147,7 @@ namespace TTMLifeRingLocal
 ALifeRing::ALifeRing()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	CatchSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/Audio/SFX/SFX_RingCatch.SFX_RingCatch")));
 	bReplicates = true;
 	SetReplicatingMovement(true);
 
@@ -207,6 +210,34 @@ void ALifeRing::BeginPlay()
 	Super::BeginPlay();
 	ApplyArt();
 	ApplyZone();
+	RingBeganPlayTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	// Loaded up front, so a catch never loads from disk; a dedicated server plays nothing
+	if (GetNetMode() != NM_DedicatedServer && !CatchSound.IsNull())
+	{
+		LoadedCatchSound = CatchSound.LoadSynchronous();
+	}
+}
+
+void ALifeRing::OnRep_HeldPerson(APawn* PreviousHeld)
+{
+	// Only a catch seen happening: not the first replication of a late joiner (before or just after BeginPlay), not a
+	// let-go, and not one person swapped for another in one update (no new WHUMP for that)
+	const UWorld* World = GetWorld();
+	const bool bJustJoined = !HasActorBegunPlay() || !World || World->GetTimeSeconds() - RingBeganPlayTime < 0.5;
+	if (HeldPerson && !PreviousHeld && !bJustJoined)
+	{
+		PlayCatchSound();
+	}
+}
+
+void ALifeRing::PlayCatchSound()
+{
+	if (GetNetMode() == NM_DedicatedServer || !LoadedCatchSound)
+	{
+		return;
+	}
+	const FVector Where = RingMesh ? RingMesh->Bounds.Origin : GetActorLocation();
+	UGameplayStatics::PlaySoundAtLocation(this, LoadedCatchSound, Where, CatchVolume);
 }
 
 void ALifeRing::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -444,6 +475,8 @@ void ALifeRing::ServerTryCatch()
 
 void ALifeRing::ServerSettleOnCatch(APawn* Person)
 {
+	// The host hears the catch here (clients through OnRep_HeldPerson)
+	PlayCatchSound();
 	if (!Person || !RingMesh || !RingMesh->IsSimulatingPhysics())
 	{
 		return;

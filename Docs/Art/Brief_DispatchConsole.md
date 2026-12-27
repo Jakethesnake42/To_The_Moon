@@ -35,8 +35,9 @@ this brief `Docs/Art/SwitchOn_Brief.md`; this file is that brief.
 
    Each key has a **Hi-Vis cap** (where the finger goes) carrying its word and an icon in Ink. The plan listed orange
    and teal; slate is the third colour.
-5. **The chosen run is marked twice:** its key is down, and a **Signal Blue diamond lamp** lights above its card (the
-   objective). The other two cards dim to 70 %.
+5. **The chosen run is marked three times:** its key is down, a **Signal Blue diamond lamp** lights above its card
+   (the objective), and its card gets a **Signal Blue border** (Review 2: the brightness gap alone did not read in
+   game). The other cards are dimmer, to the grey targets in section 3.
 6. **A locked key gets a strip of Gibby tape** that reads **NOT YET!** (the same on every key). The card explains the
    unlock with its progress, so the tape never carries text that could go stale.
 7. **The bell is a chrome hotel-desk bell** on a side shelf. It is not a use target (clients ring it by pressing a
@@ -56,8 +57,8 @@ World notes from `r2_place.py`:
 
 | | Value |
 | --- | --- |
-| **Spot** | About **(-440, 880, 35), yaw -90** (the lever's yaw: the front faces the deck side, toward the ship). That puts the console about 2.3 m beyond the lever, on the side away from the gate, so the host stands with the lever on their left and the console in front |
-| **Footprint** | 150 W (130 cabinet plus a 20 cm bell shelf on the far end from the lever) x 60 D. With yaw -90 that is X -515 to -365, Y 850 to 910 |
+| **Spot** | **(-316, 880, 35), yaw -90** as built (the lever's yaw: the front faces the deck side, toward the ship). The brief's first spot, (-440, 880), stood inside the lounge staff corridor; at -316 the cabinet clears the corridor by 18.5 cm, the lever post by 18.6 cm and the rail by 59.6 cm (`Docs/SwitchOn_Plan.md` call 18). The lever is on the host's left, about 1.1 m away, and the console is in front |
+| **Footprint** | 150 W (130 cabinet plus a 20 cm bell shelf on the far end from the lever) x 60 D. As built, the cabinet's box is X -401.5 to -250.6 |
 | **Height** | 170 overall: the key bed's front edge at 92, the hood to 148, the fascia to 170. The card tops sit at about 139 (accepted, Review 1): the lamp bosses and the fine print fit between the cards and the fascia. The lectern is 168 and the lever post 147, so it stands in line with both |
 | **Clear zones** | (a) The entrance corridor X -155 to 155 from Y 1000 down to the queue: untouched. (b) The puller's place in front of the lever (to about Y 780): untouched, at least 100 cm from the console's side. (c) 100 cm of free deck in front of the console for the host, and 60 cm to walk behind them. (d) The queue (X -150 plus or minus 60, Y -40 to 400) and the cargo route (X 0 to 300, Y -408 to 300): 4 m and more away. (e) The deck rail: at least 20 cm clear. editor-operator checks it with `get_actor_bounds` and moves the spot along Y (not toward the corridor) if a rail post or the canopy post is in the way |
 | **View test** | From the hold door (0, -408) the orange fascia reads at about 13 m. From the host's place (about 1 m in front) every card line reads. From 3 m, where the other crew wait, the key words, the card headers and the field band read |
@@ -98,8 +99,16 @@ bell about 320).
 ## 3. The cards: material and layout (gameplay-coder draws them; pipeline-artist makes the base texture)
 
 **Material `M_DispatchCard`** (pipeline-artist, from the `M_RadarScope` pattern):
-- unlit; emissive = the card's render target x `EyeAdaptationInverse` x `Brightness` (1.0 for the selected card, 0.7
-  for the others, 0.6 for a locked one);
+- unlit; emissive = the card's render target x `EyeAdaptationInverse` x a brightness, set by measurement to the grey
+  targets below. **The state's `Brightness` lifts only the paper** (Review 3): the code writes the render target's
+  alpha 1 on the paper (face, row rules, footer, the COMING SOON banner) and 0 on the header band, the field band and
+  the Signal Blue border, and the material uses `lerp(BandBrightness, Brightness, RT.a)`. `BandBrightness` is one
+  value for every state (0.86, the unselected card's), so a band keeps its swatch whether its card is chosen or not.
+  Built values: `Brightness` 2.1 selected, 0.86 unselected, 0.6 locked (`Docs/SwitchOn_Plan.md` call 20; faces
+  229-234 / 202-209 / 169-174, text cores 8-58). The first guesses of 1.0 / 0.7 / 0.6 landed at 209 / 195 / 163
+  (Review 2);
+- the selected card's render target also draws a **Signal Blue border** 0.6 cm wide just inside the card edge (over
+  the face, under nothing; the rows keep their boxes). Unselected and locked cards have none;
 - no translucency;
 - **pass test in game** (grey of the face's empty area, from the host's place on both machines; Review 1):
   - selected: **225 to 245**;
@@ -125,7 +134,7 @@ ever leaves its box.**
 
 | Row | Box (cm from the card top) | Content | Text size (cap height) | Colour on surface |
 | --- | --- | --- | --- | --- |
-| Header band | 0 to 7.0 | The run type: FREIGHT / PASSENGERS / COMBO | **4.2 cm** (reads at 3 m) | The band is the key's colour. The text is whichever of cream or Ink differs from the band by 100 grey or more: **cream on slate, cream on teal, Ink on orange** |
+| Header band | 0 to 7.0 | The run type: FREIGHT / PASSENGERS / COMBO | **3.9 cm** as built, in `Font_Dispatch_Header` (offline Roboto Bold) at its native size so it stays crisp (brief: 4.2; call 19). Reads at 3 m | The band is the key's colour. The text is whichever of cream or Ink differs from the band by 100 grey or more: **cream on slate, cream on teal, Ink on orange** |
 | 1 | 7.5 to 12.0 | Contract name (`ContractDisplayName`), max 22 characters (the passenger run is **Depot Shuttle 001**, Review 1) | **2.2 cm**, bold | Ink on Starlight |
 | Rule | 12.2 | A printed Ink rule, 0.15 cm | | |
 | 2 | 12.5 to 16.5 | What's aboard (`AboardText`), max 30 characters, with a 2.4 cm icon at the left (the key's icon) | **1.8 cm** | Ink on Starlight |
@@ -140,7 +149,7 @@ writes to them): name 22, aboard 30, advice 2 x 30, pay 20 characters.
 **Locked card:**
 - The face is drawn in `StationPanel`, and the header band in `Regolith` with the run type in Ink.
 - Rows 1-3 show the contract as usual, so the crew see what's coming.
-- Rows 4-5 are replaced by a slanted cream banner, **COMING SOON TO GATE 3** (cap 2.0, Ink), with the unlock line
+- Rows 4-5 are replaced by a slanted cream banner, **COMING SOON TO GATE 3** (cap 1.8 in Regular as built, Ink; at 2.0, or in Bold, it does not fit its box at 80 %: call 19), with the unlock line
   under it: a Signal Blue diamond, then `Fly 1 run first: 0/1` or `Fly 1 passenger run first: 0/1`.
 - The field band is hidden.
 - This is the Wish Book COMING SOON look on a card.
@@ -153,8 +162,8 @@ flip for a late joiner's first read: they get the end state.
 
 | State | Key | Card | Lamp | Tape |
 | --- | --- | --- | --- | --- |
-| **Selected** | Down: 4 cm travel, turned 8 deg about `Key_n` | Brightness 1.0 | On (Signal Blue) | – |
-| **Unlocked, not selected** | Up | Brightness 0.7 | Off | – |
+| **Selected** | Down: about 6 cm at the cap front, turned 12 deg about `Key_n` (Review 2; was 8 deg; needs the wells 13 deep) | Brightest, with the Signal Blue border | On (Signal Blue) | – |
+| **Unlocked, not selected** | Up | Dimmer, no border | Off | – |
 | **Locked** | Up, can't move | Locked layout, brightness 0.6 | Off | Shown |
 | **Gate open** (console locked until the next Hangar) | All stay as they are | As they are | As it is | – |
 
@@ -299,3 +308,74 @@ board took three passes to do:
 | DN3 | **The departure board** must show the same name as the card | Once D1 lands, select the passenger run and check that the Hangar board reads `GATE 3 · DEPOT SHUTTLE 001 · BOARDING SOON`, the card's name. One check shot | editor-operator |
 
 **Re-shoot after the fixes:** `63_DispatchCards` with D1, and one mid-flip frame for DN1 and DN2.
+
+## Review 2: the console in game (art-director, 27 Dec 2026)
+
+Shots: `Saved/Shots/S3/` (offscreen renders from the game, 12 PNGs). Sections 0, 3 and 4 above are corrected for the
+two calls below.
+
+**Verdict: fix before merge.** The console reads as a Gibby object, the palette is right, the locked card and key
+read as locked, and the board and mid-flip work. One thing fails: from the host's place, the chosen card is not clearly
+the chosen card.
+
+**Measured (grey of the card face's empty area):**
+
+| State | Target | In game |
+| --- | --- | --- |
+| Selected | 225-245 | 207-209 |
+| Unselected | 195-215 | 194-195 |
+| Locked | 160-180 | 158-168 |
+
+The step from selected to unselected is 13-15 grey, under the 25 the targets need. The lit lamp is the only clear
+cue, and it is 5 cm across.
+
+**Calls [Claude, 27 Dec 2026] (Jake is away; any can be overruled):**
+1. **The selected card also gets a Signal Blue border,** 0.6 cm, drawn into its render target (section 3). Signal Blue
+   already means "the objective" and it already marks this run with the lamp, so the border is the same signal, card
+   sized. No new colour.
+2. **The selected key travels further:** 12 deg (about 6 cm at the cap front), up from 8 deg. In the shots the
+   selected cap sits only about 12 px lower than its neighbours at 1 m. The key's bottom sits 5 cm into a 10 cm well,
+   so at 12 deg its front corner would hit the floor of the well (about 11 cm). The wells go to 13 cm deep. Until then,
+   the code caps the turn at 9 deg.
+
+## Review 3: re-review after Review 2 (art-director, 27 Dec 2026; commit a5a672c)
+
+Shots: the 12 new `Saved/Shots/S3/` renders. The built departures are folded in above:
+- the spot (-316, 880), call 18;
+- the header cap 3.9 cm in `Font_Dispatch_Header`;
+- the COMING SOON banner at cap 1.8 in Regular, call 19;
+- the brightness values, call 20.
+
+All three are accepted.
+
+**Verdict: one small must-fix, then merge.**
+
+**The picked run is obvious at a glance now.** It is marked four ways:
+- the Signal Blue border;
+- a face at 229-234 against 202-209;
+- the lit lamp;
+- the key down.
+
+From 3 m (`dispatch_*_console`) the chosen card is the bright, framed one, whichever run it is. The headers are
+crisp, the name and pay rows are bold, and the body text cores are Ink. The locked card still reads as locked: a
+Regolith band with Ink, the COMING SOON banner, a 166-174 face and the NOT YET! tape. The mid-flip G badge is now a
+solid orange disc. The board is unchanged and reads.
+
+**Lifting the whole card is not acceptable.** It pushes two reserved or brand colours off their meaning. Measured on
+the chosen card:
+- **COMBO's header** reads (252, 167, 57), hue 34 deg. Shuttle Orange is 22 deg and Hi-Vis Yellow 43 deg, so the
+  company orange is now nearer Hi-Vis than orange. Hi-Vis means grab or use, and the Hi-Vis key caps sit just below.
+- **The Hazard Red band** reads (248, 84, 88), coral, against (201, 38, 52) on the cards beside it. Same meaning, but
+  danger should not look different on the card you picked.
+- **FREIGHT's slate header** lifts from 63 to 109 grey. It still reads with cream text, but it no longer matches its
+  key.
+
+### Must fix before merge
+
+| # | What | Exact change | Who |
+| --- | --- | --- | --- |
+| S3-M1 | The selected card's brightness washes its bands | Brightness lifts only the paper (section 3). The render target's alpha is 1 on paper and 0 on the header band, the field band and the border; `M_DispatchCard` emissive = RT.rgb x `EyeAdaptationInverse` x `lerp(BandBrightness, Brightness, RT.a)`, with `BandBrightness` 0.86 for every state. Keep `Brightness` 2.1 / 0.86 / 0.6. **Pass:** on the chosen card, each band is within 15 grey and 5 deg of hue of the same band on an unselected card. COMBO's header should be about hue 20-26; the red band about (200, 40, 50); the paper still 225-245 | gameplay-coder (alpha mask in the card draw); pipeline-artist (the `M_DispatchCard` lerp) |
+
+No other blockers. Still open from Review 2, but not blocking:
+- the dark deck light (editor-operator);
+- the board's text halo (editor-operator or gameplay-coder).

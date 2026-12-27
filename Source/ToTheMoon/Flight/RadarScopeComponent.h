@@ -252,6 +252,15 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Radar|PA", meta = (ClampMin = "1", Units = "Seconds"))
 	float FieldPASeconds = 8.0f;
 
+	/** Switch-on S1 (Docs/SwitchOn_Plan.md 4.1): the company's maiden run has no field
+	 *  (UAsteroidFieldComponent::IsMaidenRunClearSkies), and Gibby says so this long into Cruise, where the field call
+	 *  would come. Every machine, from replicated state; a machine that joins later than 5 s after hears nothing. */
+	UPROPERTY(EditAnywhere, Category = "Radar|PA", meta = (MultiLine = "true"))
+	FText MaidenPALine;
+
+	UPROPERTY(EditAnywhere, Category = "Radar|PA", meta = (ClampMin = "0", Units = "Seconds"))
+	float MaidenPADelaySeconds = 12.0f;
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -280,6 +289,9 @@ private:
 	void EnsureScreen();
 	void EnsureAudio();
 	void TryBindField();
+
+	/** Local, every tick: the maiden-run line once per Cruise phase (MaidenPADelaySeconds in). */
+	void UpdateMaidenPA();
 
 	ERadarAntennaCondition ReadAntenna() const;
 	bool IsNearRange();
@@ -343,6 +355,8 @@ private:
 	bool bPictureEmpty = false;
 	bool bTestPattern = false;
 	bool bFieldBound = false;
+	/** The Cruise phase (its serial) the maiden-run line was settled for. */
+	int32 MaidenPAPhaseSerial = -1;
 
 	// Threat bar state (local)
 	bool bRockOn = false;

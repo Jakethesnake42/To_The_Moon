@@ -52,6 +52,22 @@ public:
 	/** R2, any side: the Hangar holds (between StartMission and the gate). */
 	bool IsInHangar() const { return PhaseState.bInHangar; }
 
+	/**
+	 *  Switch-on S3, server (Docs/SwitchOn_Plan.md 6.4): the Dispatch Console's run-type change inside the Hangar. Re-runs
+	 *  StartMission's run-type part for the new type and template (every OnMissionStarted reset: the ground crew's
+	 *  hold-out, the checklist, the field plan, the roster set-up, which still waits for the gate) and holds in the
+	 *  Hangar again, but KEEPS the Hangar visit: the pending order, the returns and the bank are not touched (listeners
+	 *  ask IsKeepingHangarVisit). False when not in the Hangar.
+	 */
+	bool ServerChangeRunTypeInHangar(EMissionRunType RunType, const UMissionTemplate* Template, const TCHAR* Why);
+
+	/** Switch-on S3, server: true during ServerChangeRunTypeInHangar's StartMission (its OnMissionStarting /
+	 *  OnMissionStarted broadcasts), so a per-visit system (the Wish Book) keeps its visit. */
+	bool IsKeepingHangarVisit() const { return bKeepingHangarVisit; }
+
+	/** Switch-on S3, any side: the run's mission template (null = the built-in fallback), replicated with the phase state. */
+	const UMissionTemplate* GetSelectedTemplate() const { return PhaseState.SelectedTemplate; }
+
 	/** R2, server: true during StartMission's OnMissionStarting / OnMissionStarted broadcasts when the run will hold in the
 	 *  Hangar (bInHangar is set only after them), so a reset can leave the gate-side setup (the passengers) for the gate. */
 	bool IsStartingIntoHangar() const { return bStartingIntoHangar; }
@@ -248,6 +264,9 @@ private:
 
 	/** Server: StartMission is broadcasting its resets for a run that will hold in the Hangar. */
 	bool bStartingIntoHangar = false;
+
+	/** Server: ServerChangeRunTypeInHangar is running its StartMission (the Hangar visit stays open). */
+	bool bKeepingHangarVisit = false;
 
 	/** Server: a crew-size rescale that shortens a running timer always leaves at least this many seconds. */
 	static constexpr float RescaleMinRemainingSeconds = 30.0f;

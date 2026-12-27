@@ -2,6 +2,7 @@
 
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Hazards/AsteroidFieldActor.h"
+#include "Company/CompanyComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipExteriorRoot.h"
 #include "Damage/ShipDamageComponent.h"
@@ -19,6 +20,9 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "Misc/PackageName.h"
+#include "Misc/App.h"
+#include "HAL/IConsoleManager.h"
+#include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 
 namespace TTMAsteroidFieldLocal
@@ -73,6 +77,59 @@ namespace TTMAsteroidFieldLocal
 		}
 		return !bCurrent;
 	}
+
+	const TCHAR* FieldKindName(EAsteroidFieldKind Kind)
+	{
+		switch (Kind)
+		{
+		case EAsteroidFieldKind::Light:	return TEXT("light");
+		case EAsteroidFieldKind::Full:	return TEXT("full");
+		default:						return TEXT("none");
+		}
+	}
+
+	const TCHAR* FieldOverrideName(int32 Override)
+	{
+		switch (Override)
+		{
+		case 1:		return TEXT("NavField on");
+		case 2:		return TEXT("NavField off");
+		case 3:		return TEXT("NavField template");
+		default:	return FApp::IsUnattended() ? TEXT("template, off: -unattended") : TEXT("template");
+		}
+	}
+
+	const TCHAR* FieldGentleName(int32 Mode)
+	{
+		return Mode == 1 ? TEXT("off") : (Mode == 2 ? TEXT("on") : TEXT("auto"));
+	}
+
+#if !UE_BUILD_SHIPPING
+	/** ttm.Field.Gentle auto|off|on: the record rule (Docs/SwitchOn_Plan.md 4.1). Server worlds only. */
+	FAutoConsoleCommandWithWorldAndArgs CmdFieldGentle(
+		TEXT("ttm.Field.Gentle"),
+		TEXT("ttm.Field.Gentle auto|off|on: the gentler fields on a company's first runs. auto: the record rule on template fields "
+			 "(not on NavField on); off: never (the template's field as built); on: always, also on NavField on. Server only."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(World);
+			if (!Field || !World || World->GetNetMode() == NM_Client)
+			{
+				UE_LOG(LogAsteroidField, Warning, TEXT("[Field] ttm.Field.Gentle: no field component on a server here."));
+				return;
+			}
+			if (Args.Num() == 0)
+			{
+				UE_LOG(LogAsteroidField, Display, TEXT("[Field] ttm.Field.Gentle is %s; this run's field: %s."), FieldGentleName(Field->GetGentleMode()),
+					FieldKindName(Field->GetFieldKind()));
+				return;
+			}
+			const FString& Arg = Args[0];
+			const int32 Mode = Arg.Equals(TEXT("off"), ESearchCase::IgnoreCase) || Arg == TEXT("0") ? 1
+				: (Arg.Equals(TEXT("on"), ESearchCase::IgnoreCase) || Arg == TEXT("1") ? 2 : 0);
+			Field->SetGentleMode(Mode, TEXT("ttm.Field.Gentle"));
+		}));
+#endif
 }
 
 UAsteroidFieldComponent::UAsteroidFieldComponent()
@@ -106,6 +163,8 @@ void UAsteroidFieldComponent::GetLifetimeReplicatedProps(TArray<FLifetimePropert
 	DOREPLIFETIME(UAsteroidFieldComponent, NetState);
 	DOREPLIFETIME(UAsteroidFieldComponent, ReplicatedSpec);
 	DOREPLIFETIME(UAsteroidFieldComponent, ReplicatedSpecSerial);
+	DOREPLIFETIME(UAsteroidFieldComponent, FieldKind);
+	DOREPLIFETIME(UAsteroidFieldComponent, bMaidenRunClearSkies);
 }
 
 void UAsteroidFieldComponent::BeginPlay()
@@ -121,6 +180,8 @@ void UAsteroidFieldComponent::BeginPlay()
 		DebugStream.Initialize(FMath::Rand());
 		MissionSeed = FMath::Rand();
 		LoadSpec(EMissionRunType::Cargo);
+		ReadCompanyRecord();
+		ResolveFieldKind(TEXT("begin play"), true);
 
 		if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this))
 		{
@@ -176,18 +237,149 @@ void UAsteroidFieldComponent::LoadSpec(EMissionRunType RunType)
 	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
 	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(RunType) : nullptr);
 
-	TemplateSpec = Template->AsteroidField;
-	TemplateSpec.Sanitize();
+	BaseSpec = Template->AsteroidField;
+	BaseSpec.Sanitize();
+	// ResolveFieldKind makes the spec in use from it and sends it (once per mission)
+}
 
-	// Clients generate the rocks from the same numbers (sent once per mission)
-	ReplicatedSpec = TemplateSpec;
-	++ReplicatedSpecSerial;
-	MarkNetDirty();
+EAsteroidFieldKind UAsteroidFieldComponent::KindForCompanyRecord(int32 RunsCompleted, int32 FieldRunsCompleted)
+{
+	if (RunsCompleted <= 0)
+	{
+		return EAsteroidFieldKind::None;
+	}
+	return FieldRunsCompleted <= 1 ? EAsteroidFieldKind::Light : EAsteroidFieldKind::Full;
+}
+
+void UAsteroidFieldComponent::ReadCompanyRecord()
+{
+	if (DebugRecordRuns >= 0)
+	{
+		RecordRunsCompleted = DebugRecordRuns;
+		RecordFieldRunsCompleted = DebugRecordFieldRuns;
+		return;
+	}
+	// The server's own company (a client's copy is never read: this runs on the server only)
+	const UCompanyComponent* Company = UCompanyComponent::Get(this);
+	RecordRunsCompleted = Company ? Company->GetNetState().Company.Record.RunsCompleted : 0;
+	RecordFieldRunsCompleted = Company ? Company->GetNetState().Company.Record.FieldRunsCompleted : 0;
+}
+
+bool UAsteroidFieldComponent::IsFieldWantedBeforeRecord() const
+{
+	switch (DebugFieldOverride)
+	{
+	case 1:		return true;
+	case 2:		return false;
+	case 3:		return BaseSpec.bEnabled || bDebugTemplateEnabled;
+	// Headless suites keep their timings: in an -unattended process the template's field counts as off
+	default:	return (BaseSpec.bEnabled || bDebugTemplateEnabled) && !FApp::IsUnattended();
+	}
+}
+
+void UAsteroidFieldComponent::ResolveFieldKind(const TCHAR* Why, bool bSpecReloaded)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	if (NetState.State == EAsteroidFieldState::Active)
+	{
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Field kind kept (%s): a field is awake."), Why);
+		return;
+	}
+
+	EAsteroidFieldKind Kind = EAsteroidFieldKind::None;
+	bool bMaiden = false;
+	const bool bWanted = IsFieldWantedBeforeRecord();
+	// auto: the record rule on template fields only, so NavField on still gives the field as built
+	const bool bRule = GentleMode == 2 || (GentleMode == 0 && DebugFieldOverride != 1);
+	if (bWanted)
+	{
+		Kind = bRule ? KindForCompanyRecord(RecordRunsCompleted, RecordFieldRunsCompleted) : EAsteroidFieldKind::Full;
+		bMaiden = bRule && RecordRunsCompleted <= 0;
+	}
+
+	const bool bChanged = Kind != FieldKind || bMaiden != bMaidenRunClearSkies;
+	if (bChanged || bSpecReloaded)
+	{
+		FAsteroidFieldSpec Spec = BaseSpec;
+		if (Kind == EAsteroidFieldKind::Light)
+		{
+			Spec.CrosserCount = FMath::Clamp(LightCrosserCount, 0, 32);
+			Spec.SoloCrosserCount = FMath::Clamp(LightSoloCrosserCount, 0, 32);
+			Spec.LargeCrossers = FMath::Clamp(LightLargeCrossers, 0, 32);
+			Spec.MediumCrossers = FMath::Clamp(LightMediumCrossers, 0, 32);
+			Spec.Sanitize();
+		}
+		TemplateSpec = Spec;
+		// Clients generate the rocks from the same numbers (they wait for the serial the wake names)
+		ReplicatedSpec = TemplateSpec;
+		++ReplicatedSpecSerial;
+		FieldKind = Kind;
+		bMaidenRunClearSkies = bMaiden;
+		MarkNetDirty();
+	}
+	if (bChanged || bSpecReloaded)
+	{
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Field this run: %s (%s): %s, gentle %s, record %d run(s), %d field run(s)%s%s; crossers %d (%d solo), %d large, %d medium."),
+			TTMAsteroidFieldLocal::FieldKindName(Kind), Why, TTMAsteroidFieldLocal::FieldOverrideName(DebugFieldOverride),
+			TTMAsteroidFieldLocal::FieldGentleName(GentleMode), RecordRunsCompleted, RecordFieldRunsCompleted,
+			DebugRecordRuns >= 0 ? TEXT(" (debug record)") : TEXT(""), bMaiden ? TEXT(", maiden run: clear skies") : TEXT(""),
+			TemplateSpec.CrosserCount, TemplateSpec.SoloCrosserCount, TemplateSpec.LargeCrossers, TemplateSpec.MediumCrossers);
+	}
+	if (Kind == EAsteroidFieldKind::None && NetState.State == EAsteroidFieldState::Planned)
+	{
+		SetState(EAsteroidFieldState::None, TEXT("no field this run any more"));
+	}
+}
+
+void UAsteroidFieldComponent::SetGentleMode(int32 InMode, const TCHAR* Why)
+{
+	GentleMode = FMath::Clamp(InMode, 0, 2);
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Debug: gentle fields %s (%s)."), TTMAsteroidFieldLocal::FieldGentleName(GentleMode), Why);
+	ResolveFieldKind(Why);
+}
+
+void UAsteroidFieldComponent::SetDebugRecordOverride(int32 RunsCompleted, int32 FieldRunsCompleted)
+{
+	DebugRecordRuns = RunsCompleted;
+	DebugRecordFieldRuns = FMath::Max(0, FieldRunsCompleted);
+	ReadCompanyRecord();
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Debug: record %s."), DebugRecordRuns >= 0
+		? *FString::Printf(TEXT("override %d run(s), %d field run(s)"), DebugRecordRuns, DebugRecordFieldRuns) : TEXT("from the company again"));
+	ResolveFieldKind(TEXT("debug record"));
+}
+
+void UAsteroidFieldComponent::PassFieldAtCruiseLimit(const TCHAR* Why)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	if (NetState.State == EAsteroidFieldState::Active)
+	{
+		const int32 Hits = NetState.HitsLight + NetState.HitsHeavy;
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s with the ship in the field: passed now (%d hit(s), L%d H%d, %d glancing, %d near miss(es)); rocks cleared."),
+			Why, Hits, NetState.HitsLight, NetState.HitsHeavy, NetState.Glancing, NetState.NearMisses);
+		SetState(EAsteroidFieldState::Passed, Why);
+	}
+	else if (NetState.State == EAsteroidFieldState::Planned)
+	{
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s before the field woke: no field this leg."), Why);
+		SetState(EAsteroidFieldState::None, Why);
+	}
+	if (NetState.DebugRocks.Num() > 0)
+	{
+		ClearDebugRocks(Why);
+	}
+	bTrackingRecovery = false;
 }
 
 void UAsteroidFieldComponent::HandleMissionStarted(EMissionRunType RunType)
 {
 	LoadSpec(RunType);
+	ReadCompanyRecord();
 	MissionSeed = FMath::Rand();
 	LegIndex = 0;
 
@@ -207,26 +399,18 @@ void UAsteroidFieldComponent::HandleMissionStarted(EMissionRunType RunType)
 	bTrackingRecovery = false;
 	NetState.Aims.Reset();
 	SetState(EAsteroidFieldState::None, TEXT("mission start"));
+	ResolveFieldKind(TEXT("mission start"), true);
 	RefreshGenerated();
 	MarkNetDirty();
 
-	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Mission start: field %s for this run (%s)%s."),
-		IsFieldWantedThisLeg() ? TEXT("on") : TEXT("off"),
-		DebugFieldOverride == 1 ? TEXT("NavField on") : (DebugFieldOverride == 2 ? TEXT("NavField off") : TEXT("template")),
-		bHadField ? TEXT(", previous field cleared") : TEXT(""));
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Mission start: field %s for this run (%s, %s)%s."),
+		IsFieldWantedThisLeg() ? TEXT("on") : TEXT("off"), TTMAsteroidFieldLocal::FieldOverrideName(DebugFieldOverride),
+		TTMAsteroidFieldLocal::FieldKindName(FieldKind), bHadField ? TEXT(", previous field cleared") : TEXT(""));
 }
 
 bool UAsteroidFieldComponent::IsFieldWantedThisLeg() const
 {
-	if (DebugFieldOverride == 1)
-	{
-		return true;
-	}
-	if (DebugFieldOverride == 2)
-	{
-		return false;
-	}
-	return TemplateSpec.bEnabled;
+	return FieldKind != EAsteroidFieldKind::None;
 }
 
 float UAsteroidFieldComponent::GetCruiseSecondsFloor() const
@@ -258,6 +442,7 @@ void UAsteroidFieldComponent::OnCruiseLegStarted(const FShipNavLegInfo& Leg, con
 	{
 		SetState(EAsteroidFieldState::Passed, TEXT("a new Cruise leg started"));
 	}
+	ResolveFieldKind(TEXT("Cruise start"));
 	if (!IsFieldWantedThisLeg())
 	{
 		if (NetState.State == EAsteroidFieldState::Planned)
@@ -276,8 +461,8 @@ void UAsteroidFieldComponent::OnCruiseLegStarted(const FShipNavLegInfo& Leg, con
 	SetState(EAsteroidFieldState::Planned, TEXT("Cruise leg with a field"));
 	MarkNetDirty();
 
-	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Planned: seed %d, field %.0f-%.0f m into a %.0f m leg (wakes %.0f m ahead of it), leg %.0f s on AUTO."),
-		NetState.Seed, Spec.FieldStartM, Spec.FieldStartM + Spec.FieldLengthM, Leg.LegLength, Spec.FieldSpawnLeadM, Leg.LegSeconds);
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Planned (%s field): seed %d, field %.0f-%.0f m into a %.0f m leg (wakes %.0f m ahead of it), leg %.0f s on AUTO."),
+		TTMAsteroidFieldLocal::FieldKindName(FieldKind), NetState.Seed, Spec.FieldStartM, Spec.FieldStartM + Spec.FieldLengthM, Leg.LegLength, Spec.FieldSpawnLeadM, Leg.LegSeconds);
 }
 
 void UAsteroidFieldComponent::SetState(EAsteroidFieldState NewState, const TCHAR* Why)
@@ -336,9 +521,18 @@ void UAsteroidFieldComponent::Wake(const FShipNavNetState& Sim, const TCHAR* Why
 	{
 		++Counts[static_cast<int32>(Rock.Kind)];
 	}
-	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Wake (%s): seed %d, ship at %.0f m (R %.0f U %.0f) %.0f m/s, %d player(s): %d crossers, %d drifters, %d junk, %d decor; field %.0f-%.0f m."),
-		Why, NetState.Seed, Sim.Distance, Sim.Lateral, Sim.Vertical, Sim.Speed, Players,
-		Counts[static_cast<int32>(EAsteroidRockKind::Crosser)], Counts[static_cast<int32>(EAsteroidRockKind::Drifter)],
+	int32 CrosserSizes[3] = {};
+	for (const FAsteroidRock& Rock : Rocks)
+	{
+		if (Rock.Kind == EAsteroidRockKind::Crosser)
+		{
+			++CrosserSizes[FMath::Clamp(static_cast<int32>(Rock.Size), 0, 2)];
+		}
+	}
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Wake (%s, %s field): seed %d, ship at %.0f m (R %.0f U %.0f) %.0f m/s, %d player(s): %d crossers (S%d M%d L%d), %d drifters, %d junk, %d decor; field %.0f-%.0f m."),
+		Why, TTMAsteroidFieldLocal::FieldKindName(FieldKind), NetState.Seed, Sim.Distance, Sim.Lateral, Sim.Vertical, Sim.Speed, Players,
+		Counts[static_cast<int32>(EAsteroidRockKind::Crosser)], CrosserSizes[0], CrosserSizes[1], CrosserSizes[2],
+		Counts[static_cast<int32>(EAsteroidRockKind::Drifter)],
 		Counts[static_cast<int32>(EAsteroidRockKind::Junk)], Decor.Num(), NetState.FieldStartX, NetState.FieldEndX);
 
 	if (ShownState != EAsteroidFieldState::Active)
@@ -1633,8 +1827,13 @@ void UAsteroidFieldComponent::GetDebugLines(TArray<FString>& OutLines) const
 	{
 		const double Now = GetServerNow();
 		const float Invulnerable = FMath::Max(0.0f, static_cast<float>(LastDamageTime + Spec.InvulnerabilitySeconds - Now));
+		OutLines.Add(FString::Printf(TEXT("  Server: this run %s%s, gentle %s, record %d run(s) %d field run(s)%s, template %s%s"),
+			TTMAsteroidFieldLocal::FieldKindName(FieldKind), bMaidenRunClearSkies ? TEXT(" (maiden run)") : TEXT(""),
+			TTMAsteroidFieldLocal::FieldGentleName(GentleMode), RecordRunsCompleted, RecordFieldRunsCompleted,
+			DebugRecordRuns >= 0 ? TEXT(" (debug)") : TEXT(""), BaseSpec.bEnabled ? TEXT("has a field") : TEXT("has none"),
+			bDebugTemplateEnabled ? TEXT(" (NavField template enabled)") : TEXT("")));
 		OutLines.Add(FString::Printf(TEXT("  Server: override %s, fixed seed %s, god %s, invulnerable %.1f s, mood near misses %d, mission seed %d, leg %d"),
-			DebugFieldOverride == 1 ? TEXT("on") : (DebugFieldOverride == 2 ? TEXT("off") : TEXT("template")),
+			TTMAsteroidFieldLocal::FieldOverrideName(DebugFieldOverride),
 			DebugFixedSeed >= 0 ? *FString::FromInt(DebugFixedSeed) : TEXT("none"), bGodMode ? TEXT("ON") : TEXT("off"),
 			Invulnerable, MoodNearMissesThisField, MissionSeed, LegIndex));
 
@@ -1689,6 +1888,23 @@ void UAsteroidFieldComponent::RunDebugCommand(APlayerController* From, const FSt
 			}
 			else if (Part.Equals(TEXT("template"), ESearchCase::IgnoreCase))
 			{
+				// The template's own setting, also in an -unattended process (the default 0 counts as off there)
+				DebugFieldOverride = 3;
+				bDebugTemplateEnabled = false;
+				bChanged = true;
+			}
+			else if (Part.Equals(TEXT("enabled"), ESearchCase::IgnoreCase) && DebugFieldOverride == 3)
+			{
+				// NavField template enabled: as if the template turned its field on (tests, until DA_Mission_* do)
+				bDebugTemplateEnabled = true;
+			}
+			else if (Part.Equals(TEXT("asset"), ESearchCase::IgnoreCase) && DebugFieldOverride == 3)
+			{
+				bDebugTemplateEnabled = false;
+			}
+			else if (Part.Equals(TEXT("default"), ESearchCase::IgnoreCase))
+			{
+				// As a real run decides (the template, off in an -unattended process); keeps "enabled"
 				DebugFieldOverride = 0;
 				bChanged = true;
 			}
@@ -1702,15 +1918,16 @@ void UAsteroidFieldComponent::RunDebugCommand(APlayerController* From, const FSt
 		if (bChanged)
 		{
 			UE_LOG(LogAsteroidField, Log, TEXT("[Field] Debug: NavField %s by %s."), *Args, *Who);
+			ResolveFieldKind(TEXT("NavField"));
 		}
-		OutLines.Add(FString::Printf(TEXT("field %s from the next Cruise start (%s), seed %s; Cruise with a field: at least %.0f s. Now: %s."),
-			IsFieldWantedThisLeg() ? TEXT("ON") : TEXT("off"),
-			DebugFieldOverride == 1 ? TEXT("forced on") : (DebugFieldOverride == 2 ? TEXT("forced off") : TEXT("template")),
+		OutLines.Add(FString::Printf(TEXT("field %s (%s) from the next Cruise start (%s%s), seed %s; Cruise with a field: at least %.0f s. Now: %s."),
+			IsFieldWantedThisLeg() ? TEXT("ON") : TEXT("off"), TTMAsteroidFieldLocal::FieldKindName(FieldKind),
+			TTMAsteroidFieldLocal::FieldOverrideName(DebugFieldOverride), bDebugTemplateEnabled ? TEXT(", enabled") : TEXT(""),
 			DebugFixedSeed >= 0 ? *FString::FromInt(DebugFixedSeed) : TEXT("random per mission"),
 			TemplateSpec.CruiseSecondsWithField, AsteroidField::StateName(NetState.State)));
 		if (!bChanged)
 		{
-			OutLines.Add(TEXT("usage: NavField on|off|template [seed <n>|seed random]"));
+			OutLines.Add(TEXT("usage: NavField on|off|template [enabled|asset]|default [seed <n>|seed random]"));
 		}
 	}
 	else if (Command.Equals(TEXT("FieldStatus"), ESearchCase::IgnoreCase))

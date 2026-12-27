@@ -86,6 +86,15 @@ protected:
 
 public:
 
+	// ---- Crew body possession (physics-netcode, UToTheMoonCharacterMovementComponent::ServerAckPossessionFromMove) ----
+
+	/** The owner's restart count, sent with each of its pawn's moves: on the controller, not the pawn, because the owner's
+	 *  copy of a pawn can be culled by relevancy and come back fresh (dead, spectating far from the body), and a count on
+	 *  that copy's movement component would start again at 0. Local: bumped at each ClientRestart of a pawn (4 bits). */
+	uint8 CrewOwnerRestartCount = 0;
+	/** Server: the newest restart count seen in this player's moves (-1: none yet). */
+	int32 CrewServerRestartCountSeen = -1;
+
 	// ---- Use interaction (see IUseInteractable) ----
 
 	/** Local: the usable actor under the crosshair, or null. */

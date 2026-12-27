@@ -1,6 +1,6 @@
 # Switch-On Plan: turn on what is built, and let the crew pick the run (stages S1-S3)
 
-**Status (25 Dec 2026): spec only, nothing built.** Owner: game-designer. Comes **straight after R3 and before the
+**Status (25 Dec 2026): S1 and S2 built (claude/switchon-s1, cdba186), needs playtest; 4.2 (popped tie-down in the passenger level) set with S3. S3 built and placed (0e20122, e9715b6), headless test passed, needs playtest.** Owner: game-designer. Comes **straight after R3 and before the
 pillbox (P1-P3)** in milestone 5 (`Docs/Roadmap.md`). Every call is **[Claude, 25 Dec 2026]** unless marked; Jake is
 away, so change any. Numbers are PLACEHOLDERS for economy-designer unless they quote the built game.
 
@@ -173,7 +173,7 @@ A waist-high 1960s console on the Gate 3 deck, beside the OPEN THE GATE lever.
 - **Three chunky piano-key buttons**, like an old radio's presets: **FREIGHT**, **PASSENGERS** and **COMBO**. One key is
   always down.
 - **Above each key, a flip card** shows the contract:
-  - its name (from the template: "Gibby Freight 001", "Gibby Scenic Shuttle 001", "Depot Combo 001");
+  - its name (from the template: "Gibby Freight 001", "Depot Shuttle 001", "Depot Combo 001");
   - what's aboard ("4 crates: 1 fragile, 1 heavy" / "4 passengers and their bags" / "3 crates and 4 passengers");
   - the pay;
   - crew advice;
@@ -196,7 +196,7 @@ A waist-high 1960s console on the Gate 3 deck, beside the OPEN THE GATE lever.
 
 | | FREIGHT | PASSENGERS | COMBO |
 | --- | --- | --- | --- |
-| Pay line | "Pays up to 2,500" (the best possible gross from the template and CSV) | the same idea, fares included | the same, at the Combo Saver rate |
+| Pay line | "Pays up to 3,100" (the best possible gross from the template and CSV) | the same idea, fares included | the same, at the Combo Saver rate |
 | Crew advice | "Any crew. Easiest solo." | "Best with 2+: someone flies, someone serves." | "Best with 3-4: the biggest job Gibby has." |
 | What's aboard | crates, with Fragile and Heavy named | passengers and bags | both |
 | Field | "ASTEROID AREA" when this run has one (none on a maiden run, "LIGHT" on the light field) | same | same |
@@ -355,6 +355,94 @@ No new saved fields. `SaveVersion` stays.
 - [ ] A late joiner in the Hangar sees the key down and the right dock; one joining after the gate sees the run.
 - [ ] CONTINUE: the next Hangar has last run's key down.
 
+### S1 and S2 playtest checklist (reviewer-qa, 25 Dec 2026)
+
+Set `ttm.Company.TestSaves 1` first. Use `ttm.HazardPayTest` only through its script.
+
+Covered by the headless scripts (no picture, no sound; `field_headless.sh`, `hazard_pay_headless.sh`): field kind for each record and the crossers in it, solo and 2-player (no lag by default); the maiden line once and the field call once per field run; the field passed at the Cruise limit, no later hits, the blowout skipped; a full-field AUTO cargo run docking on default fuel; hazard pay 0, 40, 40, 100, 0 through real statements.
+
+Solo:
+- [ ] A packaged build opens `Lvl_PassengerRun` in the Hangar; a passenger run with a field, then a freight run picked on the console. Nothing missing or silent.
+- [ ] Fresh company: maiden line and no field on run 1, light field on runs 2 and 3, full on run 4.
+- [ ] Crawl at 40 m/s to the real Cruise limit (about 6 minutes, no cvar): field clears, late fee billed, no blowout.
+- [ ] Mixed run, hit the hold: a tie-down pops and welds back (after 4.2 is set).
+- [ ] Every other script under `Tools/Tests/` still passes unchanged.
+
+2 players (then 100 ms and 200 ms with 2% loss):
+- [ ] A passenger run with a field during the drinks service: cups, knock-downs and moods match on both screens.
+- [ ] Client in the cabin as the field passes at the limit: rocks vanish on both.
+- [ ] Join late during a field: same rocks as the host, no replayed maiden line or one-shot sounds.
+- [ ] Tick by ear: rumble, crate bump, suit breath (wearer only), radio squelch (outside player only), telescope, vending, booth, cushion, plip, squeal, ring catch.
+
+Try to break it:
+- [ ] `MissionStart` during the takeoff roll, while someone is outside, and while a passenger is at the telescope: no loop left.
+- [ ] Disconnect or black out while outside: the breath stops.
+- [ ] Carry a passenger away from the telescope: the ticking stops.
+- [ ] Shake a full hold (launch with loose crates): bumps do not turn into a roar, no network hitch.
+- [ ] `ttm.Field.Gentle` and `NavField` while a field is awake: the field does not change under you.
+- [ ] Finish a run as a TOTAL LOSS on the light field: the next field is still light.
+
+### S3 playtest checklist (reviewer-qa, 27 Dec 2026)
+
+Templates filled, console and C-02 placed, `dispatch_headless.sh` passed (27 Dec, e9715b6).
+
+Solo:
+- [ ] Fresh company: the session starts on FREIGHT; PASSENGERS and COMBO buzz and say what opens them.
+- [ ] After one run, "NEW AT GATE 3: passenger runs!" and the key opens; after a passenger run, COMBO.
+- [ ] FREIGHT, COMBO, PASSENGERS, FREIGHT: the dock shows 4 crates / 3 crates and bags / bags / 4 crates. Nothing floats, falls or is left behind.
+- [ ] Each card reads clearly from the deck; the pay matches what a perfect run pays.
+- [ ] Order from the Wish Book, change run, open the gate: the order arrives and the bank is charged once.
+- [ ] A passenger run chosen at the console boards one roster; its launch, checklist and payout are that run's.
+- [ ] The console stands flat, clear of the lever, the rail, the departure board and the lounge corridor; you can walk the corridor and the staff door.
+- [ ] Pick each run: the blue border and lamp move to it with no card flip, on the host's and a client's screen; all text is readable and unclipped.
+- [ ] A hold hit on a run in `Lvl_PassengerRun` pops a tie-down; weld it back.
+
+2 players:
+- [ ] The client presses: bell and "would like" on both screens, nothing moves. Spam it: one notice per 5 s.
+- [ ] The host changes the run while the client stands among the crates, walks into them, or presses E on one: the client sees the same crates vanish and return, in the right places.
+- [ ] A client joins after a change: same key down, same cards, board and dock, with no clunk, flip or clack on joining.
+- [ ] Both Next run HUD lines read right (host: change it; client: suggest).
+
+With lag (`Net PktLag=150`, `Net PktLoss=2`):
+- [ ] Changes reach the client's cards, board and dock together within a moment; no crate hangs in mid-air or stays solid while hidden.
+
+Try to break it:
+- [ ] Client presses a key in the same moment the host finishes OPEN THE GATE; host starts holding the lever and then presses a key.
+- [ ] Alternate COMBO and FREIGHT as fast as allowed: one oversize item on COMBO (it can reroll), never two, no crates under the deck.
+- [ ] Change run while wearing a suit, holding a welder, pushing the cart or holding the fuel nozzle: everything goes home cleanly.
+- [ ] Client disconnects just after ringing; host presses a key while the client is still loading in.
+- [ ] Packaged build: cards, header font, tape, lamps and the three sounds present; `Content/Legal/ThirdPartyNotices.txt` is in the build folder.
+
+### Knocked-out bodies playtest checklist (reviewer-qa, 27 Dec 2026)
+
+`Blackout`, `Kill`, `Revive` on a named player. Watch the body on the faller's screen, the host's and a third player's.
+
+Solo:
+- [ ] Black out standing, sprinting, crouching and jumping: the body ends on its back or side, not kneeling or on its face, and stops twitching within a few seconds.
+- [ ] Black out against a wall, on a seat, across a crate and on luggage: no endless shaking; it comes to rest.
+- [ ] Set a carried body down, and toss it: note if it stays face down (the roll only runs for the first 4 s of a ragdoll).
+
+3 players (host, A who blacks out, B who watches), then again with `Net PktLag=200`, `Net PktLoss=2` on A, then on B:
+- [ ] A sprints and blacks out: on all three screens the body goes down where A stopped, within half a second, without sitting up, sliding or being dragged.
+- [ ] A crouching when it hits: the same.
+- [ ] B joins after A is already down: the body is lying, in the right place (note if it visibly falls again).
+- [ ] Two or three down at once in the hold: no frame drop, all come to rest.
+
+Try to break it:
+- [ ] In the first half second: pick the body up, revive it, kill it, open the airlock around it.
+- [ ] Revive and black out again at once: the second fall looks like the first.
+- [ ] A disconnects while limp, and in the first half second of going limp.
+- [ ] Black out on the moving ship, in a jolt, and outside: nothing stretches or flies off.
+- [ ] After a respawn with `Net PktLag=100`, `Net PktLoss=2`, A walks off at once: no snap back. Repeat 10 times.
+- [ ] Kill A, then start a new mission (or `Revive`) within a second, while A holds W: A can still move on the host's screen afterwards.
+- [ ] A has been in the body for about a minute (under two) before that: same check (a stuck server copy would last about as long as A had been in the body).
+- [ ] A joins while B's body is already down (open floor, against a wall, between crates): it appears lying, without a second fall, shaking or passing through a wall. Also with two bodies down.
+- [ ] The same with the body in a doorway, or pressed against a thin wall or door: no part of it shows on the other side.
+- [ ] With `Net PktLag=500`, A is killed and revived at once, several times: A can always walk on the host's screen within 2 s.
+- [ ] A dies with the body far from the living crew (adrift outside, over 150 m from whoever A watches, for 10 s), then a new mission puts A back in it: A can walk on the host's screen.
+- [ ] Join a host that is still loading or stuttering, then die and be revived: A can walk on the host's screen.
+- [ ] Lying bodies: hands and head come to rest without sliding, and nothing falls in slow motion.
+
 ## 9. Playtest checklist (Jake's crew, after S3)
 
 - [ ] A new company in a packaged build: did the first three runs (freight, passengers, combo) feel like a ramp, or
@@ -391,3 +479,52 @@ No new saved fields. `SaveVersion` stays.
 8. FREIGHT first, PASSENGERS after 1 run, COMBO after 1 passenger run; old saves find them open.
 9. Every imported sound plays or has a written reason; the radio crackle frames the PA for suited players outside; the
    suit breath gives way to V5's bad-air breath.
+10. The field starts 2,800 m into Cruise in all three templates (`FieldStartM`, set by
+    `Tools/Tests/mission/s1_make_templates.py`; the code default 1,200 stays for the F4 tests). At 1,200 the rocks woke
+    1.7 s into Cruise, so Gibby's field call came as Cruise began; at 2,800 they wake about 15 s in on AUTO, reach the
+    ship at 23 s and are passed at about 46 s, inside the cargo 90 s and passenger 120 s legs. The maiden-run line
+    (12 s in) only plays on a run with no field, so the two never meet [Claude, 25 Dec 2026].
+
+### S3 build calls (gameplay-coder, 27 Dec 2026; change any)
+
+11. Each key's Use target is its own small replicated actor (`ADispatchKeyTarget`, spawned by the console on the
+    server at the `Use_n` socket), because the Use trace and `ServerBeginUse` address actors, not components
+    [Claude, 27 Dec 2026].
+12. The locks are worked out on every machine from the replicated company record (the Wish Book's way); the chosen
+    key from the director's replicated `SelectedTemplate`. No new saved or replicated key state [Claude, 27 Dec 2026].
+13. A template with an empty card field uses the run type's default text (the same text `s3_fill_templates.py` writes),
+    so the console reads right before the templates are filled [Claude, 27 Dec 2026].
+14. The departure board in the Hangar reads GATE 3 CLOSED / the contract / BOARDING SOON, three flip clacks on a
+    change, none on joining [Claude, 27 Dec 2026].
+15. "NEW AT GATE 3: passenger runs!" is a `[Company]` notice on every HUD when a key opens (same company, locked to
+    open), not a statement line [Claude, 27 Dec 2026].
+16. The session-start rule (the newest open key) only applies where the level has a console and the Hangar is on;
+    otherwise the level rule stands, so `-unattended`, `ttm.SkipHangar 1` and `Lvl_CargoRun` are unchanged. CONTINUE
+    reuses the last run's type through `TryRequestNextRun`, unchanged [Claude, 27 Dec 2026].
+17. The pay line is the statement's best gross worked out from the level's crates and the template (per line rounding,
+    as `UPayoutComponent` builds it): FREIGHT 3,100, PASSENGERS 3,100, COMBO 5,102 (the planned 5,100 is rounded per
+    line). The solo combo contract (3,135) is not built (MixedRuns "Not built: the solo contract"), so solo shows the
+    crew figure [Claude, 27 Dec 2026].
+18. S3 polish (art Review 2): the console stands at **(-316, 880, 35)**, yaw -90, not the brief's (-440, 880). In
+    Lvl_PassengerRun the brief's spot is inside the lounge staff corridor (`SM_Lounge_Corridor`, X -610 to -420, with
+    collision), in front of `LG_StaffDoor`, with `LG_MopBucket` inside the cabinet. At -316 the cabinet's box (X -401.5
+    to -250.6) clears the corridor by 18.5 cm, the lever's post by 18.6 cm (the handle swings along Y, 37 cm off) and
+    the rail line by 59.6 cm; the lever is still on the host's left, about 1.1 m away [Claude, 27 Dec 2026].
+19. Card text: the run type in `Font_Dispatch_Header` (offline Roboto Bold) at its native size (cap 78 px = 3.9 cm, so
+    it stays crisp, against the brief's 4.2 cm); every other row in the engine's runtime Roboto, rasterised at its own
+    size: Bold for the contract name, the pay and the field band, Regular for the body, the COMING SOON banner and the
+    unlock line (in Bold those two do not fit their boxes at 80 %). The banner's cap is 1.8 cm (brief: 2.0): at 2.0 it
+    needs 650 px of a 608 px box even at 80 % [Claude, 27 Dec 2026].
+20. Card brightness 2.1 selected, 0.86 unselected, 0.6 locked, measured in the rendered shots
+    (`Tools/Tests/mission/dispatch_greys.py`): 229-234 / 202-209 / 169-174, text cores 8-58. The brightness scales the
+    whole card, so the chosen card's header band and Hazard Red band read lighter than their swatches too (art-director
+    to judge). The selected card's Signal Blue border is drawn into its texture; a selection change redraws the card in
+    place with no flip (the flip stays for content changes), on every machine from the replicated selection
+    [Claude, 27 Dec 2026].
+21. S3-M1 (art Review 3): the state's brightness lifts only the paper. Each card has a second render target, an R8
+    paper mask the card's size (1 paper, 0 on the header band, the field band and the Signal Blue border), drawn with
+    opaque rects in the same pass; `M_DispatchCard` emissive = Card x `EyeAdaptationInverse` x
+    `lerp(BandBrightness 0.86, Brightness, Mask.R)`. A separate mask rather than the card target's alpha: canvas text
+    blended over a band would write its coverage into the alpha and lift a fringe round the band text. A locked card's
+    Regolith header now also sits at 0.86 (about 180 grey over a 169 face). Lvl_CargoRun is off `MapsToCook` (6.7):
+    only test code loads it, and the map stays for the tests [Claude, 27 Dec 2026].

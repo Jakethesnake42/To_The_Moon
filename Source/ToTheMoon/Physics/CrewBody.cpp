@@ -38,9 +38,16 @@
 #include "Engine/World.h"
 #include "CollisionQueryParams.h"
 #include "Serialization/Archive.h"
+#include "HAL/IConsoleManager.h"
 
 namespace TTMCrewBodyLocal
 {
+#if !UE_BUILD_SHIPPING
+	/** Test override of the fall kick's side angle (deg, -90..90); outside that range the movement component's own. */
+	TAutoConsoleVariable<float> CVarCrewBodyFallSideDeg(TEXT("ttm.CrewBody.FallSideDeg"), 1000.0f,
+		TEXT("Crew body: force the ragdoll fall kick's side angle (deg, -90..90) for tests; anything else uses the movement component's knob."));
+#endif
+
 	UToTheMoonCharacterMovementComponent* CrewBodyMoveOf(const ACharacter* Character)
 	{
 		return Character ? Cast<UToTheMoonCharacterMovementComponent>(Character->GetCharacterMovement()) : nullptr;
@@ -85,9 +92,29 @@ namespace TTMCrewBodyLocal
 	constexpr float TTMCrewBodyKneelCheckAfterSeconds = 0.6f;
 	/** The face-down roll grows by this much of itself per second face down (capped at x3). */
 	constexpr float TTMCrewBodyRightingGrowPerS = 2.0f;
+	/** On a machine that does not drive the body (the server of a remote client's body, a simulated proxy) the ragdoll
+	 *  waits for the owner's first Limp move (bReplicatedCrewLimpMoving): the owner's moves from before it knew keep the
+	 *  capsule running (limp to lying measured 32 / 166 / 250 ms at 0 / 100 / 200 ms lag, 18 / 97 / 144 cm), and a ragdoll
+	 *  already down was dragged that far by its leash (sat up or rolled face down). The cap (s) is only for an owner that
+	 *  never answers: a proxy waits the faller's round trip plus a net update, so 1.0 covers 400 ms round trips. */
+	constexpr float TTMCrewBodyRagdollWaitLieMaxSeconds = 1.0f;
 	/** The ragdoll starts with at most this speed (cm/s) of the capsule's. V5: 100 (was 200), so a body that blacks out at a
 	 *  run lands near its capsule and the leash does not drag it back for a second after the fall (the settle). */
 	constexpr float TTMCrewBodyRagdollStartMaxCmS = 100.0f;
+	/** The fall kick (ApplyCrewRagdollFallKick) only when the ragdoll starts from a pose with the pelvis more than this
+	 *  high (cm) over the capsule's bottom: standing (81-94 measured) or crouched (38: a late joiner's copy of a body that
+	 *  went down before it came starts from the animated crouch of the lying capsule), not one already lying (about 15).
+	 *  A late joiner's copy is laid down instead (ApplyCrewRagdollLyingStart): unkicked, the crouch slumps face down on its
+	 *  knees (pelvis 40 cm up, front Z -0.95, 4.4 s), and kicked it sits back on its heels (36 cm up, still moving at 4.4 s;
+	 *  watcher, 27 Dec 2026). */
+	constexpr float TTMCrewBodyKickPelvisMinCm = 25.0f;
+	/** The late joiner's lying start checks its room with spheres of this radius (cm), this far above the pelvis's height. */
+	constexpr float TTMCrewBodyLieTraceRadiusCm = 8.0f;
+	constexpr float TTMCrewBodyLieTraceLiftCm = 10.0f;
+	/** The late joiner's lying start: the arms hang this far (deg) out from the body's sides. */
+	constexpr float TTMCrewBodyLieArmOutDeg = 12.0f;
+	/** A late copy with no room to lie at the capsule's spot may have its pelvis moved this far (cm, capped by the leash slack). */
+	constexpr float TTMCrewBodyLieShiftMaxCm = 35.0f;
 
 	/** V5 pose profiles of the cosmetic ragdoll (CrewRagdollProfile). */
 	enum class ECrewRagdollProfile : uint8 { None, Inside, Outside, Carried };
@@ -101,6 +128,10 @@ namespace TTMCrewBodyLocal
 	const FName TTMCrewBodyNeckBones[] = { TEXT("neck_01"), TEXT("neck_02"), TEXT("head") };
 	const FName TTMCrewBodySpineBones[] = { TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05") };
 	const FName TTMCrewBodyFloatArmBones[] = { TEXT("upperarm_l"), TEXT("upperarm_r") };
+	/** The loose tips that slide on the body's own hips, thighs and shoulders lying still (RagdollSettleTipLinearDamping). */
+	const FName TTMCrewBodySettleTipBones[] = { TEXT("hand_l"), TEXT("hand_r"), TEXT("lowerarm_l"), TEXT("lowerarm_r"), TEXT("head") };
+	/** A settle tip whose bounds come this close (cm) to a body that is not its own limb is resting on the body. */
+	constexpr float TTMCrewBodySettleTipTouchCm = 1.0f;
 	/** Kneeling, these joints are driven toward the reference pose (the legs unfold, the hips drop). */
 	const FName TTMCrewBodyKneelLegBones[] = { TEXT("thigh_l"), TEXT("thigh_r"), TEXT("calf_l"), TEXT("calf_r") };
 
@@ -982,6 +1013,14 @@ void UToTheMoonCharacterMovementComponent::UpdateCrewControlChange()
 		bServerTrackedLocationValid = false;
 		TrackServerLocation();
 		TeleportTrustBlockStart = -1.0;
+		// A new owner's possession ack is its own (ServerAckPossessionFromMove)
+		bCrewAckedFromMove = false;
+#if !UE_BUILD_SHIPPING
+		bCrewTestAckHeld = false;
+		const IConsoleVariable* LateAck = IConsoleManager::Get().FindConsoleVariable(TEXT("ttm.CrewBody.TestLateAckSeconds"));
+		const float LateAckSeconds = LateAck ? LateAck->GetFloat() : 0.0f;
+		CrewTestAckHoldUntil = bGained && LateAckSeconds > 0.0f && IsServerForRemoteClient() ? CrewControlChangedAt + LateAckSeconds : -1.0;
+#endif
 	}
 	if (bLocal && !bWasLocal && !bCrewRagdollOn)
 	{
@@ -1026,6 +1065,19 @@ void UToTheMoonCharacterMovementComponent::UpdateCrewBodyLocal(float DeltaTime)
 		UE_LOG(LogCargoPhysics, Verbose, TEXT("[CrewBody] %s is %s here (role %d)."), *GetNameSafe(CharacterOwner),
 			TTMCrewBody::BodyStateName(State), static_cast<int32>(CharacterOwner->GetLocalRole()));
 		CrewLastSeenState = ReplicatedCrewBodyState;
+	}
+	bCrewSawUpright |= State != TTMCrewBody::EBodyState::Limp;
+	if (CharacterOwner->HasAuthority())
+	{
+		// The capsule moves as Limp: a remote owner's from its first Limp move (CrewMoveBits only takes Limp from a move made
+		// after the owner knew, ServerResolveClientCrewBody); one the server drives itself at once. Crouched or not.
+		const bool bLimpMoving = State == TTMCrewBody::EBodyState::Limp
+			&& (!IsServerForRemoteClient() || (CrewMoveBits & TTMCrewMoveBit::Limp) != 0);
+		if (bLimpMoving != bReplicatedCrewLimpMoving)
+		{
+			bReplicatedCrewLimpMoving = bLimpMoving;
+			CharacterOwner->ForceNetUpdate();
+		}
 	}
 
 	// The carry on this machine (the server did its own in ServerBeginCrewCarry / ServerEndCrewCarry)
@@ -1102,7 +1154,37 @@ void UToTheMoonCharacterMovementComponent::UpdateCrewBodyLocal(float DeltaTime)
 	// The cosmetic ragdoll (Limp only: Waking blends back to the animation)
 	if (!IsNetMode(NM_DedicatedServer))
 	{
-		SetCrewRagdoll(State == TTMCrewBody::EBodyState::Limp);
+		bool bRagdoll = State == TTMCrewBody::EBodyState::Limp;
+		// Not driven here and lying down inside: the ragdoll comes on with the owner's first Limp move (the server's
+		// bReplicatedCrewLimpMoving, replicated to a simulated proxy with the stopped capsule), or after the cap. Logged once
+		// per limp (-1 after; with no physics asset the ragdoll never turns on and this would repeat every frame)
+		const bool bDrivenElsewhere = IsServerForRemoteClient() || CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy;
+		if (!bRagdoll)
+		{
+			CrewRagdollWaitLieSeconds = 0.0f;
+		}
+		else if (!bCrewRagdollOn && bDrivenElsewhere && CrewRagdollWaitLieSeconds >= 0.0f && !bReplicatedCrewLimpMoving
+			&& !IsOutside() && !IsFloating() && GetCrewCarrierHere() == nullptr)
+		{
+			CrewRagdollWaitLieSeconds += DeltaTime;
+			bRagdoll = CrewRagdollWaitLieSeconds >= TTMCrewBodyLocal::TTMCrewBodyRagdollWaitLieMaxSeconds;
+			if (bRagdoll)
+			{
+				UE_LOG(LogCargoPhysics, Warning, TEXT("[CrewBody] %s ragdoll on without the Limp move (waited %.2f s, the cap)."),
+					*GetNameSafe(CharacterOwner), CrewRagdollWaitLieSeconds);
+				CrewRagdollWaitLieSeconds = -1.0f;
+			}
+		}
+		else if (!bCrewRagdollOn && bDrivenElsewhere && CrewRagdollWaitLieSeconds > 0.0f)
+		{
+			const TCHAR* Why = bReplicatedCrewLimpMoving ? TEXT("once the Limp move arrived")
+				: GetCrewCarrierHere() != nullptr ? TEXT("picked up while waiting")
+				: TEXT("outside or floating while waiting");
+			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on %s (waited %.2f s)."), *GetNameSafe(CharacterOwner), Why,
+				CrewRagdollWaitLieSeconds);
+			CrewRagdollWaitLieSeconds = -1.0f;
+		}
+		SetCrewRagdoll(bRagdoll);
 		TickCrewRagdoll(DeltaTime);
 	}
 }
@@ -1134,6 +1216,13 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 		{
 			CrewSavedMeshProfile = Mesh->GetCollisionProfileName();
 			CrewSavedMeshRelative = Mesh->GetRelativeTransform();
+			// The pose the ragdoll starts from (the animated one): the pelvis's height over the capsule's bottom
+			static const FName StartPelvisName(TEXT("pelvis"));
+			const UCapsuleComponent* StartCapsule = CharacterOwner->GetCapsuleComponent();
+			const float StartPelvisUp = (StartCapsule && Mesh->GetBoneIndex(StartPelvisName) != INDEX_NONE)
+				? static_cast<float>(FVector::DotProduct(Mesh->GetSocketLocation(StartPelvisName) - StartCapsule->GetComponentLocation(), -GetGravityDirection())
+					+ StartCapsule->GetScaledCapsuleHalfHeight())
+				: 100.0f;
 			// Cosmetic: world geometry only, never a crate, a tool or a pawn (no gameplay effect on any machine)
 			Mesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 			Mesh->SetCollisionObjectType(ECC_PhysicsBody);
@@ -1155,9 +1244,23 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 			// A stumble, not a dive: the capsule stops within the blackout's 30 cm, so the limbs keep only part of the speed
 			// (full speed sent a sprinter's ragdoll 1.5 m past its capsule, and it was put to sleep there)
 			Mesh->SetAllPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(TTMCrewBodyLocal::TTMCrewBodyRagdollStartMaxCmS));
-			if (bCrewRagdollGravity && GetCrewCarrierHere() == nullptr)
+			const bool bStartsLying = StartPelvisUp <= TTMCrewBodyLocal::TTMCrewBodyKickPelvisMinCm;
+			if (bCrewRagdollGravity && GetCrewCarrierHere() == nullptr && !bStartsLying && !bCrewSawUpright)
+			{
+				// A late joiner (this machine never saw the body up): it went down before, so its ragdoll starts lying (a fall
+				// if there is no room to lay it out)
+				if (!ApplyCrewRagdollLyingStart())
+				{
+					ApplyCrewRagdollFallKick();
+				}
+			}
+			else if (bCrewRagdollGravity && GetCrewCarrierHere() == nullptr && !bStartsLying)
 			{
 				ApplyCrewRagdollFallKick();
+			}
+			else if (bCrewRagdollGravity && GetCrewCarrierHere() == nullptr)
+			{
+				UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: no fall kick, the pose starts lying (pelvis %.0f cm up)."), *GetNameSafe(CharacterOwner), StartPelvisUp);
 			}
 			bCrewLeashTargetValid = false;
 			bCrewLeashResting = false;
@@ -1171,7 +1274,8 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 			CrewRagdollKneelSeconds = 0.0f;
 			ApplyCrewRagdollLimits();
 			CrewRagdollProfile = static_cast<uint8>(TTMCrewBodyLocal::ECrewRagdollProfile::None);
-			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on (%d bodies)."), *GetNameSafe(CharacterOwner), Mesh->Bodies.Num());
+			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on (%d bodies, from a pose with the pelvis %.0f cm up)."), *GetNameSafe(CharacterOwner),
+				Mesh->Bodies.Num(), StartPelvisUp);
 		}
 		if (!bCrewCarryPose)
 		{
@@ -1315,7 +1419,9 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	// so the pace is the same at any frame rate); any capsule move puts it back
 	const bool bLyingInside = bGravity && GetCrewCarrierHere() == nullptr;
 	{
-		const float Ramp = bLyingInside && bTargetStill
+		// Not while the righting still works on it (kneeling or face down): damping 15 held the roll to a crawl, and an arm
+		// propped the body at front Z -0.32 until the test called it at rest
+		const float Ramp = bLyingInside && bTargetStill && !bCrewRagdollKneeling
 			? FMath::Clamp((CrewLeashTargetStillSeconds - RagdollSettleDelaySeconds) / FMath::Max(RagdollSettleRampSeconds, 0.05f), 0.0f, 1.0f) : 0.0f;
 		ApplyCrewRagdollSettle(FMath::RoundToFloat(Ramp * 8.0f) / 8.0f);
 	}
@@ -1481,6 +1587,186 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollLimits()
 	}
 }
 
+bool UToTheMoonCharacterMovementComponent::ApplyCrewRagdollLyingStart()
+{
+	// The reference pose (standing, arms out and down) laid on its back where the leash wants the pelvis, its feet toward
+	// the side a fall goes (ApplyCrewRagdollFallKick's direction, so it lies about as everyone else saw it fall)
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	const UCapsuleComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
+	const USkinnedAsset* Asset = Mesh ? Mesh->GetSkinnedAsset() : nullptr;
+	const int32 PelvisIndex = Mesh ? Mesh->GetBoneIndex(RagdollLeashBone) : INDEX_NONE;
+	UWorld* LieWorld = GetWorld();
+	if (!Mesh || !Capsule || !Asset || PelvisIndex == INDEX_NONE || !LieWorld)
+	{
+		return false;
+	}
+	const FReferenceSkeleton& RefSkeleton = Asset->GetRefSkeleton();
+	const TArray<FTransform>& LocalRef = RefSkeleton.GetRefBonePose();
+	TArray<FTransform> ComponentRef;
+	ComponentRef.SetNum(LocalRef.Num());
+	for (int32 Bone = 0; Bone < LocalRef.Num(); ++Bone)
+	{
+		const int32 Parent = RefSkeleton.GetParentIndex(Bone);
+		ComponentRef[Bone] = Parent == INDEX_NONE ? LocalRef[Bone] : LocalRef[Bone] * ComponentRef[Parent];
+	}
+	if (!ComponentRef.IsValidIndex(PelvisIndex))
+	{
+		return false;
+	}
+	// The arms down by the sides (the reference pose holds them out, 150 cm across: a body by a wall had no room to lie):
+	// each arm turned about its shoulder, in the plane of the body, to hang TTMCrewBodyLieArmOutDeg out from straight down
+	static const FName LieArmBones[] = { TEXT("upperarm_l"), TEXT("upperarm_r") };
+	static const FName LieHandBones[] = { TEXT("hand_l"), TEXT("hand_r") };
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const int32 ArmIndex = RefSkeleton.FindBoneIndex(LieArmBones[Side]);
+		const int32 HandIndex = RefSkeleton.FindBoneIndex(LieHandBones[Side]);
+		if (!ComponentRef.IsValidIndex(ArmIndex) || !ComponentRef.IsValidIndex(HandIndex))
+		{
+			continue;
+		}
+		const FVector Shoulder = ComponentRef[ArmIndex].GetLocation();
+		const FVector ToHand = ComponentRef[HandIndex].GetLocation() - Shoulder;
+		const FVector InPlane = FVector(ToHand.X, 0.0f, ToHand.Z).GetSafeNormal();
+		const float OutRad = FMath::DegreesToRadians(TTMCrewBodyLocal::TTMCrewBodyLieArmOutDeg);
+		const FVector Hang = FVector(FMath::Sign(ToHand.X) * FMath::Sin(OutRad), 0.0f, -FMath::Cos(OutRad));
+		if (InPlane.IsNearlyZero())
+		{
+			continue;
+		}
+		const FQuat ArmTurn = FQuat::FindBetweenNormals(InPlane, Hang);
+		for (int32 Bone = 0; Bone < ComponentRef.Num(); ++Bone)
+		{
+			int32 Up2 = Bone;
+			while (Up2 != INDEX_NONE && Up2 != ArmIndex)
+			{
+				Up2 = RefSkeleton.GetParentIndex(Up2);
+			}
+			if (Up2 == ArmIndex)
+			{
+				const FTransform Was = ComponentRef[Bone];
+				ComponentRef[Bone] = FTransform(ArmTurn * Was.GetRotation(), Shoulder + ArmTurn.RotateVector(Was.GetLocation() - Shoulder), Was.GetScale3D());
+			}
+		}
+	}
+	const FTransform MeshTM = Mesh->GetComponentTransform();
+	const FVector Up = -GetGravityDirection();
+	const FVector Forward = FVector::VectorPlaneProject(CharacterOwner->GetActorForwardVector(), Up).GetSafeNormal();
+	const FVector Dir = Forward.RotateAngleAxis(FMath::Clamp(RagdollFallSideDeg, -90.0f, 90.0f), Up);
+	if (Forward.IsNearlyZero() || Dir.IsNearlyZero())
+	{
+		return false;
+	}
+	const FVector PelvisNow = (ComponentRef[PelvisIndex] * MeshTM).GetLocation();
+	const FVector PelvisLying = Capsule->GetComponentLocation() - Up * (Capsule->GetScaledCapsuleHalfHeight() - TTMCrewBodyLocal::TTMCrewBodyPelvisRestCm);
+	// Room to lie: from the pelvis to the head, the hands and the feet of the laid pose, a little above the floor, clear of
+	// world geometry (what the ragdoll collides with). Feet toward Dir first, then turned a half, a quarter, three quarters
+	// (a body against a wall would start inside it and shake there: watcher, a foot at 200-250 cm/s for 4 s)
+	static const FName LieEndBones[] = { TEXT("head"), TEXT("hand_l"), TEXT("hand_r"), TEXT("foot_l"), TEXT("foot_r") };
+	const FQuat Stand = FRotationMatrix::MakeFromXZ(Forward, Up).ToQuat();
+	FCollisionQueryParams LieParams(SCENE_QUERY_STAT(CrewRagdollLyingStart), false, CharacterOwner);
+	FCollisionObjectQueryParams LieObjects;
+	LieObjects.AddObjectTypesToQuery(ECC_WorldStatic);
+	LieObjects.AddObjectTypesToQuery(ECC_WorldDynamic);
+	const FVector LieLift = Up * TTMCrewBodyLocal::TTMCrewBodyLieTraceLiftCm;
+	const FCollisionShape LieSphere = FCollisionShape::MakeSphere(TTMCrewBodyLocal::TTMCrewBodyLieTraceRadiusCm);
+	// The server's body lies near the capsule, not on it (25-50 cm off, the way it fell), so by a wall or a seat bank the
+	// capsule's own spot can have no room in any of the four turns (V5 watcher: 5 of 12 late copies fell from the crouch and
+	// sat up). Try eight turns, then the pelvis moved up to the leash slack along and across the body, nearest first
+	const float LieTurnsDeg[] = { 0.0f, 180.0f, 90.0f, -90.0f, 45.0f, -45.0f, 135.0f, -135.0f };
+	const float LieShiftMaxCm = FMath::Min(TTMCrewBodyLocal::TTMCrewBodyLieShiftMaxCm, RagdollLeashSlackCm);
+	const float LieShiftsCm[] = { 0.0f, LieShiftMaxCm * 0.5f, LieShiftMaxCm };
+	FQuat Turn = FQuat::Identity;
+	FVector LiePelvis = PelvisLying;
+	int32 TurnTry = -1;
+	float ShiftUsed = 0.0f;
+	int32 Tries = 0;
+	FString LieBlocks;
+	for (int32 ShiftStep = 0; ShiftStep < UE_ARRAY_COUNT(LieShiftsCm) && TurnTry < 0; ++ShiftStep)
+	{
+		const float ShiftCm = LieShiftsCm[ShiftStep];
+		if (ShiftStep > 0 && ShiftCm < 1.0f)
+		{
+			break;
+		}
+		for (int32 Try = 0; Try < UE_ARRAY_COUNT(LieTurnsDeg) && TurnTry < 0; ++Try)
+		{
+			const FVector TryDir = Dir.RotateAngleAxis(LieTurnsDeg[Try], Up);
+			const FVector TrySide = FVector::CrossProduct(Up, TryDir);
+			const FQuat TryTurn = FRotationMatrix::MakeFromXZ(Up, -TryDir).ToQuat() * Stand.Inverse();
+			const FVector Shifts[] = { TryDir, -TryDir, TrySide, -TrySide };
+			for (int32 ShiftDir = 0; ShiftDir < (ShiftStep == 0 ? 1 : 4) && TurnTry < 0; ++ShiftDir)
+			{
+				++Tries;
+				const FVector TryPelvis = PelvisLying + Shifts[ShiftDir] * ShiftCm;
+				bool bClear = true;
+				if (ShiftStep > 0)
+				{
+					// The moved pelvis must be clear, and not through a wall from the capsule's spot (a start inside, as on a
+					// door threshold, does not count: that is what the move gets it out of)
+					FHitResult MoveHit;
+					const bool bMoveBlocked = LieWorld->SweepSingleByObjectType(MoveHit, PelvisLying + LieLift, TryPelvis + LieLift, FQuat::Identity,
+						LieObjects, LieSphere, LieParams) && !MoveHit.bStartPenetrating;
+					bClear = !bMoveBlocked && !LieWorld->OverlapAnyTestByObjectType(TryPelvis + LieLift, FQuat::Identity, LieObjects, LieSphere, LieParams);
+				}
+				for (const FName& EndBone : LieEndBones)
+				{
+					if (!bClear)
+					{
+						break;
+					}
+					const int32 EndIndex = Mesh->GetBoneIndex(EndBone);
+					if (EndIndex == INDEX_NONE || !ComponentRef.IsValidIndex(EndIndex))
+					{
+						continue;
+					}
+					const FVector End = TryPelvis + TryTurn.RotateVector((ComponentRef[EndIndex] * MeshTM).GetLocation() - PelvisNow);
+					FHitResult LieHit;
+					if (LieWorld->SweepSingleByObjectType(LieHit, TryPelvis + LieLift, End + LieLift, FQuat::Identity, LieObjects, LieSphere, LieParams))
+					{
+						bClear = false;
+						if (ShiftStep == 0)
+						{
+							LieBlocks += FString::Printf(TEXT(" [%.0f %s: %s at %.0f cm%s]"), LieTurnsDeg[Try], *EndBone.ToString(), *GetNameSafe(LieHit.GetActor()),
+								LieHit.Distance, LieHit.bStartPenetrating ? TEXT(", starts inside") : TEXT(""));
+						}
+					}
+				}
+				if (bClear)
+				{
+					Turn = TryTurn;
+					TurnTry = Try;
+					LiePelvis = TryPelvis;
+					ShiftUsed = ShiftCm;
+				}
+			}
+		}
+	}
+	if (TurnTry < 0)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: already down when first seen here, no room to lay it out (%d tries, moves up to %.0f cm): it falls instead.%s"),
+			*GetNameSafe(CharacterOwner), Tries, LieShiftMaxCm, *LieBlocks);
+		return false;
+	}
+	int32 Laid = 0;
+	for (FBodyInstance* Body : Mesh->Bodies)
+	{
+		if (!Body || !Body->IsValidBodyInstance() || !ComponentRef.IsValidIndex(Body->InstanceBoneIndex))
+		{
+			continue;
+		}
+		const FTransform Standing = ComponentRef[Body->InstanceBoneIndex] * MeshTM;
+		const FTransform Lying(Turn * Standing.GetRotation(), LiePelvis + Turn.RotateVector(Standing.GetLocation() - PelvisNow), Standing.GetScale3D());
+		Body->SetBodyTransform(Lying, ETeleportType::TeleportPhysics);
+		Body->SetLinearVelocity(FVector::ZeroVector, false);
+		Body->SetAngularVelocityInRadians(FVector::ZeroVector, false);
+		++Laid;
+	}
+	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: already down when first seen here: %d bodies laid out on the back (no fall), turn %.0f deg, pelvis moved %.0f cm (%d tries)."),
+		*GetNameSafe(CharacterOwner), Laid, LieTurnsDeg[TurnTry], ShiftUsed, Tries);
+	return Laid > 0;
+}
+
 void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollFallKick()
 {
 	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
@@ -1488,10 +1774,14 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollFallKick()
 	{
 		return;
 	}
-	// The same side for a body on every machine (its name), so each player sees it go down the same way
+	// One fixed side, so each player sees a body go down the same way. Never seed this from GetTypeHash(GetFName()):
+	// that is the name's index in this process's name table (server and client differed by 40 deg; Docs/Gotchas.md)
 	const FVector Up = -GetGravityDirection();
-	const uint32 Seed = GetTypeHash(CharacterOwner->GetFName());
-	const float SideDeg = (static_cast<float>(Seed % 1001u) / 500.0f - 1.0f) * RagdollFallSideMaxDeg;
+	float SideDeg = FMath::Clamp(RagdollFallSideDeg, -90.0f, 90.0f);
+#if !UE_BUILD_SHIPPING
+	const float ForcedSideDeg = TTMCrewBodyLocal::CVarCrewBodyFallSideDeg.GetValueOnGameThread();
+	SideDeg = FMath::Abs(ForcedSideDeg) <= 90.0f ? ForcedSideDeg : SideDeg;
+#endif
 	const FVector Forward = FVector::VectorPlaneProject(CharacterOwner->GetActorForwardVector(), Up).GetSafeNormal();
 	const FVector Dir = Forward.RotateAngleAxis(SideDeg, Up);
 	const FName PelvisBone = RagdollLeashBone;
@@ -1587,7 +1877,10 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdollRighting(float DeltaTi
 	{
 		return;
 	}
-	bCrewRagdollKneeling = bKneel;
+	// Kneeling or face down: no sleep (both sleeps test this). Face down used to be allowed to sleep, and the forced sleep
+	// then put the body back to sleep in the same tick this woke it, so the roll never ran (crewfall at -30 deg: 29
+	// "forced to sleep" lines in a row, the body left at front Z -0.32; Docs/Gotchas.md)
+	bCrewRagdollKneeling = bKneel || bFaceDown;
 	if (bCrewLeashResting)
 	{
 		bCrewLeashResting = false;
@@ -1652,8 +1945,14 @@ float UToTheMoonCharacterMovementComponent::GetCrewRagdollBoneDamping() const
 
 void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollSettle(float Alpha)
 {
+	using namespace TTMCrewBodyLocal;
 	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
-	if (!Mesh || Alpha == CrewSettleApplied)
+	if (!Mesh)
+	{
+		return;
+	}
+	const bool bAlphaChanged = Alpha != CrewSettleApplied;
+	if (!bAlphaChanged && Alpha <= 0.0f)
 	{
 		return;
 	}
@@ -1661,14 +1960,54 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollSettle(float Alpha)
 	const float BoneDamping = GetCrewRagdollBoneDamping();
 	for (FBodyInstance* Body : Mesh->Bodies)
 	{
-		if (!Body || !Body->IsValidBodyInstance())
+		if (!Body || !Body->IsValidBodyInstance() || !Body->BodySetup.IsValid())
 		{
 			continue;
 		}
-		const float AssetLinear = TTMCrewBodyLocal::TTMCrewBodyAssetLinearDamping(*Body, 0.0f);
-		Body->LinearDamping = FMath::Lerp(AssetLinear, FMath::Max(AssetLinear, RagdollSettleLinearDamping), Alpha);
-		Body->AngularDamping = FMath::Lerp(BoneDamping, FMath::Max(BoneDamping, RagdollSettleAngularDamping), Alpha);
-		Body->UpdateDampingProperties();
+		const FName Bone = Body->BodySetup->BoneName;
+		// A tip (hand, forearm, head) resting on the body's own hips, thighs or shoulders slides down them at about
+		// g sin(slope) / damping, which angular damping cannot stop: while it touches a body that is not its own limb
+		// (not its parent, grandparent or child) it gets RagdollSettleTipLinearDamping. Only then: a tip still hanging
+		// in the air with it would fall in slow motion (V5 fix 1, all tips: a blackout hand fell at 40 cm/s for 0.8 s).
+		const bool bTip = Alpha > 0.0f && RagdollSettleTipLinearDamping > RagdollSettleLinearDamping && TTMCrewBodyBoneIn(Bone, TTMCrewBodySettleTipBones);
+		if (!bAlphaChanged && !bTip)
+		{
+			continue;
+		}
+		bool bTipResting = false;
+		if (bTip)
+		{
+			const FName Parent = Mesh->GetParentBone(Bone);
+			const FName GrandParent = Parent.IsNone() ? NAME_None : Mesh->GetParentBone(Parent);
+			const FBox TipBox = Body->GetBodyBounds().ExpandBy(TTMCrewBodySettleTipTouchCm);
+			for (FBodyInstance* Other : Mesh->Bodies)
+			{
+				if (!Other || Other == Body || !Other->IsValidBodyInstance() || !Other->BodySetup.IsValid())
+				{
+					continue;
+				}
+				const FName OtherBone = Other->BodySetup->BoneName;
+				if (OtherBone == Parent || OtherBone == GrandParent || Mesh->GetParentBone(OtherBone) == Bone)
+				{
+					continue;
+				}
+				if (TipBox.Intersect(Other->GetBodyBounds()))
+				{
+					bTipResting = true;
+					break;
+				}
+			}
+		}
+		const float AssetLinear = TTMCrewBodyAssetLinearDamping(*Body, 0.0f);
+		const float SettleLinear = bTipResting ? RagdollSettleTipLinearDamping : RagdollSettleLinearDamping;
+		const float NewLinear = FMath::Lerp(AssetLinear, FMath::Max(AssetLinear, SettleLinear), Alpha);
+		const float NewAngular = FMath::Lerp(BoneDamping, FMath::Max(BoneDamping, RagdollSettleAngularDamping), Alpha);
+		if (bAlphaChanged || Body->LinearDamping != NewLinear || Body->AngularDamping != NewAngular)
+		{
+			Body->LinearDamping = NewLinear;
+			Body->AngularDamping = NewAngular;
+			Body->UpdateDampingProperties();
+		}
 	}
 }
 

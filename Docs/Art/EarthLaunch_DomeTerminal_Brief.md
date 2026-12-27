@@ -574,3 +574,138 @@ fault as the cockpit on the field (Review 2), and the same cure applies.
 - The gangway and the DELIVERIES deck seen from the gate are in band.
 - No further art changes for T4.
 
+## Review 8 and brief: the Gate 3 deck's light, signs and board (art-director, 27 Dec 2026)
+
+Shots: `Saved/Shots/S123/` (2P PIE, the Hangar):
+- `st_deck_toship_hangar_server`, `st_deck_toterminal_hangar_server`;
+- `st_deck_signs_zoom`;
+- `st_board_hangar_server`, `st_board_hangar_textzoom`;
+- the console states `c1` to `c7`.
+
+**Measured:** the deck floor under the canopy is 45-53 grey; the sunlit apron and field are about 147. The wall
+behind the deck (the terminal side) is near black.
+
+**The verdicts:**
+- **Must fix before merge:** S1, the sign says GATE 1 on the Gate 3 deck.
+- **Later polish:**
+  - L1, the deck light (do it before the next playtest; it doesn't block the merge, because the console cards and the
+    board are self-lit and read);
+  - L2, the board's text halo;
+  - L3, the sign's starburst;
+  - L4, the locked card's header band;
+  - L5, the HUD panel over the fascia.
+
+### L1. Light under the canopy (editor-operator; pipeline-artist for the fixture mesh)
+
+**What's wrong:** Gibby Field is "a sunny day" (Part A). The deck under the teal canopy reads as dusk.
+- `PPV_FieldExposure` fixes the exposure on the ground (Review 2), so the shade can't be metered brighter.
+- The only fill in the shade is the sky light.
+- The terminal's dark glass behind the deck reads as a black wall, which is the "black glass" look the style
+  checklist bans.
+
+**Fix 1: canopy downlights, the period practical** (ArtStyle: warm practical lighting, dome lights).
+- **Fixture:** `SM_Field_CanopyCan`, pipeline-artist, about 40 tris.
+  - A Googie "saucer" can recessed in the canopy soffit: a `ChromeTrim` rim r 22 cm, 4 cm deep.
+  - A flat `Starlight_Glow` lens r 18 cm on `MI_Palette_Sign` (a neutral lit face, not a signal colour).
+  - 16 segments on the rim.
+  - No collision.
+- **Light:** one Spot Light per can, Movable (the field moves with the ground pose), pointing straight down.
+  - Light colour `#FFF6D8` (Starlight, the sun's colour, so the shade and sun match), no temperature.
+  - Inner cone 35 deg, outer 60 deg.
+  - Attenuation radius 900 cm. Source radius 18 cm, for soft edges.
+  - Cast shadows off, except the two cans nearest the console and the queue.
+- **Layout:** a grid of **2 rows x 4 cans** under the canopy's footprint.
+  - Rows at 30 % and 70 % of the canopy's width; cans evenly spaced along its length, starting 150 cm in from each
+    end.
+  - On the Lvl_PassengerRun deck that means one row over the console and lever side (around X -320) and one over the
+    queue and bag drop (around X 150). The cans run along Y from about -250 to about 850, roughly every 365 cm, and sit
+    on the canopy's underside (read its Z with `get_actor_bounds`).
+  - Move a can up to 60 cm off the grid rather than put it over a canopy post.
+- **Intensity, set from the sun rather than guessed:**
+  - read the field's DirectionalLight intensity, **L** lux;
+  - each can gets **I = 0.3 x L x h²** candela, where h is the soffit height over the deck in metres;
+  - this puts about 30 % of the sun's illuminance on the floor under each can; for h = 4.8, I is about 6.9 x L.
+- **Pass** (server and client, grey of the screenshot, standing height):
+  - the floor under the canopy 95-120 (now 45-53), and the floor between cans at least 85;
+  - nothing on the deck over 200 except the lit lenses, the board text and the console cards;
+  - the sunlit apron unchanged, about 147.
+  - The grey copy then reads "shade on a sunny day", a step below the sun, not night.
+
+**Fix 2: the dark glass behind the deck.** editor-operator identifies the mesh and material of the wall behind the deck
+first. Then:
+- **If it is dark glass** (`DeepSpaceGlass` or the terminal's front): on Earth, a 1960s terminal's glass reflects the
+  sky. Swap the slot to `M_Windshield_Glass` (it reflects the sky light), as the dome panes do. `DeepSpaceGlass` stays
+  for opaque portholes in space.
+- **If it is a solid wall:** give it `HullCream` (the terminal walls in Part A).
+- **Either way, the pass:** the wall reads 80-120 grey from the deck, mid, behind the cream and orange furniture, not
+  near black.
+
+Owners: pipeline-artist (the material slot); editor-operator (which mesh it is, the shots).
+
+### S1. The deck sign reads GATE 1: wrong, must fix (pipeline-artist)
+
+This deck is Gate 3 everywhere else:
+- the canopy fascia and the docs (`Docs/EarthLaunch_Plan.md`, `Docs/MissionFlow_Plan.md`);
+- the departure board (`GATE 3 CLOSED`);
+- the console's `COMING SOON TO GATE 3` and `NEW AT GATE 3`.
+
+GATE 1 is the dome terminal's gangway arch at the orbital depot (`build_dome.py`). The sign is `SM_Gate_Sign`, built
+before the deck had a number (`PassengerBoarding_Brief.md`). Two gate numbers on one deck tell a new player they're in
+the wrong place.
+
+**Change:**
+- In `Art/FirstPlayable/build_first_playable.py`, `SM_Gate_Sign`'s big text becomes **`GATE 3`**: same cap 0.30,
+  `HullCream`, both faces.
+- `GOPHER SPACELINES` and the sub-line `NOW DEPARTING EARTH. EVENTUALLY.` stay.
+- Rebuild and re-import. No placement change.
+- **Pass:** `st_deck_signs_zoom` reads GATE 3 on both faces, the same number as the board beside it.
+
+### L2. The board's text halo (later polish; gameplay-coder for the material instance, editor-operator to measure)
+
+**Measured on the front** (cream text): the cells read 21 far from the text but 47-80 within about 15 px of a letter,
+with the text at about 214. It reads, so it doesn't block. But the soft glow makes a printed flip card look like a
+neon sign: the bloom is lighting the cells around the letters. The back face's orange text (`st_board_hangar_textzoom`)
+shows no halo and passes.
+
+**Change:**
+- Give the front text its own instance of `M_SignText_Unlit`, `MI_SignText_BoardFront`, with **Brightness 0.7**.
+  Leave the material's default at 1.0 for its other users.
+- If `PPV_FieldExposure`'s Bloom Intensity is above 0.15, set it to **0.15**, the dome's value (`PPV_DomeExposure`).
+- **Pass** (front, 1 m to 3 m):
+  - the text cores read 170-200 grey;
+  - a cell 6 px from a letter is no more than 15 grey above a cell far from any letter;
+  - the text is still at least 120 grey above its cells.
+
+### L3. The sign's starburst (later polish, pipeline-artist)
+
+The 8-ray `Starlight_Glow` starburst on `SM_Gate_Sign` blooms into a white blob (`st_deck_signs_zoom`), and the rays
+are lost. Put the starburst on `MI_Palette_Sign` (a neutral lit face, exposure-compensated) so the blunt rays read.
+Pass: the rays separate at 5 m.
+
+### L4. The locked card's header band (later polish, gameplay-coder)
+
+In `c1_fresh_freight_server` the locked header band reads 179-181 against a 171-174 face, a little brighter. That is
+the paper-only brightness rule (Dispatch brief, Review 3): the bands keep `BandBrightness` 0.86 while locked paper
+drops to 0.6. A locked card should look switched off all over, and its band is Regolith (not a brand or reserved
+colour), so there is no swatch to protect.
+
+**Change:** on a **locked** card, the band brightness follows the card's own (0.6). Selected and unselected cards keep
+`BandBrightness` 0.86.
+
+**Pass:** the locked header band at or below its face's grey, with Ink text at least 100 under the band.
+
+The console states themselves pass on both machines:
+- c1 fresh, with PASSENGERS and COMBO locked and taped;
+- c2 after one run, with PASSENGERS open;
+- c3, the client's suggestion toast on both machines;
+- c4 and c5, the host's PASSENGERS with border, lamp and key;
+- c6, COMBO;
+- c7, the lagged FREIGHT, which matches on the client.
+
+### L5. The HUD over the fascia (later polish, gameplay-coder)
+
+In every `c*` server shot, the Next step panel sits over the console's fascia and lamp row at standing distance.
+Players read the lamps to see the pick. While the player is within 3 m of the console and facing it, move the panel
+down or narrow it, or clear the fascia by at least 40 px at 1280 x 720.
+
+**Built, 27 Dec 2026 (L1, S1, L3).** Eight cans and spots are in Lvl_PassengerRun (folder Field/DeckLights, tag ShipExterior_Ground, hidden off the ground). The formula above is 5-50 times too bright for this level's fixed exposure, so each spot was set by measurement (`Tools/Tests/mission/deck_meas.sh`), in candela: A1 0.76, A2 1.17, A3 4.73, A4 4.73, B1 0.61, B2 4.21, B3 5.16, B4 5.13. The deck reads 102-118 grey, 102-114 between cans; the apron is unchanged. Cost: about 1.0 ms GPU while on the ground (2-window PIE); accepted, first cut if needed is the two shadowed lights (A4, B2). **Still open:** the black wall is the terminal's glass front inside SM_Field_Terminal's single slot; it needs its own slot in `build_earthfield.py` `_terminal()`.

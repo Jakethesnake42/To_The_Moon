@@ -6,6 +6,7 @@
 #include "ToTheMoonPlayerState.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
+#include "Mission/DispatchConsole.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Preflight/PreflightTypes.h"
 #include "Passengers/PassengerPoints.h"
@@ -192,6 +193,17 @@ void AToTheMoonGameMode::TryAutoStartMission()
 
 EMissionRunType AToTheMoonGameMode::PickAutoStartRunType() const
 {
+	// Switch-on S3 (Docs/SwitchOn_Plan.md 6.4): in a level with the Dispatch Console, a session's first Hangar opens on
+	// the newest key the company has unlocked (a fresh company: FREIGHT); CONTINUE keeps the last run's. -unattended and
+	// ttm.SkipHangar 1 (no Hangar) keep the level rule below, so the headless suites are unchanged.
+	if (ShouldUseHangar())
+	{
+		EMissionRunType Picked = EMissionRunType::Cargo;
+		if (ADispatchConsole::PickSessionStartRunType(this, Picked))
+		{
+			return Picked;
+		}
+	}
 	if (!bAutoStartRunTypeFromLevel)
 	{
 		return AutoStartRunType;

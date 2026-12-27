@@ -158,6 +158,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Passengers", meta = (ClampMin = "0", ClampMax = "1"))
 	float StowawayChance = 0.5f;
 
+	// ---- Switch-on S3: the Dispatch Console's card (Docs/SwitchOn_Plan.md 6.2-6.4, Docs/Art/Brief_DispatchConsole.md 3).
+	// The card's name is ContractName (22 characters at most), the pay line is worked out from the payout data. Empty
+	// fields use the run type's default (the Get* helpers below). Text lengths are data rules: the console warns once.
+
+	/** "Any crew. Easiest solo." Up to two card lines of 30 characters (split at a space; or put a line break in). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Dispatch")
+	FText CrewAdvice;
+
+	/** "4 crates: 1 fragile, 1 heavy". At most 30 characters. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Dispatch")
+	FText AboardText;
+
+	/** The crew icon's heads (1-4: the advice's best crew size). 0 = the run type's default (1 / 2 / 3). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Dispatch", meta = (ClampMin = "0", ClampMax = "4"))
+	int32 BestCrewSize = 0;
+
+	/** The unlock, the Wish Book catalogue's pattern: a company record counter (RunsCompleted, PassengerRunsCompleted,
+	 *  FieldRunsCompleted, ExemplaryStamps...) that must reach UnlockCount. "None" = open from the start. Empty = the run
+	 *  type's default (Cargo open, Passenger RunsCompleted 1, Mixed PassengerRunsCompleted 1). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Dispatch")
+	FString UnlockRecordKey;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Dispatch", meta = (ClampMin = "0"))
+	int32 UnlockCount = 0;
+
+	/** The card's advice, aboard line and crew heads: the template's, or the run type's default when empty or null. */
+	static FText GetCrewAdvice(const UMissionTemplate* Template, EMissionRunType InRunType);
+	static FText GetAboardText(const UMissionTemplate* Template, EMissionRunType InRunType);
+	static int32 GetBestCrewSize(const UMissionTemplate* Template, EMissionRunType InRunType);
+
+	/** The unlock (record key and count): the template's, or the run type's default. OutKey "None" = always open. */
+	static void GetUnlock(const UMissionTemplate* Template, EMissionRunType InRunType, FString& OutKey, int32& OutCount);
+
+	/** The card's data rules (name 22, aboard 30, advice 2 x 30 characters): a line per broken rule. */
+	static void CheckDispatchText(const UMissionTemplate* Template, EMissionRunType InRunType, TArray<FString>& OutProblems);
+
 	/** Built-in fallback phase list for a run type, used when no template asset is assigned. Numbers: Docs/Economy.md
 	 *  (Data/Milestone3_Economy.csv). */
 	static TArray<FMissionPhaseEntry> MakeDefaultPhases(EMissionRunType InRunType);

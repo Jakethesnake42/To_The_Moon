@@ -185,7 +185,6 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 
 	// Passenger runs carry only bags, cargo runs only crates, mixed runs both (Docs/PassengerRuns_Plan.md). Everything
 	// still goes back to its placed spot; what the run does not carry then sits the run out with the ground crew.
-	const bool bCarriesCargo = RunType != EMissionRunType::Passenger;
 	const bool bCarriesLuggage = RunType != EMissionRunType::Cargo;
 	TArray<FString> HeldOutLabels;
 
@@ -244,10 +243,12 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 		// carry (crates on a passenger run, bags on a cargo run) goes to the ground crew: hidden, no collision, on its
 		// placed spot, until a MissionStart that carries it. Clients and late joiners see it gone through the item's
 		// replicated removal flag.
-		if (bLuggage ? !bCarriesLuggage : !bCarriesCargo)
+		// Switch-on S3: an item's own run-type mask (C-02 in Lvl_PassengerRun: cargo runs only) wins over its kind
+		if (!Item->IsCarriedOnRun(RunType))
 		{
 			Item->SetRemovedByGroundCrew(true);
-			HeldOutLabels.Add(FString::Printf(TEXT("%s (%s)"), *Item->ManifestId.ToString(), *Crate->GetName()));
+			HeldOutLabels.Add(FString::Printf(TEXT("%s (%s%s)"), *Item->ManifestId.ToString(), *Crate->GetName(),
+				Item->RunTypeMask != 0 ? TEXT(", not on this run type") : TEXT("")));
 			continue;
 		}
 		if (Item->CrateType && Item->CrateType->bIsOversize && Crate != OversizeChoice)

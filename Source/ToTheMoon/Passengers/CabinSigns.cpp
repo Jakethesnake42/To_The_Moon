@@ -3,6 +3,8 @@
 #include "Passengers/CabinSigns.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Mission/MissionTemplate.h"
+#include "Sound/SoundBase.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -340,12 +342,46 @@ void ADepartureBoard::Refresh()
 	}
 	const FPassengerManifestState& State = Passengers->GetManifest();
 
-	// R2: the Hangar holds: the gate stays closed until the host opens it (no chimes; boarding starts at the gate)
-	if (const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this); Director && Director->IsInHangar())
+	// Switch-on S3: the flight is the chosen contract's name (the Dispatch Console's card, 22 characters at most), else
+	// the board's own FlightName
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	FString Flight = FlightName;
+	if (Director && (Director->IsInHangar() || Director->GetSelectedTemplate()))
 	{
-		SetBoardText(TEXT("GATE 3  CLOSED"), { TEXT("BOARDING SOON") });
+		Flight = UMissionTemplate::GetContractName(Director->GetSelectedTemplate(), Director->GetPhaseState().RunType).ToString().ToUpper();
+	}
+
+	// R2: the Hangar holds: the gate stays closed until the host opens it (no chimes; boarding starts at the gate).
+	// Switch-on S3: GATE 3 CLOSED / the contract / BOARDING SOON, one line per card row; a run-type change clacks the
+	// rows over (SFX_FlipClack, one per row 40 ms apart), never for a late joiner's first look
+	if (Director && Director->IsInHangar())
+	{
+		const TArray<FString> HangarRows = { Flight, TEXT("BOARDING SOON") };
+		SetBoardText(TEXT("GATE 3  CLOSED"), HangarRows);
+		if (bSeenState && !ShownHangarFlight.IsEmpty() && ShownHangarFlight != Flight)
+		{
+			if (!FlipClackSound)
+			{
+				FlipClackSound = Cast<USoundBase>(StaticLoadObject(USoundBase::StaticClass(), nullptr, TEXT("/Game/Audio/SFX/SFX_FlipClack.SFX_FlipClack"),
+					nullptr, LOAD_NoWarn | LOAD_Quiet));
+			}
+			if (FlipClackSound && GetNetMode() != NM_DedicatedServer)
+			{
+				for (int32 Row = 0; Row < 3; ++Row)
+				{
+					FTimerHandle ClackHandle;
+					GetWorldTimerManager().SetTimer(ClackHandle, FTimerDelegate::CreateWeakLambda(this, [this, Row]()
+					{
+						UGameplayStatics::PlaySoundAtLocation(this, FlipClackSound, GetActorLocation(), 0.7f, 1.0f + 0.04f * Row);
+					}), 0.001f + 0.04f * Row, false);
+				}
+			}
+		}
+		ShownHangarFlight = Flight;
+		bSeenState = true;
 		return;
 	}
+	ShownHangarFlight.Reset();
 
 	FString Header;
 	if (State.Entries.Num() == 0)
@@ -354,19 +390,19 @@ void ADepartureBoard::Refresh()
 	}
 	else if (State.bLiftedOff)
 	{
-		Header = FString::Printf(TEXT("%s  DEPARTED"), *FlightName);
+		Header = FString::Printf(TEXT("%s  DEPARTED"), *Flight);
 	}
 	else if (State.bClosed)
 	{
-		Header = FString::Printf(TEXT("%s  GATE CLOSED"), *FlightName);
+		Header = FString::Printf(TEXT("%s  GATE CLOSED"), *Flight);
 	}
 	else if (State.bFinalCall)
 	{
-		Header = FString::Printf(TEXT("%s  FINAL CALL"), *FlightName);
+		Header = FString::Printf(TEXT("%s  FINAL CALL"), *Flight);
 	}
 	else
 	{
-		Header = FString::Printf(TEXT("%s  BOARDING"), *FlightName);
+		Header = FString::Printf(TEXT("%s  BOARDING"), *Flight);
 	}
 
 	TArray<FString> Rows;

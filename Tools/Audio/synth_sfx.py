@@ -2902,6 +2902,48 @@ def s_cushion_sit(rng, n):
     return y
 
 
+
+def s_dispatch_key_clunk(rng, n):
+    # S3 Dispatch Console: a heavy piano-key clunk (a 140 Hz thump and a fast wooden knock at 600 Hz), then 80 ms later
+    # two spring "thwips" (a sine sweep 900 to 1,400 Hz, 40 ms each) as the other keys pop up
+    y = zeros(n)
+    add_into(y, thump(ns(0.2), 190.0, 140.0, 0.012, 0.05), 0.0, 1.0)
+    add_into(y, modes(ns(0.12), [600.0, 600.0 * 2.4, 600.0 * 3.9], [0.025, 0.012, 0.006], [0.7, 0.25, 0.1]), 0.0, 0.8)
+    add_into(y, bp(burst(rng, ns(0.015), 0.002), 1800.0, 1.0), 0.0, 0.35)
+    m = ns(0.04)
+    for k, t in enumerate((0.08, 0.125)):
+        th = mul(osc(sweep(900.0, 1400.0, m), m, "sine"), env_gate(m, 0.004, 0.02, 0.016))
+        add_into(y, th, t, 0.32 - 0.06 * k)
+        add_into(y, click(rng, ns(0.02), 2400.0, 0.25, 0.004), t + 0.035)
+    return y
+
+
+def s_dispatch_bell(rng, n):
+    # S3: a hotel desk bell. A soft plunger click, then a struck metal "ding" at A6 (1,760 Hz) with partials at 2.76x and
+    # 5.4x, ringing out over 1.6 s (the upper partials die first); a touch of beating from a 1.5 Hz detuned twin
+    y = zeros(n)
+    add_into(y, click(rng, ns(0.03), 3200.0, 0.35, 0.006), 0.0)
+    t0 = 0.03
+    f = 1760.0
+    m = ns(1.65)
+    ring = modes(m, [f, f + 1.5, f * 2.76, f * 5.4], [0.55, 0.55, 0.22, 0.08], [0.55, 0.35, 0.3, 0.12])
+    add_into(y, ring, t0, 1.0)
+    add_into(y, bp(burst(rng, ns(0.01), 0.0015), 5000.0, 1.0), t0, 0.25)
+    return y
+
+
+def s_dispatch_buzz(rng, n):
+    # S3: a short dry "bzzt": a 110 Hz square, low-passed at 1.2 kHz, 0.25 s, a click at each end of the envelope
+    # (unlike the money honk: no reed, no pitch drop)
+    y = zeros(n)
+    m = ns(0.25)
+    sq = lp(osc(110.0, m, "square", max_harm=30), 1200.0)
+    sq = mul(sq, env_gate(m, 0.003, 0.235, 0.012))
+    add_into(y, sq, 0.02, 0.8)
+    add_into(y, click(rng, ns(0.02), 2000.0, 0.45, 0.004), 0.02)
+    add_into(y, click(rng, ns(0.02), 1600.0, 0.35, 0.004), 0.27)
+    return y
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -3501,6 +3543,15 @@ SOUNDS = [
     ("CushionSit", s_cushion_sit, 0.35, False, 0.06,
      "A soft upholstery pfff (noise low-passed at 900 Hz, 0.25 s swell) with a faint spring creak",
      "R3: a passenger sits in a padded seat (Could). 3D ATT_SFX_Small at the seat"),
+    ("DispatchKeyClunk", s_dispatch_key_clunk, 0.35, False, 0.06,
+     "A heavy piano-key clunk (140 Hz thump, a 600 Hz wooden knock), then two spring thwips (900 to 1,400 Hz, 40 ms) 80 ms later",
+     "S3: the host's Dispatch Console key goes down and the others pop up. 3D ATT_SFX_Small at the console"),
+    ("DispatchBell", s_dispatch_bell, 1.7, False, 0.3,
+     "A hotel desk bell: a soft plunger click, then a ding at A6 with partials at 2.76x and 5.4x, a 1.6 s ring",
+     "S3: a client suggests a run (the console's bell). 3D ATT_SFX_Medium at the bell, so the whole deck hears"),
+    ("DispatchBuzz", s_dispatch_buzz, 0.3, False, 0.02,
+     "A short dry bzzt: a 110 Hz square low-passed at 1.2 kHz, 0.25 s, a click at each end",
+     "S3: a press on a locked key, or after the gate opens (the code plays it at -6 dB then). 3D ATT_SFX_Small"),
 ]
 
 

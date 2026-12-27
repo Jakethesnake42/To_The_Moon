@@ -252,6 +252,7 @@ void UPayoutComponent::HandleMissionStarted(EMissionRunType RunType)
 	bNextRunQueued = false;
 	GibbyLineSeed = FMath::Rand();
 	FieldLegsThisRun = 0;
+	LightFieldLegsThisRun = 0;
 	LastFieldLegStart = -1.0;
 	bLateArrivalCharged = false;
 	LegBehindAtArrival = 0.0;
@@ -350,8 +351,13 @@ void UPayoutComponent::HandleFieldStateChanged(EAsteroidFieldState NewState)
 		return;	// the same leg woke a field again (debug): paid once
 	}
 	++FieldLegsThisRun;
+	// Switch-on S1: the run's field kind (replicated, settled at MissionStart from the company record)
+	const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this);
+	const bool bLight = Field && Field->GetFieldKind() == EAsteroidFieldKind::Light;
+	LightFieldLegsThisRun += bLight ? 1 : 0;
 	LastFieldLegStart = LegStart;
-	UE_LOG(LogPayout, Log, TEXT("Asteroid field woke on this leg (%d this run): hazard pay on the statement, late arrival watch on."), FieldLegsThisRun);
+	UE_LOG(LogPayout, Log, TEXT("Asteroid field woke on this leg (%d this run, %s): hazard pay on the statement, late arrival watch on."),
+		FieldLegsThisRun, bLight ? TEXT("light") : TEXT("full"));
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().SetTimer(LateArrivalTimer, this, &UPayoutComponent::CheckLateArrival, 1.0f, true);
@@ -991,9 +997,12 @@ void UPayoutComponent::BuildSummary()
 	}
 
 	// ---- F4c: hazard pay for a leg with an asteroid field (pay, so it is in the best possible net too) ----
-	if (FieldLegsThisRun > 0 && Tuning.AsteroidHazardPay > 0 && !Summary.bCrewLost)	// V4: no hazard pay on a TOTAL LOSS
+	// Switch-on S1: a light field leg pays AsteroidHazardPayLight. UCompanyComponent counts a field run only when this is
+	// above 0, so a TOTAL LOSS (no hazard pay) is not a field run
+	const int32 FieldHazardPay = Tuning.AsteroidHazardPay * (FieldLegsThisRun - LightFieldLegsThisRun) + Tuning.AsteroidHazardPayLight * LightFieldLegsThisRun;
+	if (FieldLegsThisRun > 0 && FieldHazardPay > 0 && !Summary.bCrewLost)	// V4: no hazard pay on a TOTAL LOSS
 	{
-		Summary.HazardPay = Tuning.AsteroidHazardPay * FieldLegsThisRun;
+		Summary.HazardPay = FieldHazardPay;
 		Summary.GrossPay += Summary.HazardPay;
 		BestPay += Summary.HazardPay;
 	}

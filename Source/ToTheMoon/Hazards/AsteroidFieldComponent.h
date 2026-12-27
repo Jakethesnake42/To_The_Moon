@@ -21,6 +21,18 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FAsteroidNearMissSignature, int32, 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FAsteroidMoodSignature, EAsteroidFieldMoodEvent, Event, int32, CountThisField);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FAsteroidJunkContactSignature, int32, RockIndex, uint8, JunkBit);
 
+/** Which field this run has (Docs/SwitchOn_Plan.md 4.1, "Gentler fields on a company's first runs"). */
+UENUM(BlueprintType)
+enum class EAsteroidFieldKind : uint8
+{
+	/** No field this run: the template has none (or an -unattended process), NavField off, or the maiden run. */
+	None,
+	/** The light field: LightCrosserCount crossers (LightSoloCrosserCount solo), LightMediumCrossers medium, no large. */
+	Light,
+	/** The template's field as built. */
+	Full
+};
+
 /**
  *  The asteroid field (Docs/ShipFlightDamage_Plan.md "F4 spec", stages F4a and F4b). Lives on AToTheMoonGameState next to
  *  the nav and damage components, so it exists on every machine with nothing to place.
@@ -65,6 +77,51 @@ public:
 	/** Server: one nav step from Before to After (both server sim states; After.ServerTime = this step's time). Wakes the
 	 *  field, runs hits and near misses, passes the field, expires debug rocks. */
 	void ServerNavStep(const FShipNavNetState& Before, const FShipNavNetState& After);
+
+	// ---- Any side: which field this run has (Switch-On S1) ----
+
+	/**
+	 *  Any side (replicated): the field this run has. The server settles it at MissionStart from the template, the debug
+	 *  overrides and the company record (RunsCompleted 0: None; FieldRunsCompleted 0-1: Light; 2+: Full), and again when
+	 *  a debug command changes those before the field wakes. Read it for the maiden-run PA line, the hazard pay
+	 *  (Field.HazardPayLight on Light) and the run cards.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Asteroids")
+	EAsteroidFieldKind GetFieldKind() const { return FieldKind; }
+
+	/** Any side (replicated): the template would have a field, but this is the company's maiden run (RunsCompleted 0), so
+	 *  there is none: the "Clear skies on your maiden run, folks!" PA line. */
+	UFUNCTION(BlueprintPure, Category = "Asteroids")
+	bool IsMaidenRunClearSkies() const { return bMaidenRunClearSkies; }
+
+	/** Pure: the record rule (RunsCompleted 0: None; FieldRunsCompleted 0 or 1: Light; else Full). */
+	static EAsteroidFieldKind KindForCompanyRecord(int32 RunsCompleted, int32 FieldRunsCompleted);
+
+	/** Server: the Cruise time limit fired (UShipNavComponent's backstop) with Cruise still in the field: the field is passed
+	 *  now (rocks cleared on every machine, nothing more can hit). Hazard pay earned at the wake stays. */
+	void PassFieldAtCruiseLimit(const TCHAR* Why);
+
+	/** The light field (Data/Milestone4F_Damage.csv Field.LightCrosserCount, Field.LightCrosserCountSolo,
+	 *  Field.LightLargeCrossers): 4 crossers with 2+ players (3 small, 1 medium), 3 solo (2 small, 1 medium), no large. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Asteroids|Light field", meta = (ClampMin = "0", ClampMax = "32"))
+	int32 LightCrosserCount = 4;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Asteroids|Light field", meta = (ClampMin = "0", ClampMax = "32"))
+	int32 LightSoloCrosserCount = 3;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Asteroids|Light field", meta = (ClampMin = "0", ClampMax = "32"))
+	int32 LightMediumCrossers = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Asteroids|Light field", meta = (ClampMin = "0", ClampMax = "32"))
+	int32 LightLargeCrossers = 0;
+
+	/** Server (debug, not in Shipping): ttm.Field.Gentle. 0 auto (the record rule on template fields only), 1 off (never),
+	 *  2 on (also on NavField on). */
+	void SetGentleMode(int32 InMode, const TCHAR* Why);
+	int32 GetGentleMode() const { return GentleMode; }
+
+	/** Server (debug, tests): use this record instead of the company's for the rule (RunsCompleted < 0: the company's). */
+	void SetDebugRecordOverride(int32 RunsCompleted, int32 FieldRunsCompleted);
 
 	// ---- Any side: the radar (gameplay-coder, F4c) and other readers ----
 
@@ -173,7 +230,7 @@ public:
 
 	void GetDebugLines(TArray<FString>& OutLines) const;
 
-	/** Server (debug, not in Shipping): Field <on|off|template> [seed <n>], FieldStatus, FieldNow, FieldGod [on|off],
+	/** Server (debug, not in Shipping): Field <on|off|template [enabled|asset]> [seed <n>], FieldStatus, FieldNow, FieldGod [on|off],
 	 *  Rock <small|medium|large> [y z] [seconds]. */
 	void RunDebugCommand(APlayerController* From, const FString& Command, const FString& Args, TArray<FString>& OutLines);
 
@@ -201,6 +258,16 @@ private:
 
 	void LoadSpec(EMissionRunType RunType);
 	bool IsFieldWantedThisLeg() const;
+
+	/** Server: the template (or an override) asks for a field, before the record rule. */
+	bool IsFieldWantedBeforeRecord() const;
+
+	/** Server: settles FieldKind and the spec in use (TemplateSpec, ReplicatedSpec) from BaseSpec; not while a field is
+	 *  awake. Logs a change. */
+	void ResolveFieldKind(const TCHAR* Why, bool bSpecReloaded = false);
+
+	/** Server: the record the rule reads (the company's, read at MissionStart, or the debug override). */
+	void ReadCompanyRecord();
 	void SetState(EAsteroidFieldState NewState, const TCHAR* Why);
 	void Wake(const FShipNavNetState& Sim, const TCHAR* Why);
 	void ResetFieldCounters();
@@ -229,11 +296,34 @@ private:
 	void ClearDebugRocks(const TCHAR* Why);
 	void MarkNetDirty();
 
-	/** Server: this mission's spec (template or defaults), its bEnabled from the template. */
+	/** Server: this mission's spec as the template has it (or the defaults). */
+	FAsteroidFieldSpec BaseSpec;
+
+	/** Server: the spec in use this run: BaseSpec, with the light field's crossers on a Light run. */
 	FAsteroidFieldSpec TemplateSpec;
 
-	/** Server: NavField override (0 template, 1 on, 2 off) and a fixed seed (-1 none). Stick until changed. */
+	/** Server: NavField override (0 template, but off in an -unattended process; 1 on; 2 off; 3 the template, also
+	 *  -unattended: NavField template) and a fixed seed (-1 none). Stick until changed. */
 	int32 DebugFieldOverride = 0;
+
+	/** Server: NavField template enabled: the template counts as having a field (until DA_Mission_* turn it on); kept by
+	 *  NavField default (the real-run rule: then off in an -unattended process), cleared by NavField template / asset. */
+	bool bDebugTemplateEnabled = false;
+
+	/** Server: ttm.Field.Gentle (0 auto, 1 off, 2 on). */
+	int32 GentleMode = 0;
+
+	/** Server: the record read at MissionStart (or the debug override; -1: none). */
+	int32 RecordRunsCompleted = 0;
+	int32 RecordFieldRunsCompleted = 0;
+	int32 DebugRecordRuns = -1;
+	int32 DebugRecordFieldRuns = 0;
+
+	UPROPERTY(Replicated)
+	EAsteroidFieldKind FieldKind = EAsteroidFieldKind::None;
+
+	UPROPERTY(Replicated)
+	bool bMaidenRunClearSkies = false;
 	int32 DebugFixedSeed = -1;
 	bool bGodMode = false;
 

@@ -63,6 +63,9 @@ public:
 	uint8 CrewWoozyQ = 255;
 	/** V2: how long the body had been limp when the move started (s; the blackout stop window), for replays. */
 	float CrewLimpSeconds = 0.f;
+	/** The owner's restart count for this pawn when it made the move (ClientRestart, 4 bits, wraps; see
+	 *  ServerAckPossessionFromMove): which possession the move belongs to. */
+	uint8 CrewRestartSerial = 0;
 
 	virtual void Clear() override;
 	virtual void SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
@@ -114,6 +117,8 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	 *  (ServerResolveClientCrewBody). */
 	uint8 CrewBits = 0;
 	uint8 CrewWoozyQ = 255;
+	/** The owner's restart count for this pawn when it made the move (4 bits). */
+	uint8 CrewRestartSerial = 0;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
 	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType) override;
@@ -550,6 +555,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
 	float RagdollSettleAngularDamping = 15.f;
 
+	/** The settle's linear damping for a loose tip (hand, forearm, head) while it rests on the body's own hips, thighs or
+	 *  shoulders. Lying still, such a tip slides down that slick slope at about g sin(slope) / damping (40-60 cm/s at 4),
+	 *  which angular damping cannot stop; this caps it. A tip touching only its own limb keeps RagdollSettleLinearDamping,
+	 *  so a hand still hanging in the air does not fall in slow motion. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollSettleTipLinearDamping = 16.f;
+
 	/** Never face down or kneeling (both bury the halo): for RagdollRightingSeconds after falling inside, while the body's
 	 *  front points below RagdollRightingBelowZ (world Z of the face direction, -1 face down) the torso is rolled about its
 	 *  long axis toward its side at this angular acceleration (rad/s^2); 0 turns that off. The body does not sleep while
@@ -628,16 +640,22 @@ public:
 	float RagdollElbowRangeDeg = 100.f;
 
 	/** Falling down inside: the legs are swept forward and the upper body pushed back (cm/s, on top of the capsule's
-	 *  speed), so the body lands on its back or side (a slip, never a kneeling face-down slump), turned up to
-	 *  RagdollFallSideMaxDeg to one side per body. 0 and 0 turn it off. */
+	 *  speed), so the body lands on its back or side (a slip, never a kneeling face-down slump), turned
+	 *  RagdollFallSideDeg to one side. 0 and 0 turn it off. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
 	float RagdollFallSweepCmS = 180.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
 	float RagdollFallBackCmS = 140.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0", ClampMax="90"))
-	float RagdollFallSideMaxDeg = 35.f;
+	/** The fall kick's turn to one side (deg about up, + to the body's left as seen from above): one fixed value, the
+	 *  same for every body on every machine and in every build (the old per-body seed, a hash of the actor's FName,
+	 *  differed between server and client and between runs). Crewfall (Lvl_CargoRun, 60 Hz): under about 10 deg the
+	 *  body settles slowly (median 1.3 s, 1 in 10 over 2.4 s); 17-35 deg settles in a median 1.1 s, and +-17 behave alike;
+	 *  at 30 (60 falls) none bad, median 1.06 s, max 1.50 s (25: max 1.97 s, 3 over 1.8 s). With a 100 ms client the server's
+	 *  copy is not mirror-alike: +30 lay face down 13 times in 60, +20 6 in 30, -30 1 in 30, so the default turns right. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="-90", ClampMax="90"))
+	float RagdollFallSideDeg = -30.f;
 
 	/** The neck (neck_01, neck_02, head) and each spine joint (spine_02..05): plus or minus this on every axis (deg). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="5", ClampMax="90"))
@@ -832,6 +850,9 @@ public:
 	uint8 CrewMoveWoozyQ = 255;
 	/** The time this move has been limp (s, 0 when not limp): the blackout stop window. Part of the saved move. */
 	float CrewLimpMoveSeconds = 0.f;
+	/** Owner: its restart count (AToTheMoonPlayerController::CrewOwnerRestartCount) as of this copy's last ClientRestart
+	 *  (4 bits, wraps), sent with each move (ServerAckPossessionFromMove). With another controller class, the count itself. */
+	uint8 CrewClientRestartSerial = 0;
 	bool IsCrewMoveLocked() const;
 	float GetCrewMoveWoozy() const { return static_cast<float>(FMath::Max<uint8>(CrewMoveWoozyQ, 1)) / 255.f; }
 
@@ -954,6 +975,8 @@ public:
 	virtual bool HandlePendingLaunch() override;
 
 	virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	/** Server: follows the pawn's controller changes (OnCrewControllerChanged) for the possession ack from a move. */
+	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/** Server: a TeleportTo of a remote player blocks the trust until the client is back in sync. */
@@ -961,6 +984,10 @@ public:
 
 	/** Server: notes teleports that happened between the client's moves (see ServerTeleportDetectCm). */
 	virtual void ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData) override;
+
+	/** Logged for a few seconds after a control change (the possession ack resets the server's, ClientRestart the client's). */
+	virtual void ResetPredictionData_Client() override;
+	virtual void ResetPredictionData_Server() override;
 
 	/** Owning client: a correction that carries the F6e jets' state (FToTheMoonMoveResponseDataContainer) puts it back too. */
 	virtual void ClientHandleMoveResponse(const FCharacterMoveResponseDataContainer& MoveResponse) override;
@@ -1395,6 +1422,12 @@ private:
 	UPROPERTY(Replicated)
 	uint8 ReplicatedCrewWoozyQ = 255;
 
+	/** Server, to everyone: the body's capsule now moves as Limp. A remote owner's body from its first Limp move (the server
+	 *  accepts the owner's old moves for a round trip, and they keep the capsule running); a body the server drives itself
+	 *  (the host's own, one with no controller) at once. Where the body is not driven, the ragdoll waits for it. */
+	UPROPERTY(Replicated)
+	bool bReplicatedCrewLimpMoving = false;
+
 	/** On the carried body: its carrier; on the carrier: the body. To everyone. */
 	UPROPERTY(ReplicatedUsing = OnRep_CrewBody)
 	TObjectPtr<ACharacter> ReplicatedCrewCarrier = nullptr;
@@ -1465,8 +1498,11 @@ private:
 	float CrewSettleApplied = 0.f;
 	/** Inside: seconds since the ragdoll came on (the righting's clock). */
 	float CrewRagdollFallSeconds = 0.f;
-	/** Kneeling now (the righting's end-pose test): no sleep. */
+	/** Kneeling or face down now (the righting's end-pose test): no sleep. Cleared once RagdollRightingSeconds is over. */
 	bool bCrewRagdollKneeling = false;
+	/** Limp but the ragdoll not on yet: how long (s) it has waited for the Limp move (not driven here); -1 once the wait has
+	 *  ended and been logged, back to 0 when the body is not Limp. */
+	float CrewRagdollWaitLieSeconds = 0.f;
 	/** How long (s) the body has been face down (the righting roll grows with it). */
 	float CrewRagdollFaceDownSeconds = 0.f;
 	/** The kneel leg drive is on. */
@@ -1478,6 +1514,11 @@ private:
 	float GetCrewRagdollBoneDamping() const;
 	void ApplyCrewRagdollLimits();
 	void ApplyCrewRagdollFallKick();
+	/** A late joiner's ragdoll (the body was down before this machine first saw it): the reference pose laid on its back,
+	 *  turned to where it has room. False (nothing done) when there is no room. */
+	bool ApplyCrewRagdollLyingStart();
+	/** This machine has seen the body up (not Limp) since it began play: else its ragdoll starts lying, not with a fall. */
+	bool bCrewSawUpright = false;
 	void ApplyCrewRagdollProfile(uint8 Profile);
 	/** The owner's camera, held off the head bone while the ragdoll is on: where it was attached, to put it back. */
 	TWeakObjectPtr<USceneComponent> CrewCamera;
@@ -1529,5 +1570,38 @@ private:
 	bool bCrewControlSeen = false;
 	/** World time of the last control change here (the moves and corrections after it are logged for a few seconds). */
 	double CrewControlChangedAt = -1000.0;
+
+	/** Server, a remote owner's new pawn: the owner's possession ack (a reliable RPC) can arrive after its first moves (the
+	 *  packet that had it and the first move was lost and the RPC resent). The engine takes those moves with no movement
+	 *  (NotifyServerReceivedClientData) and the late ack resets the server's prediction data, so the next move runs the
+	 *  whole time since the owner's restart in one step from rest: the owner saw 41 and 69 cm corrections walking off at
+	 *  100 ms. Each move carries the owner's restart count (FSavedMove_ToTheMoon::CrewRestartSerial, bumped by every
+	 *  ClientRestart of this pawn on the owner, which also starts its move stamps at 0). The first move of this possession
+	 *  (a count newer than the owner's last before it) acks it here, as the RPC would (AcknowledgedPawn, a fresh
+	 *  ResetPredictionData_Server), and so does each later restart; the ack RPCs' own resets are then skipped. A move with
+	 *  an older count was made before the possession (in flight across a fast unpossess and re-possess): it is dropped,
+	 *  never run, so its stamp can't stand for the new possession's. Returns false for a dropped move. */
+	bool ServerAckPossessionFromMove(const FCharacterNetworkMoveData& MoveData);
+	/** Server: a controller change of the pawn (APawn::ReceiveControllerChangedDelegate, before APlayerController::OnPossess
+	 *  resets the prediction data): a new possession, so nothing of the old one's ack carries over. */
+	UFUNCTION()
+	void OnCrewControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
+	bool bCrewAckedFromMove = false;
+	bool bCrewOwnServerReset = false;
+	/** Server: the newest restart count from CrewSerialPC's moves (when the controller is not an AToTheMoonPlayerController,
+	 *  which keeps its own), the newest before this possession (-1: none, a new owner), the one this possession was acked
+	 *  with (-1: not yet), and when the possession began (FPlatformTime s, not world time: a hitching server's world time
+	 *  falls behind the owner's stamps). */
+	TWeakObjectPtr<APlayerController> CrewSerialPC;
+	uint8 CrewSerialLast = 0;
+	int32 CrewSerialBase = -1;
+	int32 CrewSerialNow = -1;
+	double CrewPossessedAt = -1000.0;
+#if !UE_BUILD_SHIPPING
+	/** Test (ttm.CrewBody.TestLateAckSeconds): the server holds the owner's possession ack back this long after a control
+	 *  change, as a lost and resent RPC does. */
+	double CrewTestAckHoldUntil = -1.0;
+	bool bCrewTestAckHeld = false;
+#endif
 	void UpdateCrewControlChange();
 };

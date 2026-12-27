@@ -7,6 +7,7 @@
 #include "Flight/ShipPASubsystem.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/OutsideStateComponent.h"
 #include "CanvasItem.h"
 #include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -86,6 +87,8 @@ namespace TTMVitalsFxLocal
 	// ---- Section 6: sounds ----
 	constexpr float VitalsFxOwnerVolume = 0.5f;			// -6 dB
 	constexpr float VitalsFxSuitLowPassHz = 3000.0f;
+	/** Switch-on S2: SFX_SuitBreath x the owner level = 0.25 (Art/Audio/README.md mix). */
+	constexpr float VitalsFxSuitBreathVolume = 0.5f;
 	constexpr float VitalsFxHeartbeatHearCm = 300.0f;
 	constexpr float VitalsFxDeathStingHearCm = 1000.0f;
 	constexpr float VitalsFxDeathStingDefaultSeconds = 2.2f;
@@ -1071,7 +1074,7 @@ void UVitalsFxSubsystem::Deinitialize()
 	}
 	Tracked.Reset();
 	SetBlackoutMix(false);
-	for (UAudioComponent* Audio : { BreathAudio.Get(), ChatterAudio.Get() })
+	for (UAudioComponent* Audio : { BreathAudio.Get(), ChatterAudio.Get(), SuitBreathAudio.Get() })
 	{
 		if (Audio)
 		{
@@ -1080,6 +1083,7 @@ void UVitalsFxSubsystem::Deinitialize()
 	}
 	BreathAudio = nullptr;
 	ChatterAudio = nullptr;
+	SuitBreathAudio = nullptr;
 	Super::Deinitialize();
 }
 
@@ -1313,9 +1317,15 @@ void UVitalsFxSubsystem::StepOwner(ACharacter* LocalPawn, double Now, float Delt
 	WoozyAlpha = bWoozy ? FMath::Min(1.0f, WoozyAlpha + DeltaTime / VitalsFxWoozyInSeconds)
 		: FMath::Max(0.0f, WoozyAlpha - DeltaTime / VitalsFxWoozyOutSeconds);
 
-	// The loops: breath (on the tank in bad air, or Air under 30 at x1.4), chatter (Warmth under 30, louder with t)
-	const bool bBreath = bAwake && ((View.bSuited && View.Reading.IsBad() && View.TankRate < 0.0f) || View.Air < VitalsFxEdgeStartBelow);
+	// The loops: the breath (PickBreathLoops), chatter (Warmth under 30, louder with t)
+	const UOutsideStateComponent* OwnOutside = UOutsideStateComponent::Get(LocalPawn);
+	bool bBreath = false;
+	bool bSuitBreath = false;
+	PickBreathLoops(View, bAwake, OwnOutside && OwnOutside->IsOutside(), Vitals ? Vitals->Tuning.LowTankBelowPercent : 25.0f, bBreath, bSuitBreath);
+	bBreathLoopWanted = bBreath;
+	bSuitBreathWanted = bSuitBreath;
 	SetOwnerLoop(BreathAudio, TEXT("SFX_BreathLoop"), bBreath, View.bSuited, 1.0f, bAwake && View.Air < VitalsFxEdgeStartBelow ? 1.4f : 1.0f);
+	SetOwnerLoop(SuitBreathAudio, TEXT("SFX_SuitBreath"), bSuitBreath, false, VitalsFxSuitBreathVolume, 1.0f);
 	const float ColdT = bAwake ? VitalsFxEdgeT(View.Warmth) : 0.0f;
 	SetOwnerLoop(ChatterAudio, TEXT("SFX_ColdChatter"), ColdT > 0.0f, View.bSuited, FMath::Lerp(0.3f, 1.0f, ColdT), 1.0f);
 
@@ -1661,6 +1671,21 @@ void UVitalsFxSubsystem::SetOwnerLoop(TObjectPtr<UAudioComponent>& Slot, const T
 	Slot->SetLowPassFilterFrequency(TTMVitalsFxLocal::VitalsFxSuitLowPassHz);
 }
 
+void UVitalsFxSubsystem::PickBreathLoops(const FCrewVitalsView& View, bool bAwake, bool bOutside, float LowTankBelowPercent, bool& bOutBreath,
+	bool& bOutSuitBreath)
+{
+	// The strained breath (V5): Air under 30, or breathing off the tank in bad air. Outside in the suit, the tank always
+	// feeds in vacuum, so there it waits until the tank runs low (under LowTankBelowPercent, the HUD's low-tank line),
+	// whatever the tank rate (an empty tank reads rate 0, not draining); until then the calm suit breath plays
+	// (switch-on S2). Never both. Inside, the V5 rule stands.
+	const bool bOutsideSuited = bOutside && View.bSuited;
+	const bool bOnTank = View.bSuited && View.Reading.IsBad() && View.TankRate < 0.0f;
+	const bool bShortOfAir = View.Air < TTMVitalsFxLocal::VitalsFxEdgeStartBelow;
+	const bool bOutsideTankLow = bOutsideSuited && View.SuitTank < LowTankBelowPercent;
+	bOutBreath = bAwake && (bShortOfAir || bOutsideTankLow || (bOnTank && !bOutsideSuited));
+	bOutSuitBreath = bAwake && !bOutBreath && bOutsideSuited;
+}
+
 FString UVitalsFxSubsystem::DescribeState() const
 {
 	int32 Halos = 0;
@@ -1670,9 +1695,10 @@ FString UVitalsFxSubsystem::DescribeState() const
 		Halos += Fx.Halo.IsValid() && Fx.Halo->IsVisible() ? 1 : 0;
 		Stars += (Fx.StarsFx.IsValid() && Fx.StarsFx->IsActive()) || (Fx.Stars.Num() > 0 && Fx.Stars[0].IsValid() && Fx.Stars[0]->IsVisible()) ? 1 : 0;
 	}
-	return FString::Printf(TEXT("VitalsFx: tracked %d | halos %d | stars %d | mix %s | beat %.0f bpm | woozy %.2f | hit %.2f | reduced motion %s"),
+	return FString::Printf(TEXT("VitalsFx: tracked %d | halos %d | stars %d | mix %s | beat %.0f bpm | woozy %.2f | hit %.2f | reduced motion %s")
+		TEXT(" | breath %s | suit breath %s"),
 		Tracked.Num(), Halos, Stars, bMixPushed ? TEXT("on") : TEXT("off"), OwnBpm, WoozyAlpha, HitFlash,
-		TTMVitalsFx::IsReducedMotion() ? TEXT("on") : TEXT("off"));
+		TTMVitalsFx::IsReducedMotion() ? TEXT("on") : TEXT("off"), bBreathLoopWanted ? TEXT("on") : TEXT("off"), bSuitBreathWanted ? TEXT("on") : TEXT("off"));
 }
 
 #undef LOCTEXT_NAMESPACE

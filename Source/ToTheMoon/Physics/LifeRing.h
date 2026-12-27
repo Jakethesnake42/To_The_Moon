@@ -16,6 +16,7 @@ class UGrabbableComponent;
 class UHoseTetherComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
+class USoundBase;
 
 /**
  *  The life ring (Docs/PassengerExtras_Plan.md section 4 "The rescue"; Docs/Art/Brief_Stage11_Blowout.md 4b): a 2 kg,
@@ -110,6 +111,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring|Art")
 	TSoftObjectPtr<UStaticMesh> RingArt;
 
+	/** SFX_RingCatch: the WHUMP-boing at the ring when a floater is caught, on every machine (missing: silent). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring|Sound")
+	TSoftObjectPtr<USoundBase> CatchSound;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring|Sound", meta = (ClampMin = "0", ClampMax = "2"))
+	float CatchVolume = 0.7f;
+
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -147,8 +155,21 @@ protected:
 	UPROPERTY(ReplicatedUsing = OnRep_Parked)
 	bool bParked = false;
 
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = OnRep_HeldPerson)
 	TObjectPtr<APawn> HeldPerson;
+
+	/** Clients: a new catch plays CatchSound (not the catch a late joiner finds already made). */
+	UFUNCTION()
+	void OnRep_HeldPerson(APawn* PreviousHeld);
+
+	/** Any side but a dedicated server: CatchSound at the ring. */
+	void PlayCatchSound();
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> LoadedCatchSound;
+
+	/** World time of BeginPlay (a late joiner's first replication lands around it). */
+	double RingBeganPlayTime = -1.0;
 
 	/** Server: the hook transform while parked. */
 	FTransform ParkTransform;

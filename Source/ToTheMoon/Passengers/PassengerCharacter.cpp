@@ -626,6 +626,8 @@ void APassengerCharacter::BeginPlay()
 	}
 	// A late joiner sees no old pass card and hears no old punch
 	bShownVerified = NetState.bVerified;
+	// Switch-on S2: nor an old sit-down or attraction arrival (a telescope tick already running is heard)
+	SeedShoreSounds();
 	RefreshBody();
 }
 
@@ -656,6 +658,7 @@ void APassengerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		StowawayLoopAudio->Stop();
 		StowawayLoopAudio = nullptr;
 	}
+	StopTelescopeTick();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -738,6 +741,7 @@ void APassengerCharacter::PlayStateSounds()
 		}
 	}
 	UpdateStowawayLoops();
+	UpdateShoreSounds();
 }
 
 void APassengerCharacter::PlaySpeechSound(EPassengerSpeechTone Tone)
@@ -820,6 +824,12 @@ void APassengerCharacter::Tick(float DeltaSeconds)
 	}
 	FaceCamera(MoodText);
 	FaceCamera(SpeechText);
+
+	// Switch-on S2 (every machine, cosmetic): the telescope's clockwork kept going while they look
+	if (TelescopeTickAudio)
+	{
+		KeepTelescopeTickPlaying();
+	}
 
 	// Stage 8 (every machine, cosmetic): the tired stowaway's pant bob, and its pant / scamper loop kept going
 	if (NetState.bStowaway)

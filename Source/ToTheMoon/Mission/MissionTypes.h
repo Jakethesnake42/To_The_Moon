@@ -5,6 +5,8 @@
 #include "CoreMinimal.h"
 #include "MissionTypes.generated.h"
 
+class UMissionTemplate;
+
 /** Log category for the mission director and everything that drives mission phases. */
 DECLARE_LOG_CATEGORY_EXTERN(LogMission, Log, All);
 
@@ -183,4 +185,10 @@ struct FMissionPhaseState
 	 *  Boarding). Cleared by any phase entry. Not a phase: phase ordinals are compared all over the code. */
 	UPROPERTY(BlueprintReadOnly, Category = "Mission")
 	bool bInHangar = false;
+
+	/** Switch-on S3 (Docs/SwitchOn_Plan.md 6.4): the mission template this run started with (null = the built-in
+	 *  fallback for RunType). The Dispatch Console's chosen card; it replicates with the run type, so the two never
+	 *  disagree on a client. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	TObjectPtr<UMissionTemplate> SelectedTemplate = nullptr;
 };

@@ -141,6 +141,13 @@ private:
 	bool bSeenState = false;
 	bool bShownBoardingStarted = false;
 	bool bShownFinalCall = false;
+
+	/** Switch-on S3, local: the contract the Hangar rows last showed (a change clacks the rows over). */
+	FString ShownHangarFlight;
+
+	/** Switch-on S3: SFX_FlipClack, loaded the first time the rows clack. */
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> FlipClackSound;
 };
 
 /**

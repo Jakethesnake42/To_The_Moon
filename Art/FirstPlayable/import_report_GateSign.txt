@@ -1,0 +1,2 @@
+SM_Field_CanopyCan: size 44 x 44 x 4 cm, slots 2 (MI_Palette), collision prims 0, sockets ['Light @(0.0, 0.0, -4.5) rot(P -90, Y -0, R 0) scale 1->1']
+SM_Gate_Sign: size 240 x 35 x 362 cm, slots 2 (MI_Palette), collision prims 3

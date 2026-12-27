@@ -327,12 +327,15 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--no-vitals", action="store_true", help="before stage 17 V4: no crew deaths or TOTAL LOSS runs")
     ap.add_argument("--no-upgrades", action="store_true", help="before R3: owned upgrades change no run's net")
+    ap.add_argument("--solo-combo", choices=("built", "planned"), default="built",
+                    help="solo COMBO: built = the crew contract at the crew rate (as the game is); planned = the solo contract")
     ap.add_argument("--r3", choices=("spec", "proposed"), default="proposed",
                     help="which R3 upgrade effects the careers play (upgrade_sim.py VARIANTS)")
     ap.add_argument("--career", choices=tuple(CAREERS), default="switchon",
                     help="the run order and field rules (switchon: S1/S3; cautious: old order, S1 fields; old: before S1)")
     ap.add_argument("--quick", action="store_true", help="pool 500, 1,000 careers, upgrade gains from 300 runs")
     a = ap.parse_args()
+    mixed.SOLO_FULL = a.solo_combo == "built"
     if a.quick:
         a.pool, a.careers = 500, 1000
     t0 = time.time()

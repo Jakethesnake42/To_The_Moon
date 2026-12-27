@@ -6,6 +6,7 @@
 #include "Flight/ShipPASubsystem.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Hazards/AsteroidFieldComponent.h"
+#include "Mission/MissionDirectorComponent.h"
 #include "CanvasItem.h"
 #include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -150,6 +151,7 @@ URadarScopeComponent::URadarScopeComponent()
 
 	FieldPASpeaker = LOCTEXT("FieldPASpeaker", "GIBBY (PA)");
 	FieldPALine = LOCTEXT("FieldPALine", "Folks, Gibby here! We're now passing through a scenic asteroid area. Keep those seat belts snug, elbows in, and enjoy the view!");
+	MaidenPALine = LOCTEXT("MaidenPALine", "Clear skies on your maiden run, folks!");
 }
 
 bool URadarScopeComponent::IsDrawingMachine() const
@@ -368,6 +370,37 @@ void URadarScopeComponent::HandleFieldStateChanged(EAsteroidFieldState NewState)
 	}
 }
 
+void URadarScopeComponent::UpdateMaidenPA()
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this);
+	const UWorld* World = GetWorld();
+	if (!Director || !Field || !World || Director->GetCurrentPhase() != EMissionPhase::Cruise || !Field->IsMaidenRunClearSkies())
+	{
+		return;
+	}
+	const FMissionPhaseState& Phase = Director->GetPhaseState();
+	if (Phase.PhaseSerial == MaidenPAPhaseSerial)
+	{
+		return;
+	}
+	const AGameStateBase* GameState = World->GetGameState();
+	const double In = (GameState ? GameState->GetServerWorldTimeSeconds() : World->GetTimeSeconds()) - Phase.PhaseStartServerTime;
+	if (In < MaidenPADelaySeconds)
+	{
+		return;
+	}
+	MaidenPAPhaseSerial = Phase.PhaseSerial;
+	if (In > MaidenPADelaySeconds + 5.0)
+	{
+		return;	// joined after the line: old news
+	}
+	if (UShipPASubsystem* PA = UShipPASubsystem::Get(this))
+	{
+		PA->Announce(FieldPASpeaker, MaidenPALine, GetScopeSound(PAChimeSound), FieldPASeconds);
+	}
+}
+
 ERadarAntennaCondition URadarScopeComponent::ReadAntenna() const
 {
 	const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
@@ -427,6 +460,7 @@ void URadarScopeComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 
 	TryBindField();
 	EnsureAudio();
+	UpdateMaidenPA();
 
 	const ERadarAntennaCondition Antenna = ReadAntenna();
 	const bool bNear = IsNearRange();

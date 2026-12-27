@@ -1,0 +1,15 @@
+SM_Dispatch_Bell: size 20 x 15 x 7 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Plunger @(0.0, -0.0, 6.5) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Dispatch_BellPlunger: size 3 x 3 x 4 cm, slots 1 (MI_Palette), collision prims 0
+SM_Dispatch_CardBack: size 0 x 36 x 40 cm, slots 1 (MI_Palette), collision prims 0
+SM_Dispatch_CardFace: size 0 x 36 x 40 cm, slots 1 (M_DispatchCard), collision prims 0
+SM_Dispatch_Console: size 61 x 151 x 170 cm, slots 1 (MI_Palette), collision prims 4, sockets ['Bell @(-20.0, -75.5, 92.0) rot(P 0, Y 0, R -0) scale 1->1', 'Card_0 @(-37.4, 38.0, 120.1) rot(P 20, Y -0, R -0) scale 1->1', 'Card_1 @(-37.4, -0.0, 120.1) rot(P 20, Y -0, R -0) scale 1->1', 'Card_2 @(-37.4, -38.0, 120.1) rot(P 20, Y -0, R -0) scale 1->1', 'Key_0 @(-27.0, 38.0, 99.2) rot(P -15, Y 0, R -0) scale 1->1', 'Key_1 @(-27.0, -0.0, 99.2) rot(P -15, Y 0, R -0) scale 1->1', 'Key_2 @(-27.0, -38.0, 99.2) rot(P -15, Y 0, R -0) scale 1->1', 'Lamp_0 @(-44.9, 38.0, 143.0) rot(P 20, Y -0, R -0) scale 1->1', 'Lamp_1 @(-44.9, -0.0, 143.0) rot(P 20, Y -0, R -0) scale 1->1', 'Lamp_2 @(-44.9, -38.0, 143.0) rot(P 20, Y -0, R -0) scale 1->1', 'Use_0 @(-2.1, 38.0, 95.7) rot(P -15, Y 0, R -0) scale 1->1', 'Use_1 @(-2.1, -0.0, 95.7) rot(P -15, Y 0, R -0) scale 1->1', 'Use_2 @(-2.1, -38.0, 95.7) rot(P -15, Y 0, R -0) scale 1->1']
+SM_Dispatch_KeyLabel_Combo: size 6 x 16 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_Dispatch_KeyLabel_Freight: size 7 x 17 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_Dispatch_KeyLabel_Passengers: size 7 x 25 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_Dispatch_Key_Combo: size 30 x 32 x 8 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Tape @(25.0, -0.0, 3.1) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Dispatch_Key_Freight: size 30 x 32 x 8 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Tape @(25.0, -0.0, 3.1) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Dispatch_Key_Passengers: size 30 x 32 x 8 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Tape @(25.0, -0.0, 3.1) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Dispatch_Lamp_Off: size 1 x 5 x 5 cm, slots 1 (MI_Palette), collision prims 0
+SM_Dispatch_Lamp_On: size 1 x 5 x 5 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Dispatch_LockTape: size 11 x 32 x 5 cm, slots 1 (MI_Palette), collision prims 0
+sounds via import_sfx.py: SFX_DispatchKeyClunk, SFX_DispatchBell, SFX_DispatchBuzz

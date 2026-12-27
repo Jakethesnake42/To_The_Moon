@@ -5,6 +5,7 @@
 #include "Company/Catalogue.h"
 #include "Vitals/CrewSpectate.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Mission/DispatchConsole.h"
 #include "Cargo/CargoItemComponent.h"
 #include "EVA/EvaTypes.h"
 #include "Payout/PayoutComponent.h"
@@ -134,6 +135,17 @@ bool TTMHangar::BuildHudLines(const APlayerController* PC, TArray<FString>& OutL
 				*FText::AsNumber(Pending->Price).ToString(), Left / 60, Left % 60)
 			: FString::Printf(TEXT("%s wants the %s (%s). Countersign at the Wish Book. %d:%02d"), *Pending->RequesterName, *Item,
 				*FText::AsNumber(Pending->Price).ToString(), Left / 60, Left % 60));
+	}
+	// Switch-on S3: the run the Dispatch Console has chosen (last, so the lines above keep their places)
+	if (const ADispatchConsole* Console = ADispatchConsole::Find(PC))
+	{
+		const int32 Key = Console->GetSelectedKey();
+		FDispatchCardView View;
+		if (Key >= 0 && Console->BuildCardView(Key, View))
+		{
+			OutLines.Add(FString::Printf(TEXT("Next run: %s (%s). %s"), *ADispatchConsole::KeyTitle(Key), *View.Name,
+				(UPayoutComponent::IsLocalPlayerTheHost(PC) || bSolo) ? TEXT("Change it at the Dispatch Console.") : TEXT("Suggest a run at the Dispatch Console.")));
+		}
 	}
 	return true;
 }
