@@ -40,7 +40,8 @@ TStatId UUpgradeFitSubsystem::GetStatId() const
 
 const TArray<FName>& UUpgradeFitSubsystem::GetWatchedIds()
 {
-	static const TArray<FName> Ids = { TTMUpgrades::QuickRatchet(), TTMUpgrades::LongHose(), TTMUpgrades::PaddedSeats() };
+	// Pillbox P1: the fourth id (APillboxTurret shows from IsFitted; the row stays InShop 0 until P3)
+	static const TArray<FName> Ids = { TTMUpgrades::QuickRatchet(), TTMUpgrades::LongHose(), TTMUpgrades::PaddedSeats(), TTMUpgrades::Pillbox() };
 	return Ids;
 }
 
@@ -223,7 +224,7 @@ namespace TTMUpgradeFitLocal
 	FAutoConsoleCommandWithWorldAndArgs GTTMUpgradeForceCmd(
 		TEXT("ttm.Upgrade.Force"),
 		TEXT("ttm.Upgrade.Force <Id> <on|off|auto>: overrides an upgrade's ownership in every game world of this process (not saved, not replicated). "
-			"Ids: UPG_QuickRatchet, UPG_LongHose, UPG_PaddedSeats (or ratchet, hose, seats)."),
+			"Ids: UPG_QuickRatchet, UPG_LongHose, UPG_PaddedSeats, UPG_Pillbox (or ratchet, hose, seats, pillbox)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* /*World*/)
 		{
 			if (Args.Num() < 2 || !GEngine)
@@ -236,6 +237,7 @@ namespace TTMUpgradeFitLocal
 			if (Text == TEXT("ratchet") || Text == TEXT("quickratchet")) { Id = TTMUpgrades::QuickRatchet(); }
 			else if (Text == TEXT("hose") || Text == TEXT("longhose")) { Id = TTMUpgrades::LongHose(); }
 			else if (Text == TEXT("seats") || Text == TEXT("paddedseats")) { Id = TTMUpgrades::PaddedSeats(); }
+			else if (Text == TEXT("pillbox") || Text == TEXT("rockbuster")) { Id = TTMUpgrades::Pillbox(); }
 			const FString Mode = Args[1].ToLower();
 			const int32 State = (Mode == TEXT("on") || Mode == TEXT("1")) ? 1 : (Mode == TEXT("off") || Mode == TEXT("0")) ? 0 : -1;
 			if (Id.IsNone() || (State < 0 && Mode != TEXT("auto")))
