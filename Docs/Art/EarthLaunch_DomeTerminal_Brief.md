@@ -707,3 +707,5 @@ The console states themselves pass on both machines:
 In every `c*` server shot, the Next step panel sits over the console's fascia and lamp row at standing distance.
 Players read the lamps to see the pick. While the player is within 3 m of the console and facing it, move the panel
 down or narrow it, or clear the fascia by at least 40 px at 1280 x 720.
+
+**Built, 27 Dec 2026 (L1, S1, L3).** Eight cans and spots are in Lvl_PassengerRun (folder Field/DeckLights, tag ShipExterior_Ground, hidden off the ground). The formula above is 5-50 times too bright for this level's fixed exposure, so each spot was set by measurement (`Tools/Tests/mission/deck_meas.sh`), in candela: A1 0.76, A2 1.17, A3 4.73, A4 4.73, B1 0.61, B2 4.21, B3 5.16, B4 5.13. The deck reads 102-118 grey, 102-114 between cans; the apron is unchanged. Cost: about 1.0 ms GPU while on the ground (2-window PIE); accepted, first cut if needed is the two shadowed lights (A4, B2). **Still open:** the black wall is the terminal's glass front inside SM_Field_Terminal's single slot; it needs its own slot in `build_earthfield.py` `_terminal()`.
