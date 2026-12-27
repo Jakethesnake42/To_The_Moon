@@ -165,6 +165,15 @@ public:
 	/** Debug: "tracked 3 | halos 1 | stars 0 | mix off | beat 80 bpm". */
 	FString DescribeState() const;
 
+	/** Local, the owner: which breath loop this machine wants now (kept with -nosound too, for tests). */
+	bool IsBreathLoopWanted() const { return bBreathLoopWanted; }
+	bool IsSuitBreathWanted() const { return bSuitBreathWanted; }
+
+	/** The owner's breath choice: SFX_BreathLoop (strained: Air under 30, or on the tank in bad air; outside in the suit only
+	 *  once the tank is under LowTankBelowPercent) or SFX_SuitBreath (calm: outside in the suit otherwise). Never both. */
+	static void PickBreathLoops(const FCrewVitalsView& View, bool bAwake, bool bOutside, float LowTankBelowPercent, bool& bOutBreath,
+		bool& bOutSuitBreath);
+
 protected:
 
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
@@ -217,6 +226,8 @@ private:
 	double LastOwnBeat = -100.0;
 	float OwnBpm = 0.0f;
 	bool bMixPushed = false;
+	bool bBreathLoopWanted = false;
+	bool bSuitBreathWanted = false;
 
 	/** CREW LOST: the last value seen, and whether there has been a first read. */
 	bool bCrewLostSeen = false;
