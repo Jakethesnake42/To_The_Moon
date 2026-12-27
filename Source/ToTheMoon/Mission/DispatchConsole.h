@@ -10,6 +10,7 @@
 
 class ADispatchConsole;
 class UBoxComponent;
+class UFont;
 class UMaterialInstanceDynamic;
 class UMissionTemplate;
 class USoundBase;
@@ -169,6 +170,8 @@ public:
 	bool IsTapeShown(int32 Index) const;
 	FString GetDrawnCardKey(int32 Index) const { return DrawnCardKey.IsValidIndex(Index) ? DrawnCardKey[Index] : FString(); }
 	int32 GetCardFlipCount(int32 Index) const { return CardFlips.IsValidIndex(Index) ? CardFlips[Index] : 0; }
+	/** True when the card's texture was last drawn as the chosen run (the Signal Blue border). */
+	bool IsCardDrawnSelected(int32 Index) const { return DrawnSelected.IsValidIndex(Index) && DrawnSelected[Index]; }
 	int32 GetClunkCount() const { return ClunkCount; }
 	int32 GetBellCount() const { return BellCount; }
 	int32 GetBuzzCount() const { return BuzzCount; }
@@ -260,6 +263,10 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> CardBaseTexture;
 
+	/** The cards' offline header face (Roboto Bold, Font_Dispatch_Header); null = the engine font. */
+	UPROPERTY(Transient)
+	TObjectPtr<UFont> HeaderFont;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> LampOnMesh;
 
@@ -284,6 +291,8 @@ protected:
 	/** The content each card's texture shows, the content waiting for the flip's half-turn, the flip's start (-1 none). */
 	TArray<FString> DrawnCardKey;
 	TArray<FString> PendingCardKey;
+	/** Whether each card's texture was drawn as the chosen run: a selection change redraws it without a flip. */
+	TArray<bool> DrawnSelected;
 	TArray<double> FlipStartTime;
 	TArray<int32> CardFlips;
 	TArray<float> ShownBrightness;

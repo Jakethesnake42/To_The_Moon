@@ -179,8 +179,9 @@ namespace TTMDispatchShotLocal
 			}
 			if (Sub == 8)
 			{
-				// From the player's left, level with the keys: the chosen key's front tipped down
-				return PlaceViewer(W, Console, FVector(10.0f, 140.0f, 120.0f), DispatchShotKeyAt, TEXT("the keys from the side"));
+				// From the player's left front, low over the keys (in front of the lever's post, which stands about 1 m to the
+				// console's left): the chosen key's front tipped down
+				return PlaceViewer(W, Console, FVector(60.0f, 80.0f, 118.0f), DispatchShotKeyAt, TEXT("the keys from the side"));
 			}
 			Shoot(FString::Printf(TEXT("%s_keys_side"), Tag));
 			return true;

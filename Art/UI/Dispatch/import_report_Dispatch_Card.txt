@@ -1,2 +1,5 @@
 T_Dispatch_CardBase: 720 x 800, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, no mips, saved True
 M_DispatchCard: unlit opaque, Card x Brightness x EyeAdaptationInverse -> Emissive; texture params [Name("Card")], scalar params [Name("Brightness")], 5 expressions, saved True; problems: none
+font file C:/Program Files/Epic Games/UE_5.8/Engine/Content/Slate/Fonts/Roboto-Bold.ttf; licence C:/Program Files/Epic Games/UE_5.8/Engine/Source/ThirdParty/Licenses/ROBOTO_License.txt (found): Apache License 2.0, font data copyright Google 2012
+GDI private font added: 1 face(s); GDI selects "Roboto" for Roboto Bold
+/Game/Art/FirstPlayable/Fonts/Font_Dispatch_Header: offline (<FontCacheType.OFFLINE: 0>), Roboto Bold height 110, 85 character slots, 85 with glyphs (asked 85), max char height 133 px, 1 texture page(s) 1024 wide, lowest glyph row ends at 520, saved True

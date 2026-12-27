@@ -496,3 +496,19 @@ Try to break it:
     as `UPayoutComponent` builds it): FREIGHT 3,100, PASSENGERS 3,100, COMBO 5,102 (the planned 5,100 is rounded per
     line). The solo combo contract (3,135) is not built (MixedRuns "Not built: the solo contract"), so solo shows the
     crew figure [Claude, 27 Dec 2026].
+18. S3 polish (art Review 2): the console stands at **(-316, 880, 35)**, yaw -90, not the brief's (-440, 880). In
+    Lvl_PassengerRun the brief's spot is inside the lounge staff corridor (`SM_Lounge_Corridor`, X -610 to -420, with
+    collision), in front of `LG_StaffDoor`, with `LG_MopBucket` inside the cabinet. At -316 the cabinet's box (X -401.5
+    to -250.6) clears the corridor by 18.5 cm, the lever's post by 18.6 cm (the handle swings along Y, 37 cm off) and
+    the rail line by 59.6 cm; the lever is still on the host's left, about 1.1 m away [Claude, 27 Dec 2026].
+19. Card text: the run type in `Font_Dispatch_Header` (offline Roboto Bold) at its native size (cap 78 px = 3.9 cm, so
+    it stays crisp, against the brief's 4.2 cm); every other row in the engine's runtime Roboto, rasterised at its own
+    size: Bold for the contract name, the pay and the field band, Regular for the body, the COMING SOON banner and the
+    unlock line (in Bold those two do not fit their boxes at 80 %). The banner's cap is 1.8 cm (brief: 2.0): at 2.0 it
+    needs 650 px of a 608 px box even at 80 % [Claude, 27 Dec 2026].
+20. Card brightness 2.1 selected, 0.86 unselected, 0.6 locked, measured in the rendered shots
+    (`Tools/Tests/mission/dispatch_greys.py`): 229-234 / 202-209 / 169-174, text cores 8-58. The brightness scales the
+    whole card, so the chosen card's header band and Hazard Red band read lighter than their swatches too (art-director
+    to judge). The selected card's Signal Blue border is drawn into its texture; a selection change redraws the card in
+    place with no flip (the flip stays for content changes), on every machine from the replicated selection
+    [Claude, 27 Dec 2026].

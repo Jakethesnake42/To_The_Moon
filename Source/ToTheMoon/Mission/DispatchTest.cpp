@@ -155,15 +155,20 @@ namespace TTMDispatchTestLocal
 		Console->BuildCardView(FMath::Max(0, Key), View);
 		const FDispatchDock Dock = DispatchReadDock(W);
 		TArray<FString> Locks;
+		TArray<FString> Bordered;
 		for (int32 K = 0; K < ADispatchConsole::KeyCount; ++K)
 		{
 			FDispatchCardView Each;
 			Console->BuildCardView(K, Each);
 			Locks.Add(Each.bLocked ? TEXT("taped") : TEXT("open"));
+			if (Console->IsCardDrawnSelected(K))
+			{
+				Bordered.Add(ADispatchConsole::KeyWord(K));
+			}
 		}
-		return FString::Printf(TEXT("hangar %s, key %s (%s, %s), keys %s, dock %dc/%db/%do, checklist [%s]"),
+		return FString::Printf(TEXT("hangar %s, key %s (%s, %s), keys %s, border %s, dock %dc/%db/%do, checklist [%s]"),
 			Director->IsInHangar() ? TEXT("yes") : TEXT("no"), Key >= 0 ? ADispatchConsole::KeyWord(Key) : TEXT("none"), *View.Name, *View.FieldLine1,
-			*FString::Join(Locks, TEXT("/")), Dock.Crates, Dock.Bags, Dock.Oversize, *DispatchChecklistText(W));
+			*FString::Join(Locks, TEXT("/")), Bordered.Num() > 0 ? *FString::Join(Bordered, TEXT("/")) : TEXT("none"), Dock.Crates, Dock.Bags, Dock.Oversize, *DispatchChecklistText(W));
 	}
 
 	/** Logs DispatchDescribeView each time it settles. */
@@ -260,9 +265,10 @@ namespace TTMDispatchTestLocal
 					{
 						Flips += Console->GetCardFlipCount(K);
 					}
-					UE_LOG(LogMission, Display, TEXT("DISPATCHTEST client joined: key %s, clunks %d, flips %d, lamp %s"),
+					UE_LOG(LogMission, Display, TEXT("DISPATCHTEST client joined: key %s, clunks %d, flips %d, lamp %s, border %s"),
 						Console->GetSelectedKey() >= 0 ? ADispatchConsole::KeyWord(Console->GetSelectedKey()) : TEXT("none"), Console->GetClunkCount(), Flips,
-						Console->IsLampLit(FMath::Max(0, Console->GetSelectedKey())) ? TEXT("lit") : TEXT("off"));
+						Console->IsLampLit(FMath::Max(0, Console->GetSelectedKey())) ? TEXT("lit") : TEXT("off"),
+						Console->IsCardDrawnSelected(FMath::Max(0, Console->GetSelectedKey())) ? TEXT("drawn") : TEXT("missing"));
 				}
 			}
 			Logger.Tick(W, TEXT("client"));
@@ -307,6 +313,7 @@ namespace TTMDispatchTestLocal
 		int32 PaidBefore = 0;
 		int32 BellsBefore = 0;
 		int32 BuzzBefore = 0;
+		int32 FlipsBefore = 0;
 		int32 WouldLikeBefore = 0;
 		int32 SerialBefore = 0;
 
@@ -437,6 +444,12 @@ namespace TTMDispatchTestLocal
 				&& Director->GetSelectedTemplate() == Console.GetKeyTemplate(KeyWant) && View.bSelected && Console.IsLampLit(KeyWant),
 				FString::Printf(TEXT("%s: chosen, still in the Hangar, the director's template %s, the lamp %s"), Word, *GetNameSafe(Director->GetSelectedTemplate()),
 					Console.IsLampLit(KeyWant) ? TEXT("lit") : TEXT("off")));
+			bool bBorderOnlyHere = true;
+			for (int32 K = 0; K < ADispatchConsole::KeyCount; ++K)
+			{
+				bBorderOnlyHere &= Console.IsCardDrawnSelected(K) == (K == KeyWant);
+			}
+			Check(bBorderOnlyHere, FString::Printf(TEXT("%s: only its card is drawn with the Signal Blue border"), Word));
 
 			const FDispatchDock Dock = DispatchReadDock(W);
 			const int32 CratesWant = RunType == EMissionRunType::Cargo ? Dock.AllCrates : (RunType == EMissionRunType::Mixed ? Dock.AllCrates - Dock.CargoOnlyCrates : 0);
@@ -478,6 +491,16 @@ namespace TTMDispatchTestLocal
 			TTMHangar::BuildHudLines(HostPC(W), Hud);
 			const FString HudWant = FString::Printf(TEXT("Next run: %s (%s)."), *ADispatchConsole::KeyTitle(KeyWant), *View.Name);
 			Check(Hud.Num() > 0 && Hud.Last().StartsWith(HudWant), FString::Printf(TEXT("%s: the HUD's last Hangar line \"%s\""), Word, Hud.Num() ? *Hud.Last() : TEXT("")));
+		}
+
+		static int32 SumFlips(const ADispatchConsole& Console)
+		{
+			int32 Flips = 0;
+			for (int32 K = 0; K < ADispatchConsole::KeyCount; ++K)
+			{
+				Flips += Console.GetCardFlipCount(K);
+			}
+			return Flips;
 		}
 
 		void Press(ADispatchConsole& Console, int32 Key, APlayerController* By, const TCHAR* Who)
@@ -638,11 +661,14 @@ namespace TTMDispatchTestLocal
 			case 5:
 				CheckSwitched(W, *Console, 2);
 				Check(Net.PendingOrder.bValid && Net.Company.Bank == 1000, TEXT("COMBO: the order still pending, the bank untouched"));
+				FlipsBefore = SumFlips(*Console);
 				Press(*Console, 1, Host, TEXT("the host"));
 				break;
 			case 6:
 				// Two switches (COMBO, PASSENGERS), then the countersign
 				CheckSwitched(W, *Console, 1);
+				Check(SumFlips(*Console) == FlipsBefore, FString::Printf(TEXT("COMBO to PASSENGERS: the border moved with no card flip (%d flip(s))"),
+					SumFlips(*Console) - FlipsBefore));
 				Check(Net.PendingOrder.bValid && Net.Company.Bank == 1000, TEXT("PASSENGERS: the order still pending after two switches"));
 			{
 				const bool bSigned = Company->ServerShopAction(EWishBookAction::Countersign, NAME_None, DispatchTestKeyB, TEXT("Bee"), false, Line, bMoney);

@@ -22,7 +22,9 @@
 #include "Engine/Texture2D.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "EngineFontServices.h"
 #include "EngineUtils.h"
+#include "Fonts/FontMeasure.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -42,6 +44,8 @@ namespace TTMDispatchConsoleLocal
 	const TCHAR* const DispatchCubePath = TEXT("/Engine/BasicShapes/Cube.Cube");
 	const TCHAR* const DispatchCardBasePath = TEXT("/Game/Art/FirstPlayable/Textures/Dispatch/T_Dispatch_CardBase.T_Dispatch_CardBase");
 	const TCHAR* const DispatchCardMaterialPath = TEXT("/Game/Art/FirstPlayable/Materials/M_DispatchCard.M_DispatchCard");
+	/** The header face (Art/UI/Dispatch/import_dispatch_font.py): Roboto Bold, offline, 110 px per em, caps 78 px. */
+	const TCHAR* const DispatchHeaderFontPath = TEXT("/Game/Art/FirstPlayable/Fonts/Font_Dispatch_Header.Font_Dispatch_Header");
 	const FName DispatchParamCard(TEXT("Card"));
 	const FName DispatchParamBrightness(TEXT("Brightness"));
 
@@ -55,11 +59,12 @@ namespace TTMDispatchConsoleLocal
 	const FTransform DispatchTapeFallback(FVector(25.0f, 0.0f, 3.1f));
 	const FTransform DispatchPlungerFallback(FVector(0.0f, 0.0f, 6.5f));
 
-	/** Brief section 4: down 8 deg (4 cm at the cap) in 0.08 s, up in 0.12 s; a client's nudge 0.5 cm (about 1 deg). */
-	constexpr float DispatchKeyDownPitch = -8.0f;
+	/** Brief section 4 (Review 2): down 12 deg (about 6 cm at the cap, the wells are 13 deep) in 0.08 s, up in 0.12 s;
+	 *  a client's nudge 0.5 cm (about 1 deg). */
+	constexpr float DispatchKeyDownPitch = -12.0f;
 	constexpr float DispatchKeyNudgePitch = -1.0f;
-	constexpr float DispatchKeyDownDegPerSecond = 100.0f;
-	constexpr float DispatchKeyUpDegPerSecond = 67.0f;
+	constexpr float DispatchKeyDownDegPerSecond = 150.0f;
+	constexpr float DispatchKeyUpDegPerSecond = 100.0f;
 	constexpr double DispatchNudgeSeconds = 0.15;
 	constexpr double DispatchFlipSeconds = 0.35;
 	constexpr double DispatchPlungerSeconds = 0.15;
@@ -73,10 +78,37 @@ namespace TTMDispatchConsoleLocal
 	/** The gate-open buzz at -6 dB. */
 	constexpr float DispatchQuietBuzzVolume = 0.5f;
 
-	/** Brightness (brief section 3). */
-	constexpr float DispatchBrightSelected = 1.0f;
-	constexpr float DispatchBrightOther = 0.7f;
+	/** Brightness (brief section 3), tuned by measuring the rendered greys (Tools/Tests/mission/dispatch_shots.sh):
+	 *  selected 225-245, unselected 200-210, locked 160-180. */
+	constexpr float DispatchBrightSelected = 2.1f;
+	constexpr float DispatchBrightOther = 0.86f;
 	constexpr float DispatchBrightLocked = 0.6f;
+	/** COMING SOON TO GATE 3: cap 1.8 cm (the brief's 2.0 does not fit the 30.4 cm box in Roboto even at 80 %). */
+	constexpr float DispatchBannerCapCm = 1.8f;
+	/** The selected card's Signal Blue border, just inside the card edge (Review 2, call 1). */
+	constexpr float DispatchBorderCm = 0.6f;
+	/** Roboto's cap height per em (1456 / 2048), for sizing the engine's runtime Roboto by cap height. */
+	constexpr float DispatchRobotoCapPerEm = 0.711f;
+
+#if !UE_BUILD_SHIPPING
+	/** Tuning aid: "selected other locked" overrides the three brightness values (empty = the constants above). */
+	TAutoConsoleVariable<FString> CVarDispatchBrightness(TEXT("ttm.DispatchBrightness"), TEXT(""),
+		TEXT("Dispatch Console card brightness override for tuning: \"selected other locked\" (empty = built in)."));
+#endif
+
+	float DispatchBrightnessFor(bool bSelected, bool bLocked)
+	{
+		float Values[3] = { DispatchBrightSelected, DispatchBrightOther, DispatchBrightLocked };
+#if !UE_BUILD_SHIPPING
+		TArray<FString> Parts;
+		CVarDispatchBrightness.GetValueOnGameThread().ParseIntoArrayWS(Parts);
+		for (int32 Index = 0; Index < FMath::Min(3, Parts.Num()); ++Index)
+		{
+			Values[Index] = FCString::Atof(*Parts[Index]);
+		}
+#endif
+		return bSelected ? Values[0] : (bLocked ? Values[2] : Values[1]);
+	}
 
 	/** The card: 720 x 800 px, 20 px per cm. */
 	constexpr int32 DispatchCardW = 720;
@@ -201,17 +233,103 @@ namespace TTMDispatchConsoleLocal
 		Canvas->DrawItem(Disc);
 	}
 
-	/** Text with its left edge (or centre) at X and its middle at Y, cap height CapCm, fitted to MaxW px. */
-	void DispatchDrawText(UCanvas* Canvas, UFont* Font, FString Text, float X, float Y, float CapCm, float MaxW, const FLinearColor& Color,
-		bool bCentre = false)
+	/** The card's faces: the offline header font (null if it failed to load) and the engine's runtime Roboto. */
+	struct FDispatchCardFonts
 	{
-		if (!Canvas || !Font || Text.IsEmpty())
+		UFont* Header = nullptr;
+		UFont* Runtime = nullptr;
+	};
+
+	/** Header: the offline face (native size when CapCm <= 0); Bold and Body: the runtime Roboto at the asked size. */
+	enum class EDispatchFace : uint8 { Header, Bold, Body };
+
+	/** The offline font's cap: the height of its H cell and the offset from the line top to the cap's top (px at 1x). */
+	bool DispatchOfflineCap(const UFont* Font, float& OutCapPx, float& OutCapTopPx)
+	{
+		if (!Font || Font->FontCacheType != EFontCacheType::Offline)
+		{
+			return false;
+		}
+		const int32 Ch = static_cast<int32>(Font->RemapChar(TEXT('H')));
+		if (!Font->Characters.IsValidIndex(Ch) || Font->Characters[Ch].VSize <= 0)
+		{
+			return false;
+		}
+		OutCapPx = static_cast<float>(Font->Characters[Ch].VSize);
+		OutCapTopPx = static_cast<float>(Font->Characters[Ch].VerticalOffset);
+		return true;
+	}
+
+	/** Text with its left edge (or centre) at X and its caps centred on Y, cap height CapCm, fitted to MaxW px: shrink
+	 *  to 80 %, then "...". Ink alpha 1, no shadow; the edges blend over the face. */
+	void DispatchDrawText(UCanvas* Canvas, const FDispatchCardFonts& Fonts, EDispatchFace Face, FString Text, float X, float Y, float CapCm, float MaxW,
+		const FLinearColor& Color, bool bCentre = false)
+	{
+		if (!Canvas || Text.IsEmpty())
 		{
 			return;
 		}
-		// The engine font's line height is about 1.6 cap heights
+		const FLinearColor Solid(Color.R, Color.G, Color.B, 1.0f);
+		float CapPx = 0.0f;
+		float CapTopPx = 0.0f;
+		if (Face == EDispatchFace::Header && DispatchOfflineCap(Fonts.Header, CapPx, CapTopPx))
+		{
+			// The offline face: 1x is its native size (crisp); smaller rows scale it down
+			const float Wanted = CapCm > 0.0f ? DispatchCm(CapCm) / CapPx : 1.0f;
+			float Scale = Wanted;
+			float W = 0.0f;
+			float H = 0.0f;
+			Canvas->TextSize(Fonts.Header, Text, W, H, Scale, Scale);
+			if (W > MaxW)
+			{
+				Scale = FMath::Max(Wanted * DispatchMinShrink, Scale * MaxW / FMath::Max(W, 1.0f));
+				Canvas->TextSize(Fonts.Header, Text, W, H, Scale, Scale);
+				while (W > MaxW && Text.Len() > 4)
+				{
+					Text = Text.LeftChop(Text.EndsWith(TEXT("...")) ? 4 : 1) + TEXT("...");
+					Canvas->TextSize(Fonts.Header, Text, W, H, Scale, Scale);
+				}
+			}
+			const FVector2D At(FMath::RoundToFloat(bCentre ? X - 0.5f * W : X), FMath::RoundToFloat(Y - (CapTopPx + 0.5f * CapPx) * Scale));
+			FCanvasTextItem Item(At, FText::FromString(Text), Fonts.Header, Solid);
+			Item.Scale = FVector2D(Scale, Scale);
+			Item.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Item);
+			return;
+		}
+		UFont* Font = Fonts.Runtime;
+		if (!Font)
+		{
+			return;
+		}
+		const float CapWanted = DispatchCm(CapCm > 0.0f ? CapCm : 4.2f);
+		const TSharedPtr<FSlateFontMeasure> Measure = FEngineFontServices::IsInitialized() ? FEngineFontServices::Get().GetFontMeasure() : nullptr;
+		if (Font->FontCacheType == EFontCacheType::Runtime && Measure.IsValid())
+		{
+			// The runtime face is rasterised at the asked size (crisp at any size); Slate sizes are points at 96 dpi
+			const FName Typeface = Face == EDispatchFace::Body ? FName(TEXT("Regular")) : FName(TEXT("Bold"));
+			const float SizeWanted = CapWanted / DispatchRobotoCapPerEm * 0.75f;
+			FSlateFontInfo Info(Font, SizeWanted, Typeface);
+			FVector2D Measured = Measure->Measure(Text, Info);
+			if (Measured.X > MaxW)
+			{
+				Info.Size = FMath::Max(SizeWanted * DispatchMinShrink, Info.Size * MaxW / FMath::Max(static_cast<float>(Measured.X), 1.0f));
+				Measured = Measure->Measure(Text, Info);
+				while (Measured.X > MaxW && Text.Len() > 4)
+				{
+					Text = Text.LeftChop(Text.EndsWith(TEXT("...")) ? 4 : 1) + TEXT("...");
+					Measured = Measure->Measure(Text, Info);
+				}
+			}
+			FCanvasTextItem Item(FVector2D::ZeroVector, FText::FromString(Text), Info, Solid);
+			Item.Position = FVector2D(FMath::RoundToFloat(bCentre ? X - 0.5f * Measured.X : X), FMath::RoundToFloat(Y - 0.5f * Measured.Y));
+			Item.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Item);
+			return;
+		}
+		// A legacy offline engine font: scaled (the line height is about 1.6 cap heights)
 		const float FontPx = FMath::Max(1.0f, static_cast<float>(Font->GetMaxCharHeight()));
-		const float Wanted = DispatchCm(CapCm) * 1.6f / FontPx;
+		const float Wanted = CapWanted * 1.6f / FontPx;
 		float Scale = Wanted;
 		float W = 0.0f;
 		float H = 0.0f;
@@ -226,7 +344,7 @@ namespace TTMDispatchConsoleLocal
 				Canvas->TextSize(Font, Text, W, H, Scale, Scale);
 			}
 		}
-		FCanvasTextItem Item(FVector2D(bCentre ? X - 0.5f * W : X, Y - 0.5f * H), FText::FromString(Text), Font, Color);
+		FCanvasTextItem Item(FVector2D(bCentre ? X - 0.5f * W : X, Y - 0.5f * H), FText::FromString(Text), Font, Solid);
 		Item.Scale = FVector2D(Scale, Scale);
 		Item.BlendMode = SE_BLEND_Translucent;
 		Canvas->DrawItem(Item);
@@ -623,6 +741,7 @@ void ADispatchConsole::BeginPlay()
 	LampLit.Init(false, N);
 	DrawnCardKey.Init(FString(), N);
 	PendingCardKey.Init(FString(), N);
+	DrawnSelected.Init(false, N);
 	FlipStartTime.Init(-1.0, N);
 	CardFlips.Init(0, N);
 	ShownBrightness.Init(-1.0f, N);
@@ -1023,6 +1142,10 @@ void ADispatchConsole::EnsureCards()
 	{
 		CardBaseTexture = Cast<UTexture2D>(StaticLoadObject(UTexture2D::StaticClass(), nullptr, DispatchCardBasePath, nullptr, LOAD_NoWarn | LOAD_Quiet));
 	}
+	if (!HeaderFont)
+	{
+		HeaderFont = Cast<UFont>(StaticLoadObject(UFont::StaticClass(), nullptr, DispatchHeaderFontPath, nullptr, LOAD_NoWarn | LOAD_Quiet));
+	}
 	UMaterialInterface* CardMaterial = Cast<UMaterialInterface>(StaticLoadObject(UMaterialInterface::StaticClass(), nullptr, DispatchCardMaterialPath,
 		nullptr, LOAD_NoWarn | LOAD_Quiet));
 	CardTargets.Reset();
@@ -1063,8 +1186,12 @@ void ADispatchConsole::DrawCard(int32 Index, const FDispatchCardView& View)
 		UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, Context);
 		return;
 	}
-	UFont* Bold = GEngine->GetLargeFont();
-	UFont* Body = GEngine->GetMediumFont();
+	// The run type in the offline header face at its native size; the rows in the engine's runtime Roboto, each drawn at
+	// its own size: Bold for the contract name, the pay and the field band; Regular for the body, the COMING SOON banner
+	// and the unlock line (the bold ones do not fit their boxes at 80 %)
+	FDispatchCardFonts Fonts;
+	Fonts.Header = HeaderFont;
+	Fonts.Runtime = GEngine->GetMediumFont();
 	const float W = static_cast<float>(DispatchCardW);
 	const float Left = DispatchCm(DispatchTextLeftCm);
 	const float TextW = DispatchCm(DispatchTextRightCm - DispatchTextLeftCm);
@@ -1090,14 +1217,14 @@ void ADispatchConsole::DrawCard(int32 Index, const FDispatchCardView& View)
 	const FLinearColor Band = View.bLocked ? DispatchRegolith : (K == 0 ? DispatchSlate : (K == 1 ? DispatchTeal : DispatchOrange));
 	const FLinearColor BandText = (View.bLocked || K == 2) ? DispatchInk : DispatchCream;
 	DispatchDrawRect(Canvas, 0.0f, 0.0f, W, DispatchCm(7.0f) - 3.0f, Band);
-	DispatchDrawText(Canvas, Bold, View.Word, Left, DispatchMid(0.0f, 7.0f), 4.2f, TextW, BandText);
+	DispatchDrawText(Canvas, Fonts, EDispatchFace::Header, View.Word, Left, DispatchMid(0.0f, 7.0f), 0.0f, TextW, BandText);
 
 	// Rows 1-3: the contract, what's aboard (with the key's icon), the pay
-	DispatchDrawText(Canvas, Bold, View.Name, Left, DispatchMid(7.5f, 12.0f), 2.2f, TextW, DispatchInk);
+	DispatchDrawText(Canvas, Fonts, EDispatchFace::Bold, View.Name, Left, DispatchMid(7.5f, 12.0f), 2.2f, TextW, DispatchInk);
 	DispatchDrawKindIcon(Canvas, K, Left, DispatchMid(12.5f, 16.5f), DispatchInk);
 	const float AfterIcon = Left + DispatchCm(DispatchIconCm + 0.6f);
-	DispatchDrawText(Canvas, Body, View.Aboard, AfterIcon, DispatchMid(12.5f, 16.5f), 1.8f, DispatchCm(DispatchTextRightCm) - AfterIcon, DispatchInk);
-	DispatchDrawText(Canvas, Bold, View.PayLine, Left, DispatchMid(16.5f, 21.0f), 2.4f, TextW, DispatchInk);
+	DispatchDrawText(Canvas, Fonts, EDispatchFace::Body, View.Aboard, AfterIcon, DispatchMid(12.5f, 16.5f), 1.8f, DispatchCm(DispatchTextRightCm) - AfterIcon, DispatchInk);
+	DispatchDrawText(Canvas, Fonts, EDispatchFace::Bold, View.PayLine, Left, DispatchMid(16.5f, 21.0f), 2.4f, TextW, DispatchInk);
 
 	if (View.bLocked)
 	{
@@ -1109,14 +1236,14 @@ void ADispatchConsole::DrawCard(int32 Index, const FDispatchCardView& View)
 		const float BannerY = DispatchCm(23.9f) - 0.5f * BannerH;
 		DispatchDrawRect(Canvas, BannerX, BannerY, BannerW, BannerH, DispatchInk);
 		DispatchDrawRect(Canvas, BannerX + 3.0f, BannerY + 3.0f, BannerW - 6.0f, BannerH - 6.0f, DispatchCream);
-		DispatchDrawText(Canvas, Bold, TEXT("COMING SOON TO GATE 3"), 0.5f * W, DispatchCm(23.9f), 2.0f, BannerW - DispatchCm(1.6f), DispatchInk, true);
+		DispatchDrawText(Canvas, Fonts, EDispatchFace::Body, TEXT("COMING SOON TO GATE 3"), 0.5f * W, DispatchCm(23.9f), DispatchBannerCapCm, BannerW - DispatchCm(1.6f), DispatchInk, true);
 		const float DX = Left;
 		const float DY = DispatchCm(27.7f);
 		const float DS = DispatchCm(1.6f);
 		DispatchDrawTri(Canvas, FVector2D(DX + DS * 0.5f, DY - DS * 0.5f), FVector2D(DX + DS, DY), FVector2D(DX, DY), DispatchBlue);
 		DispatchDrawTri(Canvas, FVector2D(DX, DY), FVector2D(DX + DS, DY), FVector2D(DX + DS * 0.5f, DY + DS * 0.5f), DispatchBlue);
 		const float AfterDiamond = Left + DispatchCm(2.2f);
-		DispatchDrawText(Canvas, Bold, View.UnlockLine, AfterDiamond, DY, 1.8f, DispatchCm(DispatchTextRightCm) - AfterDiamond, DispatchInk);
+		DispatchDrawText(Canvas, Fonts, EDispatchFace::Body, View.UnlockLine, AfterDiamond, DY, 1.8f, DispatchCm(DispatchTextRightCm) - AfterDiamond, DispatchInk);
 	}
 	else
 	{
@@ -1125,7 +1252,7 @@ void ADispatchConsole::DrawCard(int32 Index, const FDispatchCardView& View)
 		DispatchDrawCrewIcon(Canvas, View.CrewHeads, Left, bTwo ? DispatchCm(25.0f) : DispatchMid(21.0f, 25.0f), DispatchInk);
 		for (int32 Line = 0; Line < View.AdviceLines.Num(); ++Line)
 		{
-			DispatchDrawText(Canvas, Body, View.AdviceLines[Line], AfterIcon, Line == 0 ? DispatchMid(21.0f, 25.0f) : DispatchMid(25.0f, 29.0f), 1.8f,
+			DispatchDrawText(Canvas, Fonts, EDispatchFace::Body, View.AdviceLines[Line], AfterIcon, Line == 0 ? DispatchMid(21.0f, 25.0f) : DispatchMid(25.0f, 29.0f), 1.8f,
 				DispatchCm(DispatchTextRightCm) - AfterIcon, DispatchInk);
 		}
 		// The field band: Hazard Red with a cream triangle, or Station Panel with a Go Green check
@@ -1150,8 +1277,8 @@ void ADispatchConsole::DrawCard(int32 Index, const FDispatchCardView& View)
 			DispatchDrawLine(Canvas, FVector2D(Top.X, FieldMid - IconS * 0.15f), FVector2D(Top.X, FieldMid + IconS * 0.12f), 5.0f, DispatchCream);
 			DispatchDrawDisc(Canvas, FVector2D(Top.X, FieldMid + IconS * 0.27f), 3.5f, DispatchCream);
 			// Review 1, call 1: the area over HAZARD PAY on two lines, both bold, inside the band
-			DispatchDrawText(Canvas, Bold, View.FieldLine1, AfterBandIcon, DispatchCm(30.0f + 1.75f), 1.8f, BandTextW, DispatchCream);
-			DispatchDrawText(Canvas, Bold, View.FieldLine2, AfterBandIcon, DispatchCm(36.0f - 1.65f), 1.5f, BandTextW, DispatchCream);
+			DispatchDrawText(Canvas, Fonts, EDispatchFace::Bold, View.FieldLine1, AfterBandIcon, DispatchCm(30.0f + 1.75f), 1.8f, BandTextW, DispatchCream);
+			DispatchDrawText(Canvas, Fonts, EDispatchFace::Bold, View.FieldLine2, AfterBandIcon, DispatchCm(36.0f - 1.65f), 1.5f, BandTextW, DispatchCream);
 		}
 		else
 		{
@@ -1161,8 +1288,19 @@ void ADispatchConsole::DrawCard(int32 Index, const FDispatchCardView& View)
 				5.0f, DispatchInk);
 			DispatchDrawLine(Canvas, FVector2D(IconX + IconS * 0.44f, FieldMid + IconS * 0.22f), FVector2D(IconX + IconS * 0.76f, FieldMid - IconS * 0.2f),
 				5.0f, DispatchInk);
-			DispatchDrawText(Canvas, Bold, View.FieldLine1, AfterBandIcon, FieldMid, 1.8f, BandTextW, DispatchInk);
+			DispatchDrawText(Canvas, Fonts, EDispatchFace::Bold, View.FieldLine1, AfterBandIcon, FieldMid, 1.8f, BandTextW, DispatchInk);
 		}
+	}
+
+	// The chosen run's Signal Blue border, 0.6 cm just inside the card edge, over everything (Review 2, call 1)
+	if (View.bSelected)
+	{
+		const float B = DispatchCm(DispatchBorderCm);
+		const float H = static_cast<float>(DispatchCardH);
+		DispatchDrawRect(Canvas, 0.0f, 0.0f, W, B, DispatchBlue);
+		DispatchDrawRect(Canvas, 0.0f, H - B, W, B, DispatchBlue);
+		DispatchDrawRect(Canvas, 0.0f, B, B, H - 2.0f * B, DispatchBlue);
+		DispatchDrawRect(Canvas, W - B, B, B, H - 2.0f * B, DispatchBlue);
 	}
 	UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, Context);
 }
@@ -1227,12 +1365,14 @@ void ADispatchConsole::Tick(float DeltaSeconds)
 		}
 		Tapes[Key]->SetVisibility(View.bLocked);
 
-		// The card: redrawn when its contents change, with one flip (a late joiner's first read is the end state)
+		// The card: redrawn when its contents change, with one flip (a late joiner's first read is the end state); a
+		// selection change only (the border) redraws it in place, with no flip
 		const FString Content = View.ContentKey();
 		if (!bSeeded)
 		{
 			DrawCard(Key, View);
 			DrawnCardKey[Key] = Content;
+			DrawnSelected[Key] = View.bSelected;
 		}
 		else if (FlipStartTime[Key] < 0.0 && Content != DrawnCardKey[Key])
 		{
@@ -1251,6 +1391,7 @@ void ADispatchConsole::Tick(float DeltaSeconds)
 				// The new face goes in at 90 deg (edge on); the back shows on the way round
 				DrawCard(Key, View);
 				DrawnCardKey[Key] = Content;
+				DrawnSelected[Key] = View.bSelected;
 			}
 			if (T >= 1.0f)
 			{
@@ -1262,8 +1403,13 @@ void ADispatchConsole::Tick(float DeltaSeconds)
 				CardPivots[Key]->SetRelativeRotation(FRotator(360.0f * T, 0.0f, 0.0f));
 			}
 		}
+		else if (DrawnSelected[Key] != View.bSelected && Content == DrawnCardKey[Key])
+		{
+			DrawCard(Key, View);
+			DrawnSelected[Key] = View.bSelected;
+		}
 
-		const float Brightness = View.bSelected ? DispatchBrightSelected : (View.bLocked ? DispatchBrightLocked : DispatchBrightOther);
+		const float Brightness = DispatchBrightnessFor(View.bSelected, View.bLocked);
 		if (CardMaterials.IsValidIndex(Key) && CardMaterials[Key] && !FMath::IsNearlyEqual(ShownBrightness[Key], Brightness))
 		{
 			CardMaterials[Key]->SetScalarParameterValue(DispatchParamBrightness, Brightness);
