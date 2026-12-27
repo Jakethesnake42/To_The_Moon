@@ -11,11 +11,27 @@
 //           client's aim), its own man refused ("occupied"), the seat free when the client drops, mans and drops itself,
 //           then sees the seat freed and the ladder rolled up when the client disconnects while seated.
 //   client  mans it, looks to yaw 90, checks its own limits, the collar stop aft, drops out, mans again and quits seated.
+//   measure [seed <n>]  PillboxMeasure through a full field on AUTO (NavField on seed <n>): MROCK / MFIELD lines.
+// physics-netcode's roles:
+//   aimhost / aimclient  the watchers' aim playback: the client gunner runs a scripted sweep (through 0/360, stops, a
+//           one-tick step whose first 3 sends are dropped), the host watches; then the host runs it and the client
+//           watches. Each watcher checks the bubble's smoothness (stall and jump frames) against the old rule (120 deg/s
+//           at the newest aim), the settle after each stop and that the last aim arrives. Run with lag on both ends.
+//   latehost / lateclient  a late joiner while the host is seated (the bubble at once where the host aims, the small
+//           capsule, the ladder down), the host travelling seated (servertravel), then quitting seated.
+//   phases  the seated capsule through the real Earth launch (off-block, taxi, roll, climb, white-out), a door blowout,
+//           rock hits and a scripted roll: seated, held, small, not outside, inside the ship volume, in the cabin's air.
+//   collide a pawn standing on the dome while it turns (not carried round), walking through a barrel (not blocked) and
+//           into the dome (blocked), the pawn's own sweeps through a barrel and into the dome (EVA moves the same way).
+//   wrap    the tether's lines to spacewalkers passing the pillbox: none cut the collar or dome, no length jumps, the
+//           bubble turning changes nothing; with the pillbox off, the cap as before.
 // One "PILLBOXTEST PASS|FAIL" line at the end of each process; PILLBOXTEST ok / BAD lines per check.
 
 #if !UE_BUILD_SHIPPING
 
 #include "Flight/PillboxTurret.h"
+#include "Company/CompanyComponent.h"
+#include "Company/CompanyTypes.h"
 #include "Flight/PillboxGunnerSeat.h"
 #include "Flight/CopilotSeat.h"
 #include "Flight/PilotSeat.h"
@@ -23,6 +39,12 @@
 #include "EVA/OutsideStateComponent.h"
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Vitals/CrewVitalsComponent.h"
+#include "Vitals/ShipAir.h"
+#include "Preflight/LaunchSequenceComponent.h"
+#include "Flight/ShipExteriorRoot.h"
+#include "EVA/EvaTetherComponent.h"
+#include "EVA/EvaTetherReel.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Containers/Ticker.h"
@@ -43,6 +65,17 @@ namespace TTMPillboxTestLocal
 {
 	constexpr double PillboxTestTimeoutSeconds = 420.0;
 
+	/** aimhost / aimclient: the gunner's script (TickAim*): the one-tick step at this time to the final aim, the end. */
+	constexpr double PillboxAimScriptStepS = 12.0;
+	constexpr double PillboxAimScriptEndS = 16.0;
+	constexpr float PillboxAimFinalYaw = 331.5f;
+	constexpr float PillboxAimFinalPitch = 21.5f;
+	/** latehost: the aims the late joiner must see at once (before the travel) and after it. */
+	constexpr float PillboxLateYaw = 123.4f;
+	constexpr float PillboxLatePitch = 33.0f;
+	constexpr float PillboxLateYaw2 = 200.0f;
+	constexpr float PillboxLatePitch2 = 20.0f;
+
 	struct FPillboxTestRun
 	{
 		TWeakObjectPtr<UWorld> World;
@@ -56,7 +89,13 @@ namespace TTMPillboxTestLocal
 		int32 Checks = 0;
 		int32 Bad = 0;
 		bool bForced = false;
+		/** When to try the force again if it has not landed in this world's company yet. */
+		double NextForceAt = 0.0;
 		float Value = 0.0f;
+		/** measure: the field's seed (NavField on seed <n>), -1 random. */
+		int32 Seed = -1;
+		/** When the current game world was found (a travel starts it again). */
+		double WorldFoundAt = 0.0;
 
 		static TUniquePtr<FPillboxTestRun>& Active() { static TUniquePtr<FPillboxTestRun> Run; return Run; }
 
@@ -156,12 +195,19 @@ namespace TTMPillboxTestLocal
 					}
 				}
 				bForced = false;
+				WorldFoundAt = FPlatformTime::Seconds();
 			}
 			UWorld* W = World.Get();
 			const double Now = FPlatformTime::Seconds();
 			if (!W)
 			{
 				return true;
+			}
+			// lateclient: the host quit seated, so this client is back in a world of its own (often without a pawn or turret)
+			if (Role == TEXT("lateclient") && Step == 5 && W->GetNetMode() != NM_Client && W->GetTimeSeconds() > 1.0)
+			{
+				Check(true, FString::Printf(TEXT("late: the host quit seated: this client fell back to %s (net mode %d)"), *W->GetMapName(), static_cast<int32>(W->GetNetMode())));
+				return Finish();
 			}
 			if (Now - StartReal > PillboxTestTimeoutSeconds)
 			{
@@ -170,8 +216,19 @@ namespace TTMPillboxTestLocal
 			}
 			if (!bForced && W->GetTimeSeconds() > 1.0)
 			{
-				bForced = true;
-				Exec(*W, TEXT("ttm.Upgrade.Force pillbox on"));
+				// A client's company component arrives with the game state: under heavy lag the first force can find no
+				// world to hold it ("forced ON in 0 world(s)"), so force again until this world's company holds it
+				const UCompanyComponent* ForceCompany = UCompanyComponent::Get(W);
+				bool bForcedOn = false;
+				if (ForceCompany && ForceCompany->GetForcedOwnership(TTMUpgrades::Pillbox(), bForcedOn) && bForcedOn)
+				{
+					bForced = true;
+				}
+				else if (Now >= NextForceAt)
+				{
+					NextForceAt = Now + 1.0;
+					Exec(*W, TEXT("ttm.Upgrade.Force pillbox on"));
+				}
 			}
 			APlayerController* PC = W->GetFirstPlayerController();
 			APawn* Me = PC ? PC->GetPawn() : nullptr;
@@ -194,7 +251,7 @@ namespace TTMPillboxTestLocal
 			}
 			if (!Turret)
 			{
-				if (Now - StartReal > 60.0)
+				if (Now - FMath::Max(StartReal, WorldFoundAt) > 60.0)
 				{
 					Check(false, TEXT("no APillboxTurret arrived on the client"));
 					return Finish();
@@ -212,6 +269,34 @@ namespace TTMPillboxTestLocal
 			if (Role == TEXT("host"))
 			{
 				return TickHost(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("aimhost"))
+			{
+				return TickAimHost(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("aimclient"))
+			{
+				return TickAimClient(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("latehost"))
+			{
+				return TickLateHost(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("lateclient"))
+			{
+				return TickLateClient(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("phases"))
+			{
+				return TickPhases(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("collide"))
+			{
+				return TickCollide(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("wrap"))
+			{
+				return TickWrap(*W, *PC, Me, *Turret, Now);
 			}
 			return TickClient(*W, *PC, Me, *Turret, Now);
 		}
@@ -419,7 +504,7 @@ namespace TTMPillboxTestLocal
 				Exec(W, TEXT("EventBlowoutRoll off"));
 				Exec(W, TEXT("ttm.Field.Gentle off"));
 				Exec(W, TEXT("NavFieldGod on"));
-				Exec(W, TEXT("NavField on"));
+				Exec(W, Seed >= 0 ? *FString::Printf(TEXT("NavField on seed %d"), Seed) : TEXT("NavField on"));
 				Exec(W, TEXT("MissionStart Cargo"));
 				Exec(W, TEXT("PillboxMeasure on"));
 				Next(Now, 2.0);
@@ -430,8 +515,9 @@ namespace TTMPillboxTestLocal
 				Next(Now, 1.5);
 				return true;
 			case 2:
-				Check(Turret.GetGunner() == Me && APillboxTurret::IsMeasureOn(), TEXT("measure: manned, PillboxMeasure on"));
+				Check(Turret.GetGunner() == Me && APillboxTurret::IsMeasureOn(), FString::Printf(TEXT("measure: manned, PillboxMeasure on, seed %d"), Seed));
 				Exec(W, TEXT("LaunchNow"));
+				Exec(W, TEXT("NavAuto on"));
 				Next(Now, 1.0);
 				return true;
 			case 3:
@@ -624,15 +710,1000 @@ namespace TTMPillboxTestLocal
 				return Finish();
 			}
 		}
+
+		// ---- physics-netcode: aim playback (aimhost / aimclient), late joiner (latehost / lateclient), seated phases,
+		// collision (collide), the tether wrap (wrap) ----
+
+		/** The gunner's scripted sweep (turret frame, yaw unwrapped): hold 300; 60 deg/s through 360 to 540 (180); hold;
+		 *  90 deg/s back to 360 with the pitch up to 20; hold; 60 deg/s back through 360 to 330; hold; at 12 s a one-tick
+		 *  step to (331.5, 21.5) whose first three sends are dropped (the last aim must still arrive); hold to 16 s. */
+		static void AimScriptAt(double T, float& OutYaw, float& OutPitch)
+		{
+			struct FKey { double T; float Yaw; float Pitch; };
+			static const FKey Keys[] = { { 0.0, 300.0f, 10.0f }, { 1.0, 300.0f, 10.0f }, { 5.0, 540.0f, 10.0f }, { 6.5, 540.0f, 10.0f },
+				{ 8.5, 360.0f, 20.0f }, { 10.0, 360.0f, 20.0f }, { 10.5, 330.0f, 20.0f }, { 12.0, 330.0f, 20.0f } };
+			if (T >= PillboxAimScriptStepS)
+			{
+				OutYaw = PillboxAimFinalYaw;
+				OutPitch = PillboxAimFinalPitch;
+				return;
+			}
+			OutYaw = Keys[0].Yaw;
+			OutPitch = Keys[0].Pitch;
+			for (int32 Index = 1; Index < UE_ARRAY_COUNT(Keys); ++Index)
+			{
+				if (T <= Keys[Index].T)
+				{
+					const float Alpha = static_cast<float>((T - Keys[Index - 1].T) / FMath::Max(Keys[Index].T - Keys[Index - 1].T, 1e-6));
+					OutYaw = FMath::Lerp(Keys[Index - 1].Yaw, Keys[Index].Yaw, Alpha);
+					OutPitch = FMath::Lerp(Keys[Index - 1].Pitch, Keys[Index].Pitch, Alpha);
+					return;
+				}
+			}
+		}
+
+		/** Gunner side: one tick of the script (true while it runs). */
+		bool RunAimScript(APlayerController& PC, const APillboxTurret& Turret, double T)
+		{
+			if (T >= PillboxAimScriptStepS && !bAimDropArmed)
+			{
+				bAimDropArmed = true;
+				if (IConsoleVariable* Drop = IConsoleManager::Get().FindConsoleVariable(TEXT("ttm.Pillbox.TestDropAimSends")))
+				{
+					Drop->Set(3, ECVF_SetByCode);
+				}
+			}
+			float Yaw = 0.0f, Pitch = 0.0f;
+			AimScriptAt(T, Yaw, Pitch);
+			LookTurret(PC, Turret, Yaw, Pitch);
+			return T < PillboxAimScriptEndS;
+		}
+
+		struct FAimFrame
+		{
+			double T = 0.0;
+			float Shown = 0.0f;
+			float ShownPitch = 0.0f;
+			float Latest = 0.0f;
+			float LatestPitch = 0.0f;
+			float Old = 0.0f;
+		};
+
+		/** Watcher side: the frames from the script's start (the newest aim at its first hold) to 2.5 s after the final aim
+		 *  arrived; the shown bubble and the old rule (120 deg/s straight at the newest aim) unwrapped. */
+		struct FAimWatch
+		{
+			TArray<FAimFrame> Frames;
+			bool bStarted = false;
+			double StartAt = 0.0;
+			double FinalAt = -1.0;
+			float RawShown = 0.0f;
+			float RawOld = 0.0f;
+			float OldWrapped = 0.0f;
+			float UShown = 0.0f;
+			float UOld = 0.0f;
+			double LastT = 0.0;
+
+			/** True once it has all it needs (or ran out of time). */
+			bool Tick(const APillboxTurret& Turret, double Now)
+			{
+				float LatestYaw = 0.0f, LatestPitch = 0.0f;
+				Turret.GetLatestAimDeg(LatestYaw, LatestPitch);
+				const float Shown = Turret.GetShownBubbleYawDeg();
+				if (!bStarted)
+				{
+					if (FMath::Abs(FMath::FindDeltaAngleDegrees(LatestYaw, 300.0f)) < 0.05f && FMath::Abs(LatestPitch - 10.0f) < 0.05f)
+					{
+						bStarted = true;
+						StartAt = Now;
+						RawShown = Shown;
+						UShown = 300.0f + FMath::FindDeltaAngleDegrees(300.0f, Shown);
+						OldWrapped = Shown;
+						RawOld = Shown;
+						UOld = UShown;
+						LastT = Now;
+					}
+					return false;
+				}
+				const float Dt = static_cast<float>(FMath::Max(Now - LastT, 0.0));
+				LastT = Now;
+				UShown += FMath::FindDeltaAngleDegrees(RawShown, Shown);
+				RawShown = Shown;
+				OldWrapped = FMath::Fmod(FMath::FixedTurn(OldWrapped, LatestYaw, 120.0f * Dt) + 360.0f, 360.0f);
+				UOld += FMath::FindDeltaAngleDegrees(RawOld, OldWrapped);
+				RawOld = OldWrapped;
+				FAimFrame& Frame = Frames.AddDefaulted_GetRef();
+				Frame.T = Now - StartAt;
+				Frame.Shown = UShown;
+				Frame.ShownPitch = Turret.GetShownBarrelPitchDeg();
+				Frame.Latest = LatestYaw;
+				Frame.LatestPitch = LatestPitch;
+				Frame.Old = UOld;
+				if (FinalAt < 0.0 && FMath::Abs(FMath::FindDeltaAngleDegrees(LatestYaw, PillboxAimFinalYaw)) < 0.02f && FMath::Abs(LatestPitch - PillboxAimFinalPitch) < 0.02f)
+				{
+					FinalAt = Now;
+				}
+				return (FinalAt >= 0.0 && Now - FinalAt > 2.5) || Now - StartAt > 40.0;
+			}
+		};
+		FAimWatch AimWatch;
+		bool bAimDropArmed = false;
+		double PhaseMark = 0.0;
+		double ScriptStart = 0.0;
+
+		/** One sweep's smoothness: frames whose rate is under half or over 1.6x the script's, the largest step past the
+		 *  expected one (deg), between the shown bubble leaving From and reaching To (unwrapped), trimmed 0.3 s each end. */
+		struct FSweepStats
+		{
+			bool bFound = false;
+			int32 Frames = 0;
+			int32 Stalls = 0;
+			int32 Jumps = 0;
+			float MaxExcessDeg = 0.0f;
+			int32 OldStalls = 0;
+			int32 OldJumps = 0;
+			float OldMaxExcessDeg = 0.0f;
+			int32 EndIndex = INDEX_NONE;
+			/** The first stalls: time into the sweep and how old the newest replicated aim was then (s). */
+			FString StallNote;
+			float Share() const { return Frames > 0 ? static_cast<float>(Stalls + Jumps) / Frames : 1.0f; }
+			float OldShare() const { return Frames > 0 ? static_cast<float>(OldStalls + OldJumps) / Frames : 1.0f; }
+		};
+
+		static FSweepStats SweepStats(const TArray<FAimFrame>& F, int32 From, float FromYaw, float ToYaw, float RateDegS)
+		{
+			FSweepStats S;
+			const float Sign = ToYaw > FromYaw ? 1.0f : -1.0f;
+			int32 Leave = INDEX_NONE;
+			int32 Reach = INDEX_NONE;
+			bool bAtFrom = false;
+			for (int32 Index = FMath::Max(From, 1); Index < F.Num(); ++Index)
+			{
+				// First at From (the bubble may still be swinging there when the watch starts), then away from it
+				bAtFrom |= FMath::Abs(F[Index].Shown - FromYaw) < 0.5f;
+				if (!bAtFrom)
+				{
+					continue;
+				}
+				if (Leave == INDEX_NONE && (F[Index].Shown - FromYaw) * Sign > 1.0f)
+				{
+					Leave = Index;
+				}
+				if (Leave != INDEX_NONE && (F[Index].Shown - ToYaw) * Sign > -1.0f)
+				{
+					Reach = Index;
+					break;
+				}
+			}
+			if (Leave == INDEX_NONE || Reach == INDEX_NONE)
+			{
+				return S;
+			}
+			S.bFound = true;
+			S.EndIndex = Reach;
+			const double T0 = F[Leave].T + 0.3;
+			const double T1 = F[Reach].T - 0.3;
+			double LatestChangedT = F[Leave].T;
+			int32 StallsNoted = 0;
+			for (int32 Index = Leave + 1; Index <= Reach; ++Index)
+			{
+				const double Dt = F[Index].T - F[Index - 1].T;
+				if (F[Index].Latest != F[Index - 1].Latest || F[Index].LatestPitch != F[Index - 1].LatestPitch)
+				{
+					LatestChangedT = F[Index].T;
+				}
+				if (F[Index].T < T0 || F[Index].T > T1 || Dt <= 1e-5)
+				{
+					continue;
+				}
+				++S.Frames;
+				if (StallsNoted < 6 && (F[Index].Shown - F[Index - 1].Shown) * Sign / static_cast<float>(Dt) < 0.5f * RateDegS)
+				{
+					++StallsNoted;
+					S.StallNote += FString::Printf(TEXT(" %.2f(dt %.3f, aim age %.2f)"), F[Index].T - F[Leave].T, Dt, F[Index].T - LatestChangedT);
+				}
+				auto Judge = [&](float Delta, int32& Stalls, int32& Jumps, float& MaxExcess)
+				{
+					const float Rate = Delta * Sign / static_cast<float>(Dt);
+					Stalls += Rate < 0.5f * RateDegS ? 1 : 0;
+					Jumps += Rate > 1.6f * RateDegS ? 1 : 0;
+					MaxExcess = FMath::Max(MaxExcess, FMath::Abs(Delta) - RateDegS * static_cast<float>(Dt));
+				};
+				Judge(F[Index].Shown - F[Index - 1].Shown, S.Stalls, S.Jumps, S.MaxExcessDeg);
+				Judge(F[Index].Old - F[Index - 1].Old, S.OldStalls, S.OldJumps, S.OldMaxExcessDeg);
+			}
+			return S;
+		}
+
+		/** From the newest aim first reading (Yaw, Pitch) to the shown bubble and barrels within 0.5 deg of it (s; -1 never,
+		 *  -2 the aim never arrived). From: the frame to search from. */
+		static double SettleSeconds(const TArray<FAimFrame>& F, int32 From, float Yaw, float Pitch, float BarrelPitch, double& OutArrivedT)
+		{
+			OutArrivedT = -1.0;
+			int32 Arrived = INDEX_NONE;
+			for (int32 Index = FMath::Max(From, 0); Index < F.Num(); ++Index)
+			{
+				if (FMath::Abs(FMath::FindDeltaAngleDegrees(F[Index].Latest, Yaw)) < 0.02f && FMath::Abs(F[Index].LatestPitch - Pitch) < 0.02f)
+				{
+					Arrived = Index;
+					break;
+				}
+			}
+			if (Arrived == INDEX_NONE)
+			{
+				return -2.0;
+			}
+			OutArrivedT = F[Arrived].T;
+			for (int32 Index = Arrived; Index < F.Num(); ++Index)
+			{
+				const float ShownWrapped = FMath::Fmod(FMath::Fmod(F[Index].Shown, 360.0f) + 360.0f, 360.0f);
+				if (FMath::Abs(FMath::FindDeltaAngleDegrees(ShownWrapped, Yaw)) <= 0.5f && FMath::Abs(F[Index].ShownPitch - BarrelPitch) <= 0.5f)
+				{
+					return F[Index].T - F[Arrived].T;
+				}
+			}
+			return -1.0;
+		}
+
+		void EvaluateAimWatch(const TCHAR* Who)
+		{
+			const TArray<FAimFrame>& F = AimWatch.Frames;
+			const FSweepStats Up = SweepStats(F, 0, 300.0f, 540.0f, 60.0f);
+			const FSweepStats Back = SweepStats(F, Up.bFound ? Up.EndIndex : 0, 540.0f, 360.0f, 90.0f);
+			for (const TPair<const FSweepStats*, const TCHAR*>& Entry : { TPair<const FSweepStats*, const TCHAR*>(&Up, TEXT("300 -> 540 (through 0/360) at 60 deg/s")),
+				TPair<const FSweepStats*, const TCHAR*>(&Back, TEXT("540 -> 360 at 90 deg/s")) })
+			{
+				const FSweepStats& S = *Entry.Key;
+				Check(S.bFound && S.Frames >= 20 && S.Share() <= 0.05f && S.MaxExcessDeg <= 1.5f,
+					FString::Printf(TEXT("%s: sweep %s: %d frames, stalls %d, jumps %d (%.1f %%), worst extra step %.2f deg | old rule: stalls %d, jumps %d (%.1f %%), worst %.2f deg%s%s"),
+						Who, Entry.Value, S.Frames, S.Stalls, S.Jumps, 100.0f * S.Share(), S.MaxExcessDeg, S.OldStalls, S.OldJumps, 100.0f * S.OldShare(), S.OldMaxExcessDeg,
+						S.StallNote.IsEmpty() ? TEXT("") : TEXT(" | stalls at"), *S.StallNote));
+			}
+			// Barrels: aft (180) the collar holds them at +14 whatever the aim's 10
+			struct FStop { float Yaw; float Pitch; float BarrelPitch; const TCHAR* Name; };
+			const FStop Stops[] = { { 180.0f, 10.0f, 14.0f, TEXT("stop at 180 (the collar: barrels +14)") }, { 0.0f, 20.0f, 20.0f, TEXT("stop at 0 (pitch 20)") },
+				{ 330.0f, 20.0f, 20.0f, TEXT("stop at 330 (back through 0)") },
+				{ PillboxAimFinalYaw, PillboxAimFinalPitch, PillboxAimFinalPitch, TEXT("final one-tick step, its first 3 sends lost") } };
+			int32 From = Up.bFound ? Up.EndIndex : 0;
+			for (const FStop& Stop : Stops)
+			{
+				double ArrivedT = -1.0;
+				const double Settle = SettleSeconds(F, From, Stop.Yaw, Stop.Pitch, Stop.BarrelPitch, ArrivedT);
+				Check(Settle >= 0.0 && Settle <= 1.0, FString::Printf(TEXT("%s: %s: the aim arrived at %.2f s, the bubble within 0.5 deg %s"), Who, Stop.Name, ArrivedT,
+					Settle >= 0.0 ? *FString::Printf(TEXT("%.2f s later"), Settle) : (Settle < -1.5 ? TEXT("(the aim NEVER arrived)") : TEXT("NEVER"))));
+				for (int32 Index = From; Index < F.Num(); ++Index)
+				{
+					if (F[Index].T >= ArrivedT && ArrivedT >= 0.0)
+					{
+						From = Index;
+						break;
+					}
+				}
+			}
+		}
+
+		/** The seated capsule audit, one phase at a time. */
+		struct FSeatAudit
+		{
+			FString Phase;
+			int32 Frames = 0;
+			int32 Unseated = 0;
+			int32 BadCapsule = 0;
+			int32 NotNone = 0;
+			int32 Outside = 0;
+			int32 NotInShip = 0;
+			int32 BadAirSpace = 0;
+			float MaxOffCm = 0.0f;
+			float MinAir = 100.0f;
+			bool bInShipKnown = true;
+			int32 PointOut[3] = { 0, 0, 0 };	// centre, top, bottom
+			float VolumeTopAboveCentreCm = -1.0f;
+			int32 ShuttleOut = 0;
+		};
+		FSeatAudit Audit;
+
+		void AuditSeated(UWorld& W, const APillboxTurret& Turret, APawn* Me)
+		{
+			const APillboxGunnerSeat* Seat = Turret.GetGunnerSeat();
+			const ACharacter* Character = Cast<ACharacter>(Me);
+			if (!Seat || !Character)
+			{
+				return;
+			}
+			++Audit.Frames;
+			Audit.Unseated += Turret.GetGunner() == Me ? 0 : 1;
+			const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
+			Audit.BadCapsule += (Capsule && FMath::IsNearlyEqual(Capsule->GetUnscaledCapsuleHalfHeight(), Seat->SeatedCapsuleHalfHeight, 0.5f)
+				&& FMath::IsNearlyEqual(Capsule->GetUnscaledCapsuleRadius(), Seat->SeatedCapsuleRadius, 0.5f)) ? 0 : 1;
+			Audit.NotNone += (Character->GetCharacterMovement() && Character->GetCharacterMovement()->MovementMode == MOVE_None) ? 0 : 1;
+			Audit.Outside += IsOutside(Me) ? 1 : 0;
+			const FVector Want = Seat->GetActorTransform().TransformPosition(Seat->SeatedCapsuleCentre);
+			Audit.MaxOffCm = FMath::Max(Audit.MaxOffCm, static_cast<float>(FVector::Dist(Want, Me->GetActorLocation())));
+			// The whole capsule inside the ship volume (centre, top and bottom)
+			const float Half = Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 0.0f;
+			bool bAllIn = true;
+			int32 Point = 0;
+			for (const float Z : { 0.0f, Half, -Half })
+			{
+				bool bKnown = false;
+				const bool bIn = ULaunchSequenceComponent::IsCrewPointInsideShip(&W, Me->GetActorLocation() + FVector(0.0, 0.0, Z), bKnown);
+				Audit.bInShipKnown &= bKnown;
+				bAllIn &= !bKnown || bIn || Point == 1;	// the top is reported, not judged
+				Audit.PointOut[Point++] += (!bKnown || bIn) ? 0 : 1;
+			}
+			Audit.NotInShip += bAllIn ? 0 : 1;
+			if (Audit.VolumeTopAboveCentreCm < 0.0f)
+			{
+				// Where the ship volume ends above the seated capsule's centre (its top pokes into the hatch well)
+				for (float Up = 0.0f; Up <= 200.0f; Up += 1.0f)
+				{
+					bool bKnown = false;
+					if (!ULaunchSequenceComponent::IsCrewPointInsideShip(&W, Me->GetActorLocation() + FVector(0.0, 0.0, Up), bKnown) && bKnown)
+					{
+						Audit.VolumeTopAboveCentreCm = Up;
+						break;
+					}
+				}
+			}
+			// The shuttle's own test is the pawn's location: that is what moves a crew member at the off-block
+			bool bCentreKnown = false;
+			Audit.ShuttleOut += (ULaunchSequenceComponent::IsCrewPointInsideShip(&W, Me->GetActorLocation(), bCentreKnown) || !bCentreKnown) ? 0 : 1;
+			const FTTMAirReading Air = TTMShipAir::Read(Me);
+			Audit.BadAirSpace += (Air.Space == ETTMAirSpace::Fore || Air.Space == ETTMAirSpace::Hold) ? 0 : 1;
+			FCrewVitalsView View;
+			const UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Me);
+			if (Vitals && Vitals->GetView(View))
+			{
+				Audit.MinAir = FMath::Min(Audit.MinAir, View.Air);
+			}
+		}
+
+		void BeginAudit(const TCHAR* Phase)
+		{
+			Audit = FSeatAudit();
+			Audit.Phase = Phase;
+		}
+
+		void EndAudit(bool bWantAirFull)
+		{
+			const FSeatAudit& A = Audit;
+			const bool bOk = A.Frames > 0 && A.Unseated == 0 && A.BadCapsule == 0 && A.NotNone == 0 && A.Outside == 0 && A.NotInShip == 0
+				&& A.BadAirSpace == 0 && A.MaxOffCm < 2.0f && (!bWantAirFull || A.MinAir >= 99.0f);
+			Check(bOk, FString::Printf(TEXT("seated through %s: %d frames, unseated %d, capsule wrong %d, movement not None %d, outside %d, out of the ship volume %d (centre %d, top %d [info: the volume ends %.0f cm above the centre], bottom %d)%s, air space not cabin/hold %d, max %.1f cm off the seat, Air min %.0f%s"),
+				*A.Phase, A.Frames, A.Unseated, A.BadCapsule, A.NotNone, A.Outside, A.NotInShip, A.PointOut[0], A.PointOut[1], A.VolumeTopAboveCentreCm, A.PointOut[2],
+				A.bInShipKnown ? TEXT("") : TEXT(" (no ship volume)"), A.BadAirSpace,
+				A.MaxOffCm, A.MinAir, bWantAirFull ? TEXT(" (want 99+)") : TEXT(" (the cabin's own air: not judged)")));
+		}
+
+		bool TickPhases(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(&W);
+			if (Step >= 3 && Step <= 7)
+			{
+				AuditSeated(W, Turret, Me);
+			}
+			switch (Step)
+			{
+			case 0:
+				if (AShipExteriorRoot* Root = AShipExteriorRoot::Get(&W))
+				{
+					const int32 Spawned = Root->SpawnGrayBoxField();
+					Check(true, FString::Printf(TEXT("phases: gray-box field %d actor(s)"), Spawned));
+				}
+				Exec(W, TEXT("EventBlowoutRoll off"));
+				Exec(W, TEXT("NavField off"));
+				Exec(W, TEXT("MissionStart Cargo"));
+				Next(Now, 3.0);
+				return true;
+			case 1:
+				Exec(W, TEXT("Pillbox man"));
+				Next(Now, 1.5);
+				return true;
+			case 2:
+				Check(Turret.GetGunner() == Me, FString::Printf(TEXT("phases: manned at Boarding: %s"), *Turret.DescribeState()));
+				BeginAudit(TEXT("Boarding, the off-block, the taxi, the takeoff roll, the climb and the white-out"));
+				Exec(W, TEXT("MissionJump Launch"));
+				Next(Now);
+				return true;
+			case 3:
+				LookTurret(PC, Turret, FMath::Fmod(static_cast<float>(Now - StepStart) * 30.0f, 360.0f), 15.0f);
+				if (Launch && Launch->HasTakenOff() && Launch->GetExterior() == EShipExterior::Space)
+				{
+					if (PhaseMark <= 0.0)
+					{
+						PhaseMark = Now;
+						Check(true, FString::Printf(TEXT("phases: off the ground and in Space after %.0f s"), Now - StepStart));
+					}
+					if (Now - PhaseMark > 5.0)
+					{
+						EndAudit(true);
+						BeginAudit(TEXT("a door blowout (the decompression draft)"));
+						Exec(W, TEXT("EventBlowout"));
+						PhaseMark = 0.0;
+						Next(Now);
+					}
+				}
+				else if (Now - StepStart > 300.0)
+				{
+					EndAudit(true);
+					Check(false, FString::Printf(TEXT("phases: no takeoff to Space in 300 s (exterior %s)"), Launch ? *ULaunchSequenceComponent::GetExteriorName(Launch->GetExterior()) : TEXT("?")));
+					return Finish();
+				}
+				return true;
+			case 4:
+				if (Now - StepStart > 12.0)
+				{
+					EndAudit(false);
+					BeginAudit(TEXT("rock hits (ShipHit Antenna heavy, Nose, CabinPort)"));
+					Exec(W, TEXT("ShipHit Antenna heavy"));
+					Exec(W, TEXT("ShipHit Nose"));
+					Exec(W, TEXT("ShipHit CabinPort"));
+					Next(Now);
+				}
+				return true;
+			case 5:
+				if (Now - StepStart > 5.0)
+				{
+					EndAudit(false);
+					BeginAudit(TEXT("felt motion (NavRoll 6 right: the cabin's gravity turns)"));
+					Exec(W, TEXT("NavRoll 6 right"));
+					Next(Now);
+				}
+				return true;
+			case 6:
+				if (Now - StepStart > 9.0)
+				{
+					EndAudit(false);
+					Exec(W, TEXT("ShipRepairAll"));
+					Exec(W, TEXT("Pillbox drop"));
+					Next(Now, 1.0);
+				}
+				return true;
+			case 7:
+				Check(Turret.GetGunner() == nullptr && FMath::Abs(FloorGapCm(Turret, Me)) < 20.0f,
+					FString::Printf(TEXT("phases: dropped out in flight: %.0f cm off the floor, capsule %.0f"), FloorGapCm(Turret, Me), CapsuleHalf(Me)));
+				return Finish();
+			default:
+				return Finish();
+			}
+		}
+
+		bool TickAimHost(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			const AGameStateBase* GameState = W.GetGameState();
+			const int32 Players = GameState ? GameState->PlayerArray.Num() : 0;
+			APawn* Gunner = Turret.GetGunner();
+			switch (Step)
+			{
+			case 0:
+				if (Players >= 2 && Gunner && Gunner != Me)
+				{
+					Next(Now);
+				}
+				else if (Now - StartReal > 200.0)
+				{
+					Check(false, TEXT("aim: the client never manned it"));
+					return Finish();
+				}
+				return true;
+			case 1:
+				if (AimWatch.Tick(Turret, Now) || Now - StepStart > 60.0)
+				{
+					EvaluateAimWatch(TEXT("the host watches the client gunner"));
+					Next(Now);
+				}
+				return true;
+			case 2:
+				if (!Gunner)
+				{
+					Exec(W, TEXT("Pillbox man"));
+					Next(Now, 1.5);
+				}
+				return true;
+			case 3:
+				Check(Turret.GetGunner() == Me, TEXT("aim: the host mans it for the client to watch"));
+				ScriptStart = Now;
+				bAimDropArmed = false;
+				Next(Now);
+				return true;
+			case 4:
+				if (!RunAimScript(PC, Turret, Now - ScriptStart) && Now - ScriptStart > PillboxAimScriptEndS + 1.0)
+				{
+					Exec(W, TEXT("Pillbox drop"));
+					Next(Now, 0.5);
+				}
+				return true;
+			case 5:
+				if (Players < 2 || Now - StepStart > 60.0)
+				{
+					return Finish();
+				}
+				return true;
+			default:
+				return Finish();
+			}
+		}
+
+		bool TickAimClient(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			APillboxGunnerSeat* Seat = Turret.GetGunnerSeat();
+			switch (Step)
+			{
+			case 0:
+				if (Turret.IsFittedHere() && Seat && W.GetTimeSeconds() > 8.0)
+				{
+					Exec(W, TEXT("Pillbox man"));
+					Next(Now, 1.0);
+				}
+				return true;
+			case 1:
+				if (Seat->IsLocalPilot())
+				{
+					Next(Now, 1.0);
+				}
+				else if (Now - StepStart > 10.0)
+				{
+					Check(false, TEXT("aim: never seated on the client"));
+					return Finish();
+				}
+				return true;
+			case 2:
+				ScriptStart = Now;
+				bAimDropArmed = false;
+				Next(Now);
+				return true;
+			case 3:
+				if (!RunAimScript(PC, Turret, Now - ScriptStart) && Now - ScriptStart > PillboxAimScriptEndS + 1.0)
+				{
+					Exec(W, TEXT("Pillbox drop"));
+					Next(Now, 1.0);
+				}
+				return true;
+			case 4:
+				if (Turret.GetGunner() && Turret.GetGunner() != Me)
+				{
+					Next(Now);
+				}
+				else if (Now - StepStart > 30.0)
+				{
+					Check(false, TEXT("aim: the host never manned it"));
+					return Finish();
+				}
+				return true;
+			case 5:
+				if (AimWatch.Tick(Turret, Now) || Now - StepStart > 60.0)
+				{
+					EvaluateAimWatch(TEXT("the client watches the host gunner"));
+					return Finish();
+				}
+				return true;
+			default:
+				return Finish();
+			}
+		}
+
+		TWeakObjectPtr<UWorld> FirstWorld;
+
+		bool TickLateHost(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			const AGameStateBase* GameState = W.GetGameState();
+			const int32 Players = GameState ? GameState->PlayerArray.Num() : 0;
+			switch (Step)
+			{
+			case 0:
+				FirstWorld = &W;
+				Exec(W, TEXT("Pillbox man"));
+				Next(Now, 1.5);
+				return true;
+			case 1:
+				Check(Turret.GetGunner() == Me, TEXT("late: the host is on the gun before anyone joins"));
+				Next(Now);
+				return true;
+			case 2:
+				LookTurret(PC, Turret, PillboxLateYaw, PillboxLatePitch);
+				if (Players >= 2)
+				{
+					Next(Now);
+				}
+				else if (Now - StepStart > 200.0)
+				{
+					Check(false, TEXT("late: nobody joined"));
+					return Finish();
+				}
+				return true;
+			case 3:
+				LookTurret(PC, Turret, PillboxLateYaw, PillboxLatePitch);
+				if (Now - StepStart > 12.0)
+				{
+					Check(Turret.GetGunner() == Me, TEXT("late: still on the gun, the host travels seated (servertravel)"));
+					W.ServerTravel(TEXT("/Game/Maps/Test/Lvl_CargoRun?listen"));
+					Next(Now, 2.0);
+				}
+				return true;
+			case 4:
+				if (&W != FirstWorld.Get() && Players >= 2 && W.GetTimeSeconds() > 8.0)
+				{
+					const UCharacterMovementComponent* Move = Cast<ACharacter>(Me) ? Cast<ACharacter>(Me)->GetCharacterMovement() : nullptr;
+					const float FullHalf = Me->GetClass()->GetDefaultObject<ACharacter>() && Me->GetClass()->GetDefaultObject<ACharacter>()->GetCapsuleComponent()
+						? Me->GetClass()->GetDefaultObject<ACharacter>()->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 96.0f;
+					Check(Turret.GetGunner() == nullptr && !Turret.IsLadderDown() && FMath::IsNearlyEqual(CapsuleHalf(Me), FullHalf, 0.5f) && Move && Move->MovementMode != MOVE_None,
+						FString::Printf(TEXT("late: after the travel the host is off the gun: %s, capsule %.0f, movement %d"), *Turret.DescribeState(), CapsuleHalf(Me), Move ? static_cast<int32>(Move->MovementMode) : -1));
+					Exec(W, TEXT("Pillbox man"));
+					Next(Now, 1.5);
+				}
+				else if (Now - StepStart > 120.0)
+				{
+					Check(false, FString::Printf(TEXT("late: the travel never finished with the client back (players %d)"), Players));
+					return Finish();
+				}
+				return true;
+			case 5:
+				LookTurret(PC, Turret, PillboxLateYaw2, PillboxLatePitch2);
+				if (Now - StepStart > 8.0)
+				{
+					Check(Turret.GetGunner() == Me, TEXT("late: the host quits seated"));
+					return Finish();
+				}
+				return true;
+			default:
+				return Finish();
+			}
+		}
+
+		bool TickLateClient(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			APawn* Gunner = Turret.GetGunner();
+			switch (Step)
+			{
+			case 0:
+				FirstWorld = &W;
+				if (Gunner && Gunner != Me)
+				{
+					Next(Now, 0.3);
+				}
+				else if (Now - StartReal > 60.0)
+				{
+					Check(false, FString::Printf(TEXT("late: the host's gunner never showed here: %s"), *Turret.DescribeState()));
+					return Finish();
+				}
+				return true;
+			case 1:
+				// 0.3 s after the gunner showed: the bubble is where the gunner looks (snapped, not swinging from 0 at 120 deg/s)
+				Check(BubbleAt(Turret, PillboxLateYaw, 1.0f) && FMath::IsNearlyEqual(Turret.GetShownBarrelPitchDeg(), PillboxLatePitch, 1.0f),
+					FString::Printf(TEXT("late joiner: the bubble at once where the host aims: %s (want %.1f / %.1f)"), *Turret.DescribeState(), PillboxLateYaw, PillboxLatePitch));
+				Check(Gunner && FMath::IsNearlyEqual(CapsuleHalf(Gunner), 40.0f, 0.5f) && Turret.IsLadderDown(),
+					FString::Printf(TEXT("late joiner: the host gunner's capsule %.0f here, ladder %s"), CapsuleHalf(Gunner), Turret.IsLadderDown() ? TEXT("down") : TEXT("ROLLED")));
+				Next(Now);
+				return true;
+			case 2:
+				if (&W != FirstWorld.Get())
+				{
+					Next(Now, 2.0);
+				}
+				else if (Now - StepStart > 120.0)
+				{
+					Check(false, TEXT("late: the host's travel never came"));
+					return Finish();
+				}
+				return true;
+			case 3:
+				if (&W != FirstWorld.Get() && W.GetNetMode() == NM_Client)
+				{
+					FirstWorld = &W;
+					Check(Gunner == nullptr || (Gunner != Me && FMath::IsNearlyEqual(CapsuleHalf(Gunner), 40.0f, 0.5f) && Turret.IsLadderDown()),
+						FString::Printf(TEXT("late: followed the travel: %s"), *Turret.DescribeState()));
+					Next(Now);
+				}
+				return true;
+			case 4:
+				if (Gunner && Gunner != Me && Now - StepStart > 4.0)
+				{
+					if (BubbleAt(Turret, PillboxLateYaw2, 1.0f))
+					{
+						Check(true, FString::Printf(TEXT("late: after the travel the bubble follows the host again: %s"), *Turret.DescribeState()));
+						Next(Now);
+					}
+				}
+				if (Now - StepStart > 60.0)
+				{
+					Check(false, FString::Printf(TEXT("late: after the travel the bubble never followed: %s"), *Turret.DescribeState()));
+					Next(Now);
+				}
+				return true;
+			case 5:
+				// The host quits seated: this client is dropped (back to a standalone world), with no crash
+				if (W.GetNetMode() != NM_Client)
+				{
+					Check(true, FString::Printf(TEXT("late: the host quit seated: this client fell back to %s"), *W.GetMapName()));
+					return Finish();
+				}
+				if (Now - StepStart > 90.0)
+				{
+					Check(false, TEXT("late: the host never quit"));
+					return Finish();
+				}
+				return true;
+			default:
+				return Finish();
+			}
+		}
+
+		/** A sweep with the pawn's own capsule channel and responses (what its movement's sweeps use): the hit, if any. */
+		static bool PawnSweep(UWorld& W, const APawn* Pawn, const FVector& From, const FVector& To, float Radius, FHitResult& OutHit)
+		{
+			const ACharacter* Character = Cast<ACharacter>(Pawn);
+			const UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
+			if (!Capsule)
+			{
+				return false;
+			}
+			FCollisionQueryParams Params(TEXT("PillboxTestSweep"), false, Pawn);
+			FCollisionResponseParams Responses;
+			Responses.CollisionResponse = Capsule->GetCollisionResponseToChannels();
+			return W.SweepSingleByChannel(OutHit, From, To, FQuat::Identity, Capsule->GetCollisionObjectType(), FCollisionShape::MakeSphere(Radius), Params, Responses);
+		}
+
+		FVector CollideStart = FVector::ZeroVector;
+		float CollideYaw = 0.0f;
+
+		bool TickCollide(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			ACharacter* Character = Cast<ACharacter>(Me);
+			UCharacterMovementComponent* Move = Character ? Character->GetCharacterMovement() : nullptr;
+			const FTransform TF = Turret.GetActorTransform();
+			const float Half = CapsuleHalf(Me);
+			auto PlaceAt = [&](const FVector& Local)
+			{
+				Me->SetActorLocation(TF.TransformPosition(Local), false, nullptr, ETeleportType::TeleportPhysics);
+				if (Move)
+				{
+					Move->StopMovementImmediately();
+					Move->SetMovementMode(MOVE_Falling);
+				}
+			};
+			auto LocalOf = [&TF, Me]() { return TF.InverseTransformPosition(Me->GetActorLocation()); };
+			switch (Step)
+			{
+			case 0:
+				Check(Turret.IsFittedHere() && Move, TEXT("collide: fitted, a walking pawn"));
+				Exec(W, TEXT("EventBlowoutRoll off"));
+				Turret.DebugTakeAim(0.0f, 10.0f);
+				// On the crown of the dome (its still copy's top is TF Z 96)
+				PlaceAt(FVector(0.0f, 0.0f, 96.0f + Half + 15.0f));
+				Next(Now, 2.0);
+				return true;
+			case 1:
+			{
+				const UPrimitiveComponent* Base = Cast<UPrimitiveComponent>(Character->GetMovementBaseObject());
+				Check(Move->MovementMode == MOVE_Walking && Base == Turret.GetBubbleCollision(),
+					FString::Printf(TEXT("collide: standing on the dome (mode %d, base %s, turret Z %.0f)"), static_cast<int32>(Move->MovementMode), *GetNameSafe(Base), LocalOf().Z - Half));
+				CollideStart = Me->GetActorLocation();
+				CollideYaw = Me->GetActorRotation().Yaw;
+				Next(Now);
+				return true;
+			}
+			case 2:
+			{
+				// The bubble turns 180 under the pawn (120 deg/s, as a gunner would turn it)
+				const float T = static_cast<float>(Now - StepStart);
+				Turret.DebugTakeAim(FMath::Min(180.0f, 120.0f * T), 10.0f);
+				if (T > 3.0f)
+				{
+					const float Moved = static_cast<float>(FVector::Dist2D(CollideStart, Me->GetActorLocation()));
+					const float Turned = FMath::Abs(FMath::FindDeltaAngleDegrees(CollideYaw, Me->GetActorRotation().Yaw));
+					Check(BubbleAt(Turret, 180.0f, 1.0f) && Moved < 3.0f && Turned < 1.0f,
+						FString::Printf(TEXT("collide: the bubble turned 180 under the pawn on the dome (shown %.1f): moved %.1f cm, turned %.1f deg"), Turret.GetShownBubbleYawDeg(), Moved, Turned));
+					Turret.DebugTakeAim(0.0f, 0.0f);
+					Next(Now, 2.5);
+				}
+				return true;
+			}
+			case 3:
+				// Beside the dome on the crown, in line with the left barrel (Y -86), 2.5 m forward: walk aft through the barrel
+				Turret.DebugTakeAim(0.0f, 0.0f);
+				PlaceAt(FVector(250.0f, -86.0f, 10.0f + Half));
+				Next(Now, 1.5);
+				return true;
+			case 4:
+				Turret.DebugTakeAim(0.0f, 0.0f);
+				Check(Move->MovementMode == MOVE_Walking && BubbleAt(Turret, 0.0f, 0.5f),
+					FString::Printf(TEXT("collide: on the crown beside the dome (turret %s), capsule r %.0f, the barrels forward (%.1f)"), *LocalOf().ToCompactString(),
+						Character->GetCapsuleComponent()->GetUnscaledCapsuleRadius(), Turret.GetShownBubbleYawDeg()));
+				Next(Now);
+				return true;
+			case 5:
+				Me->AddMovementInput(-TF.GetUnitAxis(EAxis::X), 1.0f);
+				if (Now - StepStart > 3.0)
+				{
+					const FVector L = LocalOf();
+					// Through the barrel (it spans X 0..100 at Y -86): the capsule's centre gets past X 100 + its radius
+					const float Radius = Character->GetCapsuleComponent()->GetUnscaledCapsuleRadius();
+					Check(L.X < 100.0f, FString::Printf(TEXT("collide: walked aft through the left barrel (barrels at %.1f): at turret X %.0f after 3 s (a blocking barrel would stop it at X 100 + r %.0f)"),
+						Turret.GetShownBubbleYawDeg(), L.X, Radius));
+					PlaceAt(FVector(250.0f, 0.0f, 10.0f + Half));
+					Next(Now, 1.5);
+				}
+				return true;
+			case 6:
+				Me->AddMovementInput(-TF.GetUnitAxis(EAxis::X), 1.0f);
+				if (Now - StepStart > 3.0)
+				{
+					const FVector L = LocalOf();
+					Check(L.X > 110.0f, FString::Printf(TEXT("collide: walked aft at the dome: the collar stops it at turret X %.0f (want > 110)"), L.X));
+					Next(Now);
+				}
+				return true;
+			case 7:
+			{
+				// EVA: the pawn's own sweeps (rail, float and jets all move with these): through the barrel, into the dome
+				FHitResult Hit;
+				// The barrel's box (body and fins, X -16..44 from the trunnion at Y -86, Z 46) crossed straight down at X 20,
+				// stopping above the band and clear of the dome
+				const FVector SweepTop = TF.TransformPosition(FVector(20.0f, -86.0f, 150.0f));
+				const FVector SweepEnd = TF.TransformPosition(FVector(20.0f, -86.0f, 55.0f));
+				const bool bBarrel = PawnSweep(W, Me, SweepTop, SweepEnd, 20.0f, Hit);
+				FHitResult Seen;
+				FCollisionQueryParams TraceParams(TEXT("PillboxTestTrace"), false, Me);
+				const bool bVisible = W.SweepSingleByChannel(Seen, SweepTop, SweepEnd, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(20.0f), TraceParams);
+				Check(!bBarrel && bVisible && Seen.GetComponent() && (Seen.GetComponent() == Turret.GetBarrel(false) || Seen.GetComponent() == Turret.GetBarrel(true)),
+					FString::Printf(TEXT("collide: a pawn sweep down through the barrel hits %s (want nothing); a Visibility sweep there hits %s (the barrel)"),
+						bBarrel ? *GetNameSafe(Hit.GetComponent()) : TEXT("nothing"), bVisible ? *GetNameSafe(Seen.GetComponent()) : TEXT("nothing")));
+				const bool bDome = PawnSweep(W, Me, TF.TransformPosition(FVector(250.0f, 0.0f, 70.0f)), TF.TransformPosition(FVector(0.0f, 0.0f, 70.0f)), 30.0f, Hit);
+				Check(bDome && Hit.GetComponent() == Turret.GetBubbleCollision(),
+					FString::Printf(TEXT("collide: a pawn sweep into the dome hits %s at turret X %.0f (want BubbleCollision)"), bDome ? *GetNameSafe(Hit.GetComponent()) : TEXT("nothing"),
+						bDome ? TF.InverseTransformPosition(Hit.Location).X : 0.0f));
+				return Finish();
+			}
+			default:
+				return Finish();
+			}
+		}
+
+		/** Inside the collar and dome as built (turret frame, cm; Docs/Art/Pillbox_Brief.md), less Margin. */
+		static bool InsideDomeSolid(const FVector& L, float Margin)
+		{
+			const float R = FVector2D(L.X, L.Y).Size();
+			if (L.Z >= -22.0f + Margin && L.Z <= 12.0f && R < 94.0f - Margin)
+			{
+				return true;
+			}
+			if (L.Z > 12.0f && L.Z <= 28.0f && R < 80.0f - Margin)
+			{
+				return true;
+			}
+			return L.Z > 28.0f && FVector::Dist(L, FVector(0.0f, 0.0f, 28.0f)) < 66.0f - Margin;
+		}
+
+		/** The wrap's lines to spacewalkers walking or jetting past the pillbox: lines cut through the dome, length jumps. */
+		void WrapSurvey(UWorld& W, const APillboxTurret& Turret, const FVector& DRing, const TCHAR* Label, int32& OutCuts, int32& OutLines, float& OutWorstJump,
+			float& OutDeepest, TArray<float>* OutLengths)
+		{
+			const FTTMEvaTetherPath Path = FTTMEvaTetherPath::Make(&W, DRing, true);
+			const FTransform TF = Turret.GetActorTransform();
+			OutCuts = 0;
+			OutLines = 0;
+			OutWorstJump = 0.0f;
+			OutDeepest = 0.0f;
+			// (lateral, height above the crown there): along the crown line, beside the dome, over its top, a jet pass wide
+			const FVector2D Lanes[] = { FVector2D(0.0, 40.0), FVector2D(0.0, 130.0), FVector2D(50.0, 60.0), FVector2D(-110.0, 30.0), FVector2D(120.0, 90.0), FVector2D(-200.0, 60.0) };
+			for (const FVector2D& Lane : Lanes)
+			{
+				const float CrownZ = 150.0f + FMath::Sqrt(FMath::Max(220.0f * 220.0f - static_cast<float>(Lane.X * Lane.X), 0.0f)) - 370.0f;
+				float LastLength = -1.0f;
+				for (float X = -400.0f; X <= 700.0f; X += 10.0f)
+				{
+					const FVector Local(X, static_cast<float>(Lane.X), CrownZ + static_cast<float>(Lane.Y));
+					if (InsideDomeSolid(Local, -35.0f))
+					{
+						LastLength = -1.0f;	// a pawn can't be here (inside the dome grown by a capsule)
+						continue;
+					}
+					const FVector P = TF.TransformPosition(Local);
+					FTTMEvaTetherPath::FBends Bends;
+					Path.GetBends(P, Bends);
+					Bends.Add(P);
+					++OutLines;
+					bool bCut = false;
+					FVector Prev = Path.DRing;
+					for (const FVector& Bend : Bends)
+					{
+						const float Span = static_cast<float>(FVector::Dist(Prev, Bend));
+						for (float S = 0.0f; S <= Span; S += 2.0f)
+						{
+							const FVector At = TF.InverseTransformPosition(FMath::Lerp(Prev, Bend, S / FMath::Max(Span, 1.0f)));
+							if (InsideDomeSolid(At, 1.0f))
+							{
+								bCut = true;
+								const float Depth = FMath::Min(94.0f - FVector2D(At.X, At.Y).Size(), 66.0f - static_cast<float>(FVector::Dist(At, FVector(0.0f, 0.0f, 28.0f))));
+								OutDeepest = FMath::Max(OutDeepest, At.Z > 28.0f ? 66.0f - static_cast<float>(FVector::Dist(At, FVector(0.0f, 0.0f, 28.0f))) : Depth);
+							}
+						}
+						Prev = Bend;
+					}
+					OutCuts += bCut ? 1 : 0;
+					const float Length = Path.LengthTo(P);
+					if (OutLengths)
+					{
+						OutLengths->Add(Length);
+					}
+					if (LastLength >= 0.0f)
+					{
+						OutWorstJump = FMath::Max(OutWorstJump, FMath::Abs(Length - LastLength) - 10.0f);
+					}
+					LastLength = Length;
+				}
+			}
+			UE_LOG(LogPillbox, Display, TEXT("PILLBOXTEST wrap %s: pillbox in the wrap %s, %d lines, %d cut the collar or dome (deepest %.0f cm), worst length jump %.1f cm past the 10 cm step"),
+				Label, Path.bPillboxInWrap ? TEXT("yes") : TEXT("no"), OutLines, OutCuts, OutDeepest, OutWorstJump);
+		}
+
+		TArray<float> WrapLengths;
+
+		bool TickWrap(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			AEvaTetherReel* Reel = nullptr;
+			for (TActorIterator<AEvaTetherReel> It(&W); It; ++It)
+			{
+				Reel = *It;
+				break;
+			}
+			if (!Reel)
+			{
+				Check(false, TEXT("wrap: no tether reel in the level"));
+				return Finish();
+			}
+			const FVector DRing = Reel->GetDRingLocation();
+			int32 Cuts = 0, Lines = 0;
+			float Jump = 0.0f, Deep = 0.0f;
+			switch (Step)
+			{
+			case 0:
+				WrapLengths.Reset();
+				WrapSurvey(W, Turret, DRing, TEXT("fitted"), Cuts, Lines, Jump, Deep, &WrapLengths);
+				Check(Turret.IsFittedHere() && Lines > 100 && Cuts == 0 && Jump < 25.0f,
+					FString::Printf(TEXT("wrap fitted: %d lines past the pillbox, %d cut the collar or dome (deepest %.0f cm), worst jump %.1f cm"), Lines, Cuts, Deep, Jump));
+				// The bubble turns: the wrap is the still collar and dome, so nothing changes
+				Turret.DebugTakeAim(135.0f, 40.0f);
+				Next(Now, 2.0);
+				return true;
+			case 1:
+			{
+				TArray<float> Turned;
+				WrapSurvey(W, Turret, DRing, TEXT("fitted, bubble turned"), Cuts, Lines, Jump, Deep, &Turned);
+				float Worst = 0.0f;
+				for (int32 Index = 0; Index < FMath::Min(Turned.Num(), WrapLengths.Num()); ++Index)
+				{
+					Worst = FMath::Max(Worst, FMath::Abs(Turned[Index] - WrapLengths[Index]));
+				}
+				Check(Turned.Num() == WrapLengths.Num() && Worst < 0.01f && BubbleAt(Turret, 135.0f, 1.0f),
+					FString::Printf(TEXT("wrap: the bubble turned to %.0f: the lines are unchanged (worst %.3f cm)"), Turret.GetShownBubbleYawDeg(), Worst));
+				Exec(W, TEXT("ttm.Upgrade.Force pillbox off"));
+				Next(Now, 2.0);
+				return true;
+			}
+			case 2:
+				WrapSurvey(W, Turret, DRing, TEXT("not fitted (the cap)"), Cuts, Lines, Jump, Deep, nullptr);
+				Check(!Turret.IsFittedHere() && !FTTMEvaTetherPath::Make(&W, DRing, true).bPillboxInWrap && Jump < 25.0f,
+					FString::Printf(TEXT("wrap not fitted: the cap as before (no pillbox obstacle); %d of %d lines would pass where the dome stands (deepest %.0f cm)"), Cuts, Lines, Deep));
+				return Finish();
+			default:
+				return Finish();
+			}
+		}
 	};
 
 	FAutoConsoleCommandWithWorldAndArgs PillboxTestCommand(
 		TEXT("ttm.PillboxTest"),
-		TEXT("Headless Pillbox P1 test: ttm.PillboxTest <solo|host|client> [quit]."),
+		TEXT("Headless Pillbox P1 test: ttm.PillboxTest <solo|host|client|measure [seed <n>]|aimhost|aimclient|latehost|lateclient|phases|collide|wrap> [quit]."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			const FString Role = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("solo"));
 			FPillboxTestRun::Active() = MakeUnique<FPillboxTestRun>(World, Role, Args.Contains(TEXT("quit")));
+			const int32 SeedAt = Args.IndexOfByKey(TEXT("seed"));
+			if (SeedAt != INDEX_NONE && Args.IsValidIndex(SeedAt + 1))
+			{
+				FPillboxTestRun::Active()->Seed = FCString::Atoi(*Args[SeedAt + 1]);
+			}
 		}));
 }
 
