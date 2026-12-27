@@ -850,7 +850,8 @@ public:
 	uint8 CrewMoveWoozyQ = 255;
 	/** The time this move has been limp (s, 0 when not limp): the blackout stop window. Part of the saved move. */
 	float CrewLimpMoveSeconds = 0.f;
-	/** Owner: ClientRestarts of this pawn here (4 bits, wraps), sent with each move (ServerAckPossessionFromMove). */
+	/** Owner: its restart count (AToTheMoonPlayerController::CrewOwnerRestartCount) as of this copy's last ClientRestart
+	 *  (4 bits, wraps), sent with each move (ServerAckPossessionFromMove). With another controller class, the count itself. */
 	uint8 CrewClientRestartSerial = 0;
 	bool IsCrewMoveLocked() const;
 	float GetCrewMoveWoozy() const { return static_cast<float>(FMath::Max<uint8>(CrewMoveWoozyQ, 1)) / 255.f; }
@@ -1587,8 +1588,10 @@ private:
 	void OnCrewControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
 	bool bCrewAckedFromMove = false;
 	bool bCrewOwnServerReset = false;
-	/** Server: the newest restart count from CrewSerialPC's moves, the newest before this possession (-1: none, a new
-	 *  owner), the one this possession was acked with (-1: not yet), and when the possession began (world s). */
+	/** Server: the newest restart count from CrewSerialPC's moves (when the controller is not an AToTheMoonPlayerController,
+	 *  which keeps its own), the newest before this possession (-1: none, a new owner), the one this possession was acked
+	 *  with (-1: not yet), and when the possession began (FPlatformTime s, not world time: a hitching server's world time
+	 *  falls behind the owner's stamps). */
 	TWeakObjectPtr<APlayerController> CrewSerialPC;
 	uint8 CrewSerialLast = 0;
 	int32 CrewSerialBase = -1;

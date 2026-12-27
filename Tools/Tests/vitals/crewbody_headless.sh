@@ -8,7 +8,8 @@
 #                      logs (server_100.log, server_100_2.log, ...)
 #   OUT=<dir>          absolute log folder (default Saved/CrewBody)
 #   PRE="cmd,cmd,"     console commands run first on both processes, each with a trailing comma
-#   MODE=cycle         only the fast unpossess and re-possess with an old stamp (ttm.CrewBodyTest ... cycle); logs
+#   MODE=cycle         only the fast unpossess and re-possess with an old stamp, then the re-possess after the owner's
+#                      copy was culled (ttm.CrewBodyTest ... cycle); logs
 #                      cycle_server_<lag>.log / cycle_client_<lag>.log
 ROOT="C:/Users/Mulli/Projects/To_the_Moon"
 EXE="C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
@@ -51,6 +52,8 @@ for lag in $LAGS; do
   [ "$MODE" = "cycle" ] || grep -aq "CREWTEST ok ring: reeled" "$slog" 2>/dev/null || verdict="FAIL (no V4 ring reel check line)"
   # The fast re-possess with the owner's old moves in flight: both checks must have run
   grep -aq "CREWTEST \(ok\|FAIL\) fast re-possess 1" "$slog" 2>/dev/null || verdict="FAIL (no fast re-possess check line)"
+  # The re-possess after the owner's copy of the body was culled and came back fresh
+  grep -aq "CREWTEST \(ok\|FAIL\) cull re-possess" "$slog" 2>/dev/null || verdict="FAIL (no cull re-possess check line)"
   [ -n "$cfail" ] && verdict="FAIL (${cfail})"
   # The ragdoll's wait for the Limp move must end by the move, never by the cap (CrewBody.cpp), on either machine
   grep -aq "ragdoll on without the Limp move" "$slog" "$clog" 2>/dev/null && verdict="FAIL (a ragdoll wait ended by the cap)"

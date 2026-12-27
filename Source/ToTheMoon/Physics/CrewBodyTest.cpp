@@ -26,6 +26,10 @@
 //             frame, once CrewBodyTestCycleGapSeconds apart. The server must run the owner's new moves (its body walks), not
 //             take an old move's stamp for the new possession (ServerAckPossessionFromMove). "cycle" on both processes runs
 //             only this, with the owner's stamps first pushed CrewBodyTestCycleStampOffsetSeconds on (an old possession)
+//   cull      dead and spectating a crewmate far from the body: the body is unpossessed, the owner views the host and the
+//             body's net cull distance is cut to 1 cm until the owner's copy of it is gone (its actor channel closed), then put
+//             back (a fresh copy, with a fresh movement component) and the body re-possessed (ServerRepossessBody): the
+//             server's body must walk (the owner's moves are not dropped as from before the possession)
 //   ring      V4: the body floats outside the rear door, catches the life ring, goes limp and is unpossessed (death on the
 //             ring, then spectating): the ring keeps holding it, and the reel brings it back inside (LifeRing's crew test
 //             was IsPlayerControlled, which let go of every unpossessed body)
@@ -57,6 +61,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
+#include "Engine/NetConnection.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
 #include "Math/RandomStream.h"
@@ -68,7 +73,7 @@ namespace CrewBodyTestLocal
 	{
 		WaitClient, Place, Limp, CarryStart, CarryWalk, SetDownStart, SetDown, TossStart, Toss, Waking, WoozyHalf, WoozyFull,
 		CeilingLie, CeilingWake, CeilingLimp, CeilingDone, NoControl, NoControlCarry, Repossess, CycleWalk, CycleGap, CycleCheck,
-		RingStart, RingCatch, RingDead, RingReel, Finish
+		CullStart, CullGone, CullBack, CullCheck, RingStart, RingCatch, RingDead, RingReel, Finish
 	};
 
 	/** The fast re-possess (cycle): the owner walks at this woozy factor (slow, so it stays in the hold), is re-possessed
@@ -82,6 +87,10 @@ namespace CrewBodyTestLocal
 	constexpr double CrewBodyTestCycleToSeconds = 1.8;
 	constexpr float CrewBodyTestCycleMinCm = 100.0f;
 	constexpr float CrewBodyTestCycleStampOffsetSeconds = 60.0f;
+	/** The cull: the owner's copy of the body must be gone within this long (s; the engine's RelevantTimeout is 5), and the
+	 *  fresh copy in for this long before the re-possess. */
+	constexpr double CrewBodyTestCullGoneSeconds = 10.0;
+	constexpr double CrewBodyTestCullBackSeconds = 1.0;
 
 	/** The body may drift this far (cm) while limp with its owner holding W (after a half second for the news to arrive). */
 	constexpr float CrewBodyTestLimpDriftCm = 25.0f;
@@ -256,6 +265,9 @@ namespace CrewBodyTestLocal
 		FVector CycleMark = FVector::ZeroVector;
 		bool bClientStampOffsetDone = false;
 		double ClientFirstPawnAt = -1.0;
+		// The cull: the body's own net cull distance (put back), and when its owner's copy came back
+		float CullSavedDistSq = 0.0f;
+		double CullBackAt = -1.0;
 
 		bool Once(uint32 Bit)
 		{
@@ -1250,9 +1262,86 @@ namespace CrewBodyTestLocal
 					}
 					else
 					{
-						TTMCrewBody::SetWoozyFactor(B, 1.0f);
-						Next(bCycleOnly ? ECrewBodyTestStep::Finish : ECrewBodyTestStep::RingStart, Now);
+						Next(ECrewBodyTestStep::CullStart, Now);
 					}
+				}
+				break;
+
+			case ECrewBodyTestStep::CullStart:
+				{
+					// Dead, spectating a crewmate more than the cull distance from the body: unpossessed, viewing the host, and
+					// the body out of the owner's relevancy (its cull distance cut to 1 cm) until its copy there is destroyed
+					APlayerController* PC = BodyPC.Get();
+					UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST cull: unpossess, the owner views the host, the body's cull distance 1 cm"));
+					if (PC)
+					{
+						PC->UnPossess();
+						PC->SetViewTarget(H);
+					}
+					CullSavedDistSq = B->GetNetCullDistanceSquared();
+					B->SetNetCullDistanceSquared(1.0f);
+					B->ForceNetUpdate();
+					Next(ECrewBodyTestStep::CullGone, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::CullGone:
+				{
+					APlayerController* PC = BodyPC.Get();
+					UNetConnection* Conn = PC ? PC->GetNetConnection() : nullptr;
+					const bool bGone = Conn && !Conn->FindActorChannelRef(TWeakObjectPtr<AActor>(B));
+					if (bGone || In > CrewBodyTestCullGoneSeconds)
+					{
+						Check(bGone, FString::Printf(TEXT("cull: the owner's copy of the body is gone (its channel closed, +%.1f s)"), In));
+						// ServerRepossessBody's reset (a fresh spot deep in the hold) while the owner has no copy: its fresh copy
+						// comes in there
+						Place(*B, DoorCentre - DoorOut * 700.0f, DoorOut);
+						B->SetNetCullDistanceSquared(CullSavedDistSq);
+						B->ForceNetUpdate();
+						CullBackAt = -1.0;
+						Next(ECrewBodyTestStep::CullBack, Now);
+					}
+				}
+				break;
+
+			case ECrewBodyTestStep::CullBack:
+				{
+					APlayerController* PC = BodyPC.Get();
+					UNetConnection* Conn = PC ? PC->GetNetConnection() : nullptr;
+					if (CullBackAt < 0.0 && Conn && Conn->FindActorChannelRef(TWeakObjectPtr<AActor>(B)))
+					{
+						CullBackAt = Now;
+					}
+					if ((CullBackAt >= 0.0 && Now - CullBackAt > CrewBodyTestCullBackSeconds) || In > CrewBodyTestCullGoneSeconds)
+					{
+						Check(CullBackAt >= 0.0, FString::Printf(TEXT("cull: the owner has a fresh copy of the body (+%.1f s)"), CullBackAt >= 0.0 ? CullBackAt - StepAt : -1.0));
+						// ServerRepossessBody: possess (the body was reset while culled)
+						if (PC)
+						{
+							PC->Possess(B);
+							PC->SetControlRotation(DoorOut.Rotation());
+							PC->ClientSetRotation(DoorOut.Rotation(), true);
+						}
+						Next(ECrewBodyTestStep::CullCheck, Now);
+					}
+				}
+				break;
+
+			case ECrewBodyTestStep::CullCheck:
+				if (In > CrewBodyTestCycleFromSeconds && Once(1))
+				{
+					CycleMark = B->GetActorLocation();
+				}
+				if (In > CrewBodyTestCycleToSeconds)
+				{
+					const float Moved = static_cast<float>(FVector::Dist2D(CycleMark, B->GetActorLocation()));
+					const FNetworkPredictionData_Server_Character* StampData = BM->HasPredictionData_Server() ? BM->GetPredictionData_Server_Character() : nullptr;
+					Check(B->GetController() == BodyPC.Get() && BodyPC.IsValid() && Moved > CrewBodyTestCycleMinCm,
+						FString::Printf(TEXT("cull re-possess: the server's body walked %.0f cm from +%.1f to +%.1f s after it (want > %.0f: the fresh copy's moves run); server stamp %.3f"),
+							Moved, CrewBodyTestCycleFromSeconds, CrewBodyTestCycleToSeconds, CrewBodyTestCycleMinCm, StampData ? StampData->CurrentClientTimeStamp : -1.0f));
+					Results.Add(FString::Printf(TEXT("cull walked %.0fcm"), Moved));
+					TTMCrewBody::SetWoozyFactor(B, 1.0f);
+					Next(bCycleOnly ? ECrewBodyTestStep::Finish : ECrewBodyTestStep::RingStart, Now);
 				}
 				break;
 

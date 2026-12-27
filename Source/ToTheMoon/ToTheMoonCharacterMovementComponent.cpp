@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "ToTheMoonCharacterMovementComponent.h"
+#include "ToTheMoonPlayerController.h"
 #include "Physics/GrabberComponent.h"
 #include "Physics/GrabbableComponent.h"
 #include "Physics/CargoCrate.h"
@@ -70,6 +71,10 @@ namespace ToTheMoonMovementLocal
 	/** The first move of a possession can't carry a stamp beyond the time since the possession began plus this (s): the
 	 *  owner's stamps start at 0 at its ClientRestart, which comes after the possession. */
 	constexpr double TTMCrewAckStampMarginSeconds = 1.0;
+	/** Moves with an older restart count are dropped only this long (real s) after the possession began, long enough for
+	 *  the old possession's moves in flight; after that any count is taken as this possession's (a count that restarted or
+	 *  wrapped must never stop the server running the owner's moves for good). */
+	constexpr double TTMCrewOldMoveDropSeconds = 2.0;
 
 	static bool TTMCrewRestartSerialNewer(uint8 A, uint8 B)
 	{
@@ -1475,10 +1480,14 @@ void UToTheMoonCharacterMovementComponent::ResetPredictionData_Client()
 #endif
 	// The owner's ClientRestart of this pawn (APlayerController::ClientRestart: AcknowledgePossession, then
 	// PawnClientRestart, which resets here): a new restart count, sent with every move from now on
-	const APlayerController* RestartPC = CharacterOwner ? Cast<APlayerController>(CharacterOwner->GetController()) : nullptr;
+	// The count lives on the controller (it outlives this copy of the pawn, which relevancy can cull and send again fresh)
+	APlayerController* RestartPC = CharacterOwner ? Cast<APlayerController>(CharacterOwner->GetController()) : nullptr;
 	if (RestartPC && RestartPC->IsLocalController() && RestartPC->AcknowledgedPawn == CharacterOwner && !CharacterOwner->HasAuthority())
 	{
-		CrewClientRestartSerial = static_cast<uint8>((CrewClientRestartSerial + 1) & ToTheMoonMovementLocal::TTMCrewRestartSerialMask);
+		AToTheMoonPlayerController* CountPC = Cast<AToTheMoonPlayerController>(RestartPC);
+		uint8& Count = CountPC ? CountPC->CrewOwnerRestartCount : CrewClientRestartSerial;
+		Count = static_cast<uint8>((Count + 1) & ToTheMoonMovementLocal::TTMCrewRestartSerialMask);
+		CrewClientRestartSerial = Count;
 		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: owner restart %d (its move stamps start at 0)."), *GetNameSafe(CharacterOwner),
 			static_cast<int32>(CrewClientRestartSerial));
 	}
@@ -1501,9 +1510,15 @@ void UToTheMoonCharacterMovementComponent::OnCrewControllerChanged(APawn* Pawn, 
 	bCrewAckedFromMove = false;
 	CrewSerialNow = -1;
 	APlayerController* NewPC = Cast<APlayerController>(NewController);
-	CrewSerialBase = (NewPC && NewPC == CrewSerialPC.Get()) ? static_cast<int32>(CrewSerialLast) : -1;
-	const UWorld* World = GetWorld();
-	CrewPossessedAt = World ? World->GetTimeSeconds() : -1000.0;
+	if (const AToTheMoonPlayerController* CountPC = Cast<AToTheMoonPlayerController>(NewPC))
+	{
+		CrewSerialBase = CountPC->CrewServerRestartCountSeen;
+	}
+	else
+	{
+		CrewSerialBase = (NewPC && NewPC == CrewSerialPC.Get()) ? static_cast<int32>(CrewSerialLast) : -1;
+	}
+	CrewPossessedAt = FPlatformTime::Seconds();
 	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: controller %s -> %s (server); the owner's moves before restart count %d are from before."),
 		*GetNameSafe(CharacterOwner), *GetNameSafe(OldController), *GetNameSafe(NewController), CrewSerialBase);
 }
@@ -1557,35 +1572,48 @@ bool UToTheMoonCharacterMovementComponent::ServerAckPossessionFromMove(const FCh
 		return true;	// the engine's own wait (test)
 	}
 	const uint8 Serial = static_cast<uint8>(static_cast<const FToTheMoonCharacterNetworkMoveData&>(MoveData).CrewRestartSerial & TTMCrewRestartSerialMask);
+	const double Into = FPlatformTime::Seconds() - CrewPossessedAt;
 	const bool bFirst = CrewSerialNow < 0;
 	// From before this possession: older than (or the same as) the owner's last restart count before it, or older than the
 	// one this possession was acked with. Moves come in order, so none of the new possession's is ever taken for one
 	const bool bOld = bFirst ? (CrewSerialBase >= 0 && !TTMCrewRestartSerialNewer(Serial, static_cast<uint8>(CrewSerialBase)))
 		: TTMCrewRestartSerialNewer(static_cast<uint8>(CrewSerialNow), Serial);
-	if (bOld)
+	// Only for a short while: moves of the old possession in flight are in by then, so an "old" count that still comes is
+	// the owner's count that restarted or wrapped; it is taken as this possession's (once), never dropped for good
+	const bool bTakeLate = bOld && Into > TTMCrewOldMoveDropSeconds;
+	if (bOld && !bTakeLate)
 	{
 		UE_LOG(LogCargoPhysics, Verbose, TEXT("[CrewBody] %s: a move from before this possession dropped (restart %d, stamp %.3f, +%.2f s)."),
-			*GetNameSafe(CharacterOwner), static_cast<int32>(Serial), MoveData.TimeStamp, Now - CrewPossessedAt);
+			*GetNameSafe(CharacterOwner), static_cast<int32>(Serial), MoveData.TimeStamp, Into);
 		return false;
 	}
-	const bool bRestarted = bFirst || TTMCrewRestartSerialNewer(Serial, static_cast<uint8>(CrewSerialNow));
-	if (bRestarted && bFirst && CrewSerialBase < 0 && MoveData.TimeStamp > Now - CrewPossessedAt + TTMCrewAckStampMarginSeconds)
+	if (bTakeLate)
+	{
+		UE_LOG(LogCargoPhysics, Warning, TEXT("[CrewBody] %s: moves with restart %d (older than %d) still come %.1f s into the possession: taken as this possession's."),
+			*GetNameSafe(CharacterOwner), static_cast<int32>(Serial), bFirst ? CrewSerialBase : CrewSerialNow, Into);
+	}
+	const bool bRestarted = bFirst || bTakeLate || TTMCrewRestartSerialNewer(Serial, static_cast<uint8>(CrewSerialNow));
+	if (bRestarted && bFirst && !bTakeLate && CrewSerialBase < 0 && MoveData.TimeStamp > Into + TTMCrewAckStampMarginSeconds)
 	{
 		// No restart count from this owner to compare with (a new owner): a stamp the new possession can't have yet is
 		// not taken as its ack. The engine's wait (the ack RPC) handles this one
 		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: a move with stamp %.3f, %.2f s into the possession, not taken as its ack."),
-			*GetNameSafe(CharacterOwner), MoveData.TimeStamp, Now - CrewPossessedAt);
+			*GetNameSafe(CharacterOwner), MoveData.TimeStamp, Into);
 		return true;
 	}
 	CrewSerialPC = PC;
 	CrewSerialLast = Serial;
+	if (AToTheMoonPlayerController* CountPC = Cast<AToTheMoonPlayerController>(PC))
+	{
+		CountPC->CrewServerRestartCountSeen = Serial;
+	}
 	if (bRestarted)
 	{
 		// The owner restarted with this pawn (this possession's first move, or a resent ClientRestart): its stamps start at
 		// 0 again. Ack here, as its ack RPC would (it may be late: the packet that had it lost and resent), so this move and
 		// the ones after it run (not taken with no movement), and that RPC's reset is skipped (ResetPredictionData_Server)
 		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: possession acked from the owner's move (restart %d, stamp %.3f, +%.2f s into the possession; ack RPC %s)."),
-			*GetNameSafe(CharacterOwner), static_cast<int32>(Serial), MoveData.TimeStamp, Now - CrewPossessedAt,
+			*GetNameSafe(CharacterOwner), static_cast<int32>(Serial), MoveData.TimeStamp, Into,
 			PC->AcknowledgedPawn == CharacterOwner ? TEXT("in already") : TEXT("not in yet"));
 		CrewSerialNow = Serial;
 		PC->AcknowledgedPawn = CharacterOwner;
