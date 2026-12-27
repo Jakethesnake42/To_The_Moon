@@ -947,6 +947,9 @@ namespace CrewBodyTestLocal
 					}
 					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest no controller"));
 					Place(*B, BodySpot + FVector(0.0f, 0.0f, 80.0f), In2D);
+					// The host out of the fall's way: it stood 120 cm behind the body, and the fixed fall side laid the head
+					// against its capsule every time (a body resting on a friend, not the settle on the floor this step checks)
+					Place(*H, BodySpot + DoorOut * 120.0f + FVector::CrossProduct(FVector::UpVector, In2D) * 150.0f, In2D);
 					Mark = B->GetActorLocation();
 					SettleFastAt = Now;
 					SettleFastest = 0.0f;
@@ -1149,6 +1152,10 @@ namespace CrewBodyTestLocal
 	constexpr float CrewFallLoopFaceDownZ = -0.3f;
 	constexpr double CrewFallLoopRestSeconds = 4.0;
 	constexpr float CrewFallLoopRestBoneCmS = 30.0f;
+	/** The verdict: at most this share of falls bad (kneeling, face down or slow; each fall counted once). R2 measured
+	 *  2 in 150 (1.3%): at 60 falls that passes about 99 times in 100, and the 8% seen after the fall-side seed broke
+	 *  fails about 70 times in 100. Fewer than 20 falls: none allowed. */
+	constexpr float CrewFallLoopBadShareMax = 0.05f;
 
 	/** kneel: for this long (s) after going limp the hips are held up and the chest pushed down (the knee-chest slump the
 	 *  fix has to get out of), then let go. */
@@ -1260,6 +1267,7 @@ namespace CrewBodyTestLocal
 		int32 Kneel = 0;
 		int32 FaceDown = 0;
 		int32 Slow = 0;
+		int32 Bad = 0;
 		TArray<float> Settles;
 		FVector DoorCentre = FVector::ZeroVector;
 		FVector DoorOut = FVector::YAxisVector;
@@ -1284,9 +1292,10 @@ namespace CrewBodyTestLocal
 			bFinished = true;
 			float Min = 99.0f, Max = 0.0f, Sum = 0.0f;
 			for (const float S : Settles) { Min = FMath::Min(Min, S); Max = FMath::Max(Max, S); Sum += S; }
-			const bool bPass = Done > 0 && Kneel == 0 && FaceDown == 0 && Slow == 0;
-			UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL %s %d falls (%s), %d kneeling, %d face down, %d slow; at rest after %.2f / %.2f / %.2f s (min / mean / max)"),
-				bPass ? TEXT("PASS") : TEXT("FAIL"), Done, Why, Kneel, FaceDown, Slow, Settles.Num() ? Min : 0.0f, Settles.Num() ? Sum / Settles.Num() : 0.0f, Max);
+			const int32 BadAllowed = Done >= 20 ? FMath::FloorToInt(CrewFallLoopBadShareMax * Done) : 0;
+			const bool bPass = Done > 0 && Bad <= BadAllowed;
+			UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL %s %d falls (%s), %d kneeling, %d face down, %d slow (%d bad, allowed %d); at rest after %.2f / %.2f / %.2f s (min / mean / max)"),
+				bPass ? TEXT("PASS") : TEXT("FAIL"), Done, Why, Kneel, FaceDown, Slow, Bad, BadAllowed, Settles.Num() ? Min : 0.0f, Settles.Num() ? Sum / Settles.Num() : 0.0f, Max);
 			if (bQuit)
 			{
 				GLog->Flush();
@@ -1437,6 +1446,7 @@ namespace CrewBodyTestLocal
 					Kneel += bKneel ? 1 : 0;
 					FaceDown += bDown ? 1 : 0;
 					Slow += bSlow ? 1 : 0;
+					Bad += (bKneel || bDown || bSlow) ? 1 : 0;
 					Settles.Add(Settle);
 					++Done;
 					UE_LOG(LogCargoPhysics, Display, TEXT("CREWFALL %s fall %d: ran %.2f s, at rest %.2f s; pelvis %.0f cm up, head %.0f cm below it, front Z %.2f, pelvis %.0f cm from the capsule; pelvis at %s capsule at %s; frames mean %.1f max %.1f ms%s%s%s"),

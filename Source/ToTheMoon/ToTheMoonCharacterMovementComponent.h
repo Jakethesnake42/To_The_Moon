@@ -628,16 +628,22 @@ public:
 	float RagdollElbowRangeDeg = 100.f;
 
 	/** Falling down inside: the legs are swept forward and the upper body pushed back (cm/s, on top of the capsule's
-	 *  speed), so the body lands on its back or side (a slip, never a kneeling face-down slump), turned up to
-	 *  RagdollFallSideMaxDeg to one side per body. 0 and 0 turn it off. */
+	 *  speed), so the body lands on its back or side (a slip, never a kneeling face-down slump), turned
+	 *  RagdollFallSideDeg to one side. 0 and 0 turn it off. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
 	float RagdollFallSweepCmS = 180.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0"))
 	float RagdollFallBackCmS = 140.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="0", ClampMax="90"))
-	float RagdollFallSideMaxDeg = 35.f;
+	/** The fall kick's turn to one side (deg about up, + to the body's left as seen from above): one fixed value, the
+	 *  same for every body on every machine and in every build (the old per-body seed, a hash of the actor's FName,
+	 *  differed between server and client and between runs). Crewfall (Lvl_CargoRun, 60 Hz): under about 10 deg the
+	 *  body settles slowly (median 1.3 s, 1 in 10 over 2.4 s); 17-35 deg settles in a median 1.1 s, and +-17 behave alike;
+	 *  at 30 (60 falls) none bad, median 1.06 s, max 1.50 s (25: max 1.97 s, 3 over 1.8 s). With a 100 ms client the server's
+	 *  copy is not mirror-alike: +30 lay face down 13 times in 60, +20 6 in 30, -30 1 in 30, so the default turns right. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="-90", ClampMax="90"))
+	float RagdollFallSideDeg = -30.f;
 
 	/** The neck (neck_01, neck_02, head) and each spine joint (spine_02..05): plus or minus this on every axis (deg). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll Pose", meta=(ClampMin="5", ClampMax="90"))

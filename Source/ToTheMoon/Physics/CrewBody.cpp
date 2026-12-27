@@ -1495,10 +1495,10 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollFallKick()
 	{
 		return;
 	}
-	// The same side for a body on every machine (its name), so each player sees it go down the same way
+	// One fixed side, so each player sees a body go down the same way. Never seed this from GetTypeHash(GetFName()):
+	// that is the name's index in this process's name table (server and client differed by 40 deg; Docs/Gotchas.md)
 	const FVector Up = -GetGravityDirection();
-	const uint32 Seed = GetTypeHash(CharacterOwner->GetFName());
-	float SideDeg = (static_cast<float>(Seed % 1001u) / 500.0f - 1.0f) * RagdollFallSideMaxDeg;
+	float SideDeg = FMath::Clamp(RagdollFallSideDeg, -90.0f, 90.0f);
 #if !UE_BUILD_SHIPPING
 	const float ForcedSideDeg = TTMCrewBodyLocal::CVarCrewBodyFallSideDeg.GetValueOnGameThread();
 	SideDeg = FMath::Abs(ForcedSideDeg) <= 90.0f ? ForcedSideDeg : SideDeg;

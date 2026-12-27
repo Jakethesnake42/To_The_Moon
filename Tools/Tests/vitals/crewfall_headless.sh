@@ -6,7 +6,7 @@
 #   MODES="host 0 100"  host: the host's own body, one process. A number: a client process with that -PktLag (ms,
 #                       -PktLoss 2 unless 0) whose body falls; the server checks its copy and the client logs its own, and
 #                       the script prints how far the two copies' pelvises are apart at rest
-#   FALLS=30            falls per session
+#   FALLS=30            falls per session (the verdict allows 5% bad falls from 20 falls up, none below; use 60+)
 #   FPS=60              t.MaxFPS
 #   EXTRA=nofix         extra ttm.CrewFallLoop arguments (nofix: the kneel fix off, for a baseline)
 #   OUT=<dir>           absolute log folder (default Saved/CrewFall)
