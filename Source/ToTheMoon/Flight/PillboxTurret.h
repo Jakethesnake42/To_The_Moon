@@ -97,6 +97,10 @@ public:
 	virtual FText GetUsePrompt() const override;
 	virtual FText GetUsePromptFor(const APlayerController* User) const override;
 	virtual bool CanUse(const APlayerController* User) const override;
+
+	/** Any side: the pull cord's Use zone. Use counts only there: a trace that hits the collar, dome or barrels finds
+	 *  nothing usable (AToTheMoonPlayerController::TraceForUsable). */
+	UBoxComponent* GetCordUseZone() const { return CordUseZone; }
 	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
 	virtual void OnUseCompleted(APlayerController* User) override;
 
@@ -192,6 +196,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox", meta = (ClampMin = "0"))
 	float LadderRollUpSeconds = 2.0f;
+
+	/** The server takes the cord only from a player whose eyes are this close to it (cm: the Use reach and its lag slack). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox", meta = (ClampMin = "50"))
+	float CordReachCm = 350.0f;
 
 	/** The seated client sends its aim this often (Hz) while it changes. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox", meta = (ClampMin = "1"))
@@ -370,6 +378,8 @@ private:
 	/** The last stamp taken from this manning's gunner (older or equal sends are dropped). */
 	bool bServerAimStampValid = false;
 	uint16 ServerAimStampMs = 0;
+	/** Real time (s) the last gunner aim was taken: after a long gap the 16-bit stamp may have wrapped past half. */
+	double ServerAimTakenRealS = -1.0;
 
 	bool bServerSeatWasOccupied = false;
 	double LadderRollUpAt = -1.0;

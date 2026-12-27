@@ -64,6 +64,8 @@ namespace TTMPillboxLocal
 	 *  long of the turret's BeginPlay snaps the look (s). */
 	constexpr double PillboxAimHistorySeconds = 3.0;
 	constexpr double PillboxAimJoinSnapSeconds = 3.0;
+	/** Aim stamps are 16-bit ms (a 65.5 s wrap): after a quiet longer than this the next aim is taken as new. */
+	constexpr double PillboxAimStampGapSeconds = 30.0;
 	/** Extrapolation uses the last two samples only when they were sent this close together (s): a rest resend after a
 	 *  pause is not a velocity. */
 	constexpr double PillboxAimVelocityGapSeconds = 0.2;
@@ -559,6 +561,11 @@ void APillboxTurret::PushAimSample(const FPillboxAimNet& Sample)
 		AimSamples.Add(Entry);
 		return;
 	}
+	// After a long quiet (over half the stamp wrap) the step from the last stamp means nothing: start again from this one
+	if (bAimStampSeen && AimSamples.Num() > 0 && Now - AimSamples.Last().ArrivedS > PillboxAimStampGapSeconds)
+	{
+		bAimStampSeen = false;
+	}
 	if (!bAimStampSeen)
 	{
 		AimSamples.Reset();
@@ -1038,7 +1045,14 @@ bool APillboxTurret::CanStartUse(APlayerController* User, FText& OutRefusal) con
 		OutRefusal = LOCTEXT("RefuseClimbing", "[Ship] Rock-Buster occupied: someone is climbing up.");
 		return false;
 	}
-	return GunnerSeat->CanStartUse(User, OutRefusal);
+	// The cord hangs in the cabin: the eyes must be near it (the collar and the dome are no way in from the hull)
+	const APawn* Pawn = User ? User->GetPawn() : nullptr;
+	if (Pawn && CordUseZone && GunnerSeat->GetSeatedPawn() != Pawn
+		&& CordUseZone->Bounds.GetBox().ComputeSquaredDistanceToPoint(Pawn->GetPawnViewLocation()) > FMath::Square(static_cast<double>(CordReachCm)))
+	{
+		return false;
+	}
+	return GunnerSeat->CanMan(User, OutRefusal);
 }
 
 void APillboxTurret::OnUseCompleted(APlayerController* User)
@@ -1098,7 +1112,7 @@ void APillboxTurret::ServerFinishMan(TWeakObjectPtr<APlayerController> User)
 		return;
 	}
 	FText Refusal;
-	if (!GunnerSeat->ServerSit(PC, Refusal))
+	if (!GunnerSeat->ServerSitFromCord(PC, Refusal))
 	{
 		UE_LOG(LogPillbox, Log, TEXT("[Pillbox] Seat refused: %s"), *Refusal.ToString());
 		if (!Refusal.IsEmpty())
@@ -1144,10 +1158,14 @@ void APillboxTurret::ServerReceiveAim(APlayerController* PC, uint16 YawQ, uint16
 		return;
 	}
 	// Unreliable sends arrive out of order now and then: an older one than the last taken is dropped
-	if (bServerAimStampValid && static_cast<int16>(static_cast<uint16>(StampMs - ServerAimStampMs)) <= 0)
+	// After a long quiet (over half the 65.5 s stamp wrap) the comparison means nothing: the first aim is new
+	const double RealNow = TTMPillboxLocal::PillboxRealNow(GetWorld());
+	const bool bLongGap = ServerAimTakenRealS < 0.0 || RealNow - ServerAimTakenRealS > TTMPillboxLocal::PillboxAimStampGapSeconds;
+	if (bServerAimStampValid && !bLongGap && static_cast<int16>(static_cast<uint16>(StampMs - ServerAimStampMs)) <= 0)
 	{
 		return;
 	}
+	ServerAimTakenRealS = RealNow;
 	bServerAimStampValid = true;
 	ServerAimStampMs = StampMs;
 	FPillboxAimNet Clamped = Aim;

@@ -108,6 +108,10 @@ public:
 	AActor* GetLocalUseTarget() const { return LocalUseTarget.Get(); }
 	uint8 GetLocalUseHoldId() const { return LocalUseHoldId; }
 
+	/** Local, tests only (headless scripts): the Use input's own press and release (the trace, the focus, the RPCs). */
+	void TestPressUse() { OnUsePressed(); }
+	void TestReleaseUse() { OnUseReleased(); }
+
 	/** Local: display name of the keyboard/mouse key bound to UseAction in the active mapping contexts (e.g. "E"). */
 	FText GetUseKeyLabel() const;
 

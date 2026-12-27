@@ -6,6 +6,7 @@
 #include "Preflight/PreflightTypes.h"
 #include "Flight/PilotSeat.h"
 #include "Flight/CrewJumpSeat.h"
+#include "Flight/PillboxGunnerSeat.h"
 #include "Docking/DockingStation.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipPASubsystem.h"
@@ -429,12 +430,12 @@ bool UGibbyGroundComponent::CanHearCockpitRadio() const
 		return true;
 	}
 
-	// The flight deck only: the pilot's and copilot's seats. The docking station and the crew jump seats in the hold are
-	// APilotSeats too, so they are skipped (by class, so a Blueprint pilot seat still counts)
+	// The flight deck only: the pilot's and copilot's seats. The docking station, the crew jump seats in the hold and the
+	// pillbox's gunner seat are APilotSeats too, so they are skipped (by class, so a Blueprint pilot seat still counts)
 	bool bAnySeat = false;
 	for (TActorIterator<APilotSeat> It(World); It; ++It)
 	{
-		if (It->IsA<ADockingStation>() || It->IsA<ACrewJumpSeat>())
+		if (It->IsA<ADockingStation>() || It->IsA<ACrewJumpSeat>() || It->IsA<APillboxGunnerSeat>())
 		{
 			continue;
 		}

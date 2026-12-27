@@ -4,6 +4,8 @@
 #include "Flight/PillboxTurret.h"
 #include "Passengers/PassengerCharacter.h"
 #include "Vitals/CrewVitalsComponent.h"
+#include "EVA/EvaPhysicsBridge.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
@@ -104,6 +106,32 @@ bool APillboxGunnerSeat::CanStartUse(APlayerController* User, FText& OutRefusal)
 	{
 		return false;
 	}
+	// The gunner getting down (Use or Space)
+	if (GetSeatedPawn() == Pawn)
+	{
+		return true;
+	}
+	// The cord's sit, 0.4 s after the ladder dropped: the man rules again (the state may have changed meanwhile)
+	if (bSittingFromCord)
+	{
+		return CanMan(User, OutRefusal);
+	}
+	// Anyone else reaches the gun only by the cord (a Use sent at the seat is never a way up: no teleport into the dome)
+	if (!CanMan(User, OutRefusal))
+	{
+		return false;
+	}
+	OutRefusal = LOCTEXT("RefuseUseCord", "[Ship] Pull the cord under the hatch to man the Rock-Buster.");
+	return false;
+}
+
+bool APillboxGunnerSeat::CanMan(APlayerController* User, FText& OutRefusal) const
+{
+	APawn* Pawn = User ? User->GetPawn() : nullptr;
+	if (!Pawn)
+	{
+		return false;
+	}
 	if (GetSeatedPawn() && GetSeatedPawn() != Pawn)
 	{
 		OutRefusal = FText::Format(LOCTEXT("RefuseOccupied", "[Ship] Rock-Buster occupied: {0} is on the gun."),
@@ -118,8 +146,22 @@ bool APillboxGunnerSeat::CanStartUse(APlayerController* User, FText& OutRefusal)
 			return false;
 		}
 	}
+	// It is manned from the cabin: never from the hull outside, nor with a tether clipped on (the line would run up the
+	// ladder and through the dome)
+	const ACharacter* Character = Cast<ACharacter>(Pawn);
+	if (TTMEvaPhysicsBridge::IsOutside(Character) || TTMEvaPhysicsBridge::IsClipped(Character))
+	{
+		OutRefusal = LOCTEXT("RefuseOutside", "[Ship] Come in and unclip first: the Rock-Buster is manned from the cabin.");
+		return false;
+	}
 	// The pilot seat's rules and wording: seated elsewhere, hands full, a passenger or a crewmate in hand
 	return Super::CanStartUse(User, OutRefusal);
+}
+
+bool APillboxGunnerSeat::ServerSitFromCord(APlayerController* User, FText& OutRefusal)
+{
+	TGuardValue<bool> FromCord(bSittingFromCord, true);
+	return ServerSit(User, OutRefusal);
 }
 
 FVector APillboxGunnerSeat::GetSeatedPawnLocation(const APawn* Pawn) const
@@ -129,24 +171,90 @@ FVector APillboxGunnerSeat::GetSeatedPawnLocation(const APawn* Pawn) const
 
 void APillboxGunnerSeat::OnSeatedPoseChanged(APawn* Pawn, bool bSeated)
 {
+	// At the sit the server calls this before the occupant is stored, so the caller's word decides here; the tick then
+	// keeps the size following the pawn's state (ReconcileCapsules)
 	ACharacter* Character = Cast<ACharacter>(Pawn);
+	if (!Character)
+	{
+		return;
+	}
+	ApplyCapsuleFor(Character, bSeated && !UCrewVitalsComponent::IsDown(Character));
+}
+
+bool APillboxGunnerSeat::WantsShrunk(const APawn* Pawn) const
+{
+	return Pawn && GetSeatedPawn() == Pawn && !UCrewVitalsComponent::IsDown(Pawn);
+}
+
+void APillboxGunnerSeat::ApplyCapsuleFor(ACharacter* Character, bool bShrunk)
+{
 	UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
 	if (!Capsule)
 	{
 		return;
 	}
-	if (bSeated)
+	if (bShrunk)
 	{
-		Capsule->SetCapsuleSize(SeatedCapsuleRadius, SeatedCapsuleHalfHeight, true);
+		ShrunkPawns.AddUnique(Character);
+		if (!FMath::IsNearlyEqual(Capsule->GetUnscaledCapsuleHalfHeight(), SeatedCapsuleHalfHeight)
+			|| !FMath::IsNearlyEqual(Capsule->GetUnscaledCapsuleRadius(), SeatedCapsuleRadius))
+		{
+			Capsule->SetCapsuleSize(SeatedCapsuleRadius, SeatedCapsuleHalfHeight, true);
+		}
 		return;
 	}
-	// Back to the class's own size (never a size this seat made)
+	ShrunkPawns.Remove(Character);
+	// Back to the class's own size (never a size this seat made): crouched while it is crouched (a limp body lies down,
+	// and its later stand-up grows it from there)
 	const ACharacter* Defaults = Character->GetClass()->GetDefaultObject<ACharacter>();
 	const UCapsuleComponent* DefaultCapsule = Defaults ? Defaults->GetCapsuleComponent() : nullptr;
-	if (DefaultCapsule)
+	if (!DefaultCapsule)
 	{
-		Capsule->SetCapsuleSize(DefaultCapsule->GetUnscaledCapsuleRadius(), DefaultCapsule->GetUnscaledCapsuleHalfHeight(), true);
+		return;
 	}
+	const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+	const float HalfHeight = (Character->bIsCrouched && Movement) ? Movement->GetCrouchedHalfHeight() : DefaultCapsule->GetUnscaledCapsuleHalfHeight();
+	if (!FMath::IsNearlyEqual(Capsule->GetUnscaledCapsuleHalfHeight(), HalfHeight)
+		|| !FMath::IsNearlyEqual(Capsule->GetUnscaledCapsuleRadius(), DefaultCapsule->GetUnscaledCapsuleRadius()))
+	{
+		Capsule->SetCapsuleSize(DefaultCapsule->GetUnscaledCapsuleRadius(), HalfHeight, true);
+	}
+}
+
+void APillboxGunnerSeat::ReconcileCapsules()
+{
+	// The occupant as replicated here (it may arrive before or after the pawn's own limp or crouch)
+	if (ACharacter* Seated = Cast<ACharacter>(GetSeatedPawn()); Seated && WantsShrunk(Seated))
+	{
+		ApplyCapsuleFor(Seated, true);
+	}
+	for (int32 Index = ShrunkPawns.Num() - 1; Index >= 0; --Index)
+	{
+		ACharacter* Character = ShrunkPawns[Index].Get();
+		if (!IsValid(Character))
+		{
+			ShrunkPawns.RemoveAt(Index);
+		}
+		else if (!WantsShrunk(Character))
+		{
+			ApplyCapsuleFor(Character, false);
+		}
+	}
+}
+
+void APillboxGunnerSeat::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// The seat going away on this machine (the turret removed, a client's copy destroyed) gives every body back
+	const TArray<TWeakObjectPtr<ACharacter>> Shrunk = ShrunkPawns;
+	for (const TWeakObjectPtr<ACharacter>& Weak : Shrunk)
+	{
+		if (ACharacter* Character = Weak.Get(); IsValid(Character))
+		{
+			ApplyCapsuleFor(Character, false);
+		}
+	}
+	ShrunkPawns.Reset();
+	Super::EndPlay(EndPlayReason);
 }
 
 bool APillboxGunnerSeat::ServerMoveToExit(APawn* Pawn)
@@ -207,6 +315,7 @@ bool APillboxGunnerSeat::BuildOwnPanelLines(const APlayerController* PC, TArray<
 void APillboxGunnerSeat::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	ReconcileCapsules();
 	if (IsLocalPilot())
 	{
 		UpdateLocalGunner(DeltaSeconds);

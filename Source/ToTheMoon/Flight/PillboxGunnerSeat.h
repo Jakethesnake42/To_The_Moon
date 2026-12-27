@@ -36,12 +36,21 @@ public:
 	APillboxGunnerSeat();
 
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	// ---- IUseInteractable (reached through the turret's cord) ----
 
 	virtual FText GetUsePrompt() const override;
 	virtual FText GetUsePromptFor(const APlayerController* User) const override;
+	/** Use on the seat itself only ever gets its own gunner down: anyone else mans it through the turret's cord. */
 	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
+
+	/** Any side: may User man the gun now? The pilot seat's rules and wording, plus: taken ("Rock-Buster occupied"),
+	 *  out cold, and outside or clipped to a tether (it is manned from the cabin). */
+	bool CanMan(APlayerController* User, FText& OutRefusal) const;
+
+	/** Server, the turret's cord (after the ladder drop): seats User through ServerSit with CanMan's rules. */
+	bool ServerSitFromCord(APlayerController* User, FText& OutRefusal);
 
 	/** Any side: the gunner seat Pawn sits in, or null. */
 	static APillboxGunnerSeat* FindGunnerSeatOccupiedBy(const APawn* Pawn);
@@ -92,4 +101,17 @@ private:
 	void UpdateLocalGunner(float DeltaSeconds);
 
 	bool bTriggerWasDown = false;
+
+	/** Server: true only inside ServerSitFromCord (ServerSit's own CanStartUse check takes the man rules then). */
+	bool bSittingFromCord = false;
+
+	/** Every machine: the pawns whose capsule this seat shrank. Each tick (and at every sit and stand) the size follows
+	 *  the pawn's state as it is here now: shrunk while it is this seat's occupant and not down, otherwise the class's
+	 *  own size (crouched when it is crouched: a limp body lies down). EndPlay gives every one back. */
+	TArray<TWeakObjectPtr<ACharacter>> ShrunkPawns;
+
+	/** Every machine: the size for Character now (see ShrunkPawns). */
+	void ApplyCapsuleFor(ACharacter* Character, bool bShrunk);
+	void ReconcileCapsules();
+	bool WantsShrunk(const APawn* Pawn) const;
 };

@@ -383,8 +383,12 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 			return HitPassenger->GetNetState().Seat.Get();
 		}
 
+		// Pillbox P1: the turret is usable only at its pull cord; its collar, dome and barrels are hull (no prompt, no Use)
+		const APillboxTurret* HitTurret = Cast<APillboxTurret>(HitActor);
+		const bool bTurretShell = HitTurret && Hit.GetComponent() != HitTurret->GetCordUseZone();
+
 		// A crewmate is never a Use target (F6c: a crew pawn is usable only as its owner's own D-ring, below)
-		if (HitActor && HitActor->Implements<UUseInteractable>() && !Cast<APawn>(HitActor))
+		if (HitActor && !bTurretShell && HitActor->Implements<UUseInteractable>() && !Cast<APawn>(HitActor))
 		{
 			return HitActor;
 		}
@@ -870,9 +874,14 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 	}
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseSightTrace), false, ControlledPawn);
 	TTMPaxTraceHelpers::IgnoreAttachedActors(ControlledPawn, Params);
-	// Seated: your own seat never blocks the controls in reach (its use zone is round your head)
-	if (APilotSeat* OwnSeat = APilotSeat::FindSeatOccupiedBy(ControlledPawn); OwnSeat && OwnSeat != Target)
+	// Seated: your own seat never blocks the controls in reach (its use zone is round your head), and is always in
+	// sight itself (getting up: the gunner's eye is inside the pillbox's collar and dome, which would block the trace)
+	if (APilotSeat* OwnSeat = APilotSeat::FindSeatOccupiedBy(ControlledPawn))
 	{
+		if (OwnSeat == Target)
+		{
+			return true;
+		}
 		Params.AddIgnoredActor(OwnSeat);
 	}
 	if (HeldTool)
