@@ -1258,12 +1258,18 @@ for bx in (-0.47, 0.47):
     flat(mat_, boomerang(bx, 0.17, 0.32), 'HullCream', MT)
 mat_.col((2.8, 1.0, 0.02), (0, 0, 0.01))
 
-gs = Asset('SM_Gate_Sign', 'GATE 1 - GOPHER SPACELINES Googie sign on two legs, same on both faces, starburst lamp at the right end. Pivot at floor centre.')
+# Slot 1 stand-in for MI_Palette_Sign (a neutral lit face at 1.5x glow): the import maps the slot by its name
+# (SLOT_MATS 'M_SignFace'). Used where only part of a mesh is a lit face (the gate sign's starburst, the canopy cans).
+MAT_SIGNFACE = MAT.copy(); MAT_SIGNFACE.name = 'M_SignFace'
+next(n for n in MAT_SIGNFACE.node_tree.nodes if n.type == 'MATH').inputs[1].default_value = 1.5
+gs = Asset('SM_Gate_Sign', 'GATE 3 - GOPHER SPACELINES Googie sign on two legs, same on both faces, starburst lamp at the right end (slot 1, M_SignFace = MI_Palette_Sign, so the rays read). Pivot at floor centre.')
+gs.mats = [MAT, MAT_SIGNFACE]
+gs.also = ('GateSign',)     # --only GateSign re-exports just this sign and SM_Field_CanopyCan (Review 8 S1, L3, L1)
 BZ = 2.6
 gs.add(bm_box(2.4, 0.12, 0.8, 0.06, 3), 'ShuttleOrange', (0, 0, BZ))
 for F in (T(0, -0.06, BZ) @ FACE['-Y'], T(0, 0.06, BZ) @ FACE['+Y']):
     badge(gs, 0.3, F @ T(-0.80, 0, 0))
-    text(gs, 'GATE 1', 0.30, 'HullCream', F, 0.25, 0.15)
+    text(gs, 'GATE 3', 0.30, 'HullCream', F, 0.25, 0.15)     # Review 8 S1: the deck is Gate 3 (GATE 1 is the dome's arch)
     text(gs, 'GOPHER SPACELINES', 0.10, 'HullCream', F, 0.25, -0.10)
     if F[1][3] < 0:     # the joke sub-line on the queue (-Y) face only
         text(gs, 'NOW DEPARTING EARTH. EVENTUALLY.', 0.04, 'HullCream', F, 0.25, -0.20)
@@ -1274,9 +1280,9 @@ for pts in ([(-0.62, -0.02), (-0.32, -0.02), (0.08, 0.36), (-0.08, 0.40)],
     gs.add(bm_prism(pts, -0.02, 0.02), 'HullCream', mat=FIN)
 gs.add(bm_cyl(0.02, 0.45, 8), 'ChromeTrim', (0.95, 0, 3.2))
 SB = T(0.95, 0, 3.45) @ R(90, 0, 0)
-gs.add(bm_sphere(0.07, 12, 6), 'Starlight_Glow', mat=SB)
+gs.add(bm_sphere(0.07, 12, 6), 'Starlight_Glow', mat=SB, mat_index=1)     # Review 8 L3: on MI_Palette_Sign, not 6x
 for pts in starburst(0.05, 0.165, 8, 0.03, 0.04, 22.5):      # review fix 2: shorter, tips 2x wider and flat (paddle rays)
-    gs.add(bm_prism(pts, -0.015, 0.015), 'Starlight_Glow', mat=SB)
+    gs.add(bm_prism(pts, -0.015, 0.015), 'Starlight_Glow', mat=SB, mat_index=1)
 for dx in (-1, 1):
     gs.add(bm_cyl(0.05, 2.22, 12), 'ChromeTrim', (dx * 0.9, 0, 1.11))
     gs.add(bm_box(0.35, 0.35, 0.06, 0.02, 2), 'PanelSlate', (dx * 0.9, 0, 0.03))
@@ -6509,4 +6515,24 @@ for _sec in ('HullExterior', 'HazardsEVA'):
         tshot((VX + 0.8, -2.6, 1.45), (VX + 0.8, 0, 1.15), 32)                 # player bands 1-4 on the F6a helmet
         contact_sheet(tiles, 1, '17_EVA_Airlock_Tools.png', '17_EVA_Airlock_Tools_Gray.png')
     scene.render.resolution_x, scene.render.resolution_y = 1600, 900
+if ONLY == 'GateSign':
+    # Review 8 check: both faces of SM_Gate_Sign (GATE 3) and SM_Field_CanopyCan from below, at a far studio
+    _gc = bpy.data.collections.new('PreviewGateSign')
+    scene.collection.children.link(_gc)
+    _g0 = T(0, -1500.0, 0)
+    for nm_, m_ in (('SM_Gate_Sign', _g0), ('SM_Field_CanopyCan', _g0 @ T(3.0, 0, 2.2))):
+        o_ = bpy.data.objects.new(nm_ + '_gs', ASSETS[nm_].obj.data)
+        _gc.objects.link(o_)
+        o_.matrix_world = m_
+    _keep = (scene.render.resolution_x, scene.render.resolution_y)
+    scene.render.resolution_x, scene.render.resolution_y = 800, 600
+    _tl = []
+    for loc_, tg_, ln_ in (((0.3, -6.0, 2.4), (0.3, 0, 2.7), 35),          # the queue face (-Y): GATE 3 and the joke line
+                           ((0.3, 6.0, 2.4), (0.3, 0, 2.7), 35),           # the other face (+Y): GATE 3
+                           ((2.2, -3.0, 3.6), (0.95, 0, 3.45), 30),        # the starburst close (slot 1, 1.5x)
+                           ((3.6, -1.2, 0.6), (3.0, 0, 2.2), 30)):         # the canopy can from below: rim and lens
+        _tl.append(f'_gs{len(_tl):02d}.png')
+        shot(_tl[-1], tuple(_g0 @ Vector(loc_)), tuple(_g0 @ Vector(tg_)), ln_)
+    contact_sheet(_tl, 2, '66_GateSign_Gate3.png', '66_GateSign_Gate3_Gray.png')
+    scene.render.resolution_x, scene.render.resolution_y = _keep
 print('ASSETS', len(ASSETS))

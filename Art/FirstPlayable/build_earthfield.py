@@ -23,7 +23,7 @@ E2_BUDGET = {'SM_Field_GateDeck': 3000, 'SM_Field_Terminal': 4000, 'SM_Field_Pyl
              'SM_Field_Apron': 300, 'SM_Field_TaxiLine': 60, 'SM_Field_StopBar': 400, 'SM_Field_StopBar_Clear': 400,
              'SM_Field_StopBar_SignLamps': 60, 'SM_Field_EdgePost': 40, 'SM_Field_EdgePost_Down': 40,
              'SM_ShipExt_GearNose': 350, 'SM_ShipExt_GearMain': 400, 'SM_ShipExt_GearWheel': 120,
-             'SM_ShipExt_GearWheel_Whitewall': 170}
+             'SM_ShipExt_GearWheel_Whitewall': 170, 'SM_Field_CanopyCan': 48}
 FLAT = 1                            # smooth_angle: every facet flat-shaded (trees, hills)
 
 
@@ -72,6 +72,31 @@ CN_Z0, CN_Z1, CN_X0, CN_X1 = 4.6, 5.4, -14.6, -0.6     # canopy underside: Z 4.6
 
 def _cn_under(x):
     return CN_Z0 + (CN_Z1 - CN_Z0) * (x - CN_X0) / (CN_X1 - CN_X0)
+
+
+def _canopy_can():
+    """Review 8 L1: the canopy downlight, a Googie saucer can in the soffit. A Chrome Trim rim, a frustum from r 22 at the
+    soffit to r 18 at 4 cm down (16 segments, open at the top: it sits against the soffit), and a flat Starlight_Glow
+    lens r 18 on slot 1 (M_SignFace = MI_Palette_Sign in Unreal: a neutral lit face, not a signal colour)."""
+    a = _e2('SM_Field_CanopyCan', 'Earth launch, Gate 3 canopy downlight (EarthLaunch_DomeTerminal_Brief Review 8 L1): a '
+            'Googie saucer can, Chrome Trim rim r 22 at the top tapering to r 18 at 4 cm down, 16 segments, open at the top '
+            '(it sits flush on the canopy soffit), and a flat Starlight_Glow lens r 18 on slot 1 (MI_Palette_Sign). Pivot = '
+            'the centre of the top (mounting) face, +Z up into the soffit. Socket Light: the lens centre, 5 mm below it, '
+            '+X straight down (a Spot Light attached there points down). The soffit rises 3.3 deg toward the ship: pitch '
+            'the can to match or leave it level (a 3 deg tilt does not show). No collision.', nocol=True)
+    a.mats = [MAT, MAT_SIGNFACE]
+    a.also = ('GateSign',)
+    n, r0, r1, d = 16, 0.22, 0.18, 0.04
+    bm = bmesh.new()
+    top = [bm.verts.new((r0 * math.cos(2 * math.pi * k / n), r0 * math.sin(2 * math.pi * k / n), 0.0)) for k in range(n)]
+    bot = [bm.verts.new((r1 * math.cos(2 * math.pi * k / n), r1 * math.sin(2 * math.pi * k / n), -d)) for k in range(n)]
+    for k in range(n):                               # (b_k, b_k+1, t_k+1, t_k): normals out and down
+        bm.faces.new([bot[k], bot[(k + 1) % n], top[(k + 1) % n], top[k]])
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    a.add(bm, 'ChromeTrim', mat=Matrix.Identity(4), smooth_angle=30)
+    lens = bm_disc(r1 - 0.001, n)                    # facing +Z; turned to face down, 0.5 mm inside the rim's bottom
+    a.add(lens, 'Starlight_Glow', mat=T(0, 0, -d + 0.0005) @ R(180, 0, 0), mat_index=1)
+    a.socket('Light', mat=T(0, 0, -d - 0.005) @ R(0, 90, 0))
 
 
 def _deck():
@@ -584,6 +609,7 @@ def earthfield_meshes():
     keep = SECTION
     SECTION = 'EarthField'
     _deck()
+    _canopy_can()
     _terminal()
     _pylon()
     _tower()

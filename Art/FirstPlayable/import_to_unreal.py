@@ -6,6 +6,7 @@ Safe to re-run: assets are replaced in place.
 
 Import one set only (leaves every other mesh, the palette textures and M_Toon_Master as they are):
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerBoarding
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set GateSign   (Review 8: SM_Gate_Sign GATE 3 + starburst on MI_Palette_Sign, SM_Field_CanopyCan)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerMoods
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set FlightDeck
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DamageZones
@@ -394,11 +395,14 @@ SETS = {
                  'SM_Oversize_Canoe', 'SM_Oversize_Canoe_Damaged', 'SM_Decal_OversizeTag'],
     # Earth launch E2 (EarthLaunch_DomeTerminal_Brief Part A, build_earthfield.py): Gibby Field. New palette cells 27-30
     # (Tarmac, Fir, Canopy, 31 Grass), so this set re-imports the palette textures (PALETTE below). All new packages
+    # Review 8 (EarthLaunch_DomeTerminal_Brief): the deck sign now reads GATE 3 and its starburst is slot 1 (M_SignFace ->
+    # MI_Palette_Sign); the new canopy downlight can (slot 1 = its lens, MI_Palette_Sign). build: --only GateSign
+    'GateSign': ['SM_Gate_Sign', 'SM_Field_CanopyCan'],
     'EarthField': ['SM_Field_GateDeck', 'SM_Field_Terminal', 'SM_Field_Pylon', 'SM_Field_Tower', 'SM_Field_FuelTruck',
                    'SM_Tree_Fir', 'SM_Tree_Lollipop', 'SM_Field_Hill_01', 'SM_Field_Hill_02', 'SM_Field_Hill_03',
                    'SM_Field_Hill_04', 'SM_Field_Runway', 'SM_Field_Taxiway', 'SM_Field_Taxiway_Corner', 'SM_Field_Apron',
                    'SM_Field_TaxiLine', 'SM_Field_StopBar', 'SM_Field_StopBar_Clear', 'SM_Field_StopBar_SignLamps',
-                   'SM_Field_EdgePost', 'SM_Field_EdgePost_Down',
+                   'SM_Field_EdgePost', 'SM_Field_EdgePost_Down', 'SM_Field_CanopyCan',
                    # Review 1 M3: the landing gear (no collision; physics-netcode owns the wheels)
                    'SM_ShipExt_GearNose', 'SM_ShipExt_GearMain', 'SM_ShipExt_GearWheel', 'SM_ShipExt_GearWheel_Whitewall'],
     # Earth launch E5 (EarthLaunch_DomeTerminal_Brief, build_earthsky.py): the cloud puffs, the punch shell, the Origin
@@ -1108,7 +1112,9 @@ SLOT_MATS = {'PlayerColour': _load_or(f'{MAT_DIR}/{SUIT_DEFAULT[0]}', None, 'Pla
              'UniformBand': _load_or(f'{MAT_DIR}/MI_SuitTrim_CabinTeal', None, 'UniformBand'),
              'UniformPiping': _load_or(f'{MAT_DIR}/MI_SuitTrim_Ink', None, 'UniformPiping'),
              # S3: the Dispatch card face (Art/UI/Dispatch/make_dispatch_card_material.py, run first by import_dispatch.py)
-             'M_DispatchCard': _load_or(f'{MAT_DIR}/M_DispatchCard', None, 'the Dispatch card face')}
+             'M_DispatchCard': _load_or(f'{MAT_DIR}/M_DispatchCard', None, 'the Dispatch card face'),
+             # Review 8: a lit-face slot on a mesh that is otherwise palette (the gate sign's starburst, the canopy can lens)
+             'M_SignFace': mi_sign}
 
 # ---------------------------------------------------------------- meshes (legacy FBX path: honours UCX and our options)
 unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 0')
