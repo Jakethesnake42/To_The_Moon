@@ -126,6 +126,10 @@ namespace TTMCrewBodyLocal
 	const FName TTMCrewBodyNeckBones[] = { TEXT("neck_01"), TEXT("neck_02"), TEXT("head") };
 	const FName TTMCrewBodySpineBones[] = { TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05") };
 	const FName TTMCrewBodyFloatArmBones[] = { TEXT("upperarm_l"), TEXT("upperarm_r") };
+	/** The loose tips that slide on the body's own hips, thighs and shoulders lying still (RagdollSettleTipLinearDamping). */
+	const FName TTMCrewBodySettleTipBones[] = { TEXT("hand_l"), TEXT("hand_r"), TEXT("lowerarm_l"), TEXT("lowerarm_r"), TEXT("head") };
+	/** A settle tip whose bounds come this close (cm) to a body that is not its own limb is resting on the body. */
+	constexpr float TTMCrewBodySettleTipTouchCm = 1.0f;
 	/** Kneeling, these joints are driven toward the reference pose (the legs unfold, the hips drop). */
 	const FName TTMCrewBodyKneelLegBones[] = { TEXT("thigh_l"), TEXT("thigh_r"), TEXT("calf_l"), TEXT("calf_r") };
 
@@ -1897,8 +1901,14 @@ float UToTheMoonCharacterMovementComponent::GetCrewRagdollBoneDamping() const
 
 void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollSettle(float Alpha)
 {
+	using namespace TTMCrewBodyLocal;
 	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
-	if (!Mesh || Alpha == CrewSettleApplied)
+	if (!Mesh)
+	{
+		return;
+	}
+	const bool bAlphaChanged = Alpha != CrewSettleApplied;
+	if (!bAlphaChanged && Alpha <= 0.0f)
 	{
 		return;
 	}
@@ -1906,14 +1916,54 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollSettle(float Alpha)
 	const float BoneDamping = GetCrewRagdollBoneDamping();
 	for (FBodyInstance* Body : Mesh->Bodies)
 	{
-		if (!Body || !Body->IsValidBodyInstance())
+		if (!Body || !Body->IsValidBodyInstance() || !Body->BodySetup.IsValid())
 		{
 			continue;
 		}
-		const float AssetLinear = TTMCrewBodyLocal::TTMCrewBodyAssetLinearDamping(*Body, 0.0f);
-		Body->LinearDamping = FMath::Lerp(AssetLinear, FMath::Max(AssetLinear, RagdollSettleLinearDamping), Alpha);
-		Body->AngularDamping = FMath::Lerp(BoneDamping, FMath::Max(BoneDamping, RagdollSettleAngularDamping), Alpha);
-		Body->UpdateDampingProperties();
+		const FName Bone = Body->BodySetup->BoneName;
+		// A tip (hand, forearm, head) resting on the body's own hips, thighs or shoulders slides down them at about
+		// g sin(slope) / damping, which angular damping cannot stop: while it touches a body that is not its own limb
+		// (not its parent, grandparent or child) it gets RagdollSettleTipLinearDamping. Only then: a tip still hanging
+		// in the air with it would fall in slow motion (V5 fix 1, all tips: a blackout hand fell at 40 cm/s for 0.8 s).
+		const bool bTip = Alpha > 0.0f && RagdollSettleTipLinearDamping > RagdollSettleLinearDamping && TTMCrewBodyBoneIn(Bone, TTMCrewBodySettleTipBones);
+		if (!bAlphaChanged && !bTip)
+		{
+			continue;
+		}
+		bool bTipResting = false;
+		if (bTip)
+		{
+			const FName Parent = Mesh->GetParentBone(Bone);
+			const FName GrandParent = Parent.IsNone() ? NAME_None : Mesh->GetParentBone(Parent);
+			const FBox TipBox = Body->GetBodyBounds().ExpandBy(TTMCrewBodySettleTipTouchCm);
+			for (FBodyInstance* Other : Mesh->Bodies)
+			{
+				if (!Other || Other == Body || !Other->IsValidBodyInstance() || !Other->BodySetup.IsValid())
+				{
+					continue;
+				}
+				const FName OtherBone = Other->BodySetup->BoneName;
+				if (OtherBone == Parent || OtherBone == GrandParent || Mesh->GetParentBone(OtherBone) == Bone)
+				{
+					continue;
+				}
+				if (TipBox.Intersect(Other->GetBodyBounds()))
+				{
+					bTipResting = true;
+					break;
+				}
+			}
+		}
+		const float AssetLinear = TTMCrewBodyAssetLinearDamping(*Body, 0.0f);
+		const float SettleLinear = bTipResting ? RagdollSettleTipLinearDamping : RagdollSettleLinearDamping;
+		const float NewLinear = FMath::Lerp(AssetLinear, FMath::Max(AssetLinear, SettleLinear), Alpha);
+		const float NewAngular = FMath::Lerp(BoneDamping, FMath::Max(BoneDamping, RagdollSettleAngularDamping), Alpha);
+		if (bAlphaChanged || Body->LinearDamping != NewLinear || Body->AngularDamping != NewAngular)
+		{
+			Body->LinearDamping = NewLinear;
+			Body->AngularDamping = NewAngular;
+			Body->UpdateDampingProperties();
+		}
 	}
 }
 

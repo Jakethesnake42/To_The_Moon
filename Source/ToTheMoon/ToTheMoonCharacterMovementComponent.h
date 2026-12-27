@@ -555,6 +555,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
 	float RagdollSettleAngularDamping = 15.f;
 
+	/** The settle's linear damping for a loose tip (hand, forearm, head) while it rests on the body's own hips, thighs or
+	 *  shoulders. Lying still, such a tip slides down that slick slope at about g sin(slope) / damping (40-60 cm/s at 4),
+	 *  which angular damping cannot stop; this caps it. A tip touching only its own limb keeps RagdollSettleLinearDamping,
+	 *  so a hand still hanging in the air does not fall in slow motion. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Ragdoll", meta=(ClampMin="0"))
+	float RagdollSettleTipLinearDamping = 16.f;
+
 	/** Never face down or kneeling (both bury the halo): for RagdollRightingSeconds after falling inside, while the body's
 	 *  front points below RagdollRightingBelowZ (world Z of the face direction, -1 face down) the torso is rolled about its
 	 *  long axis toward its side at this angular acceleration (rad/s^2); 0 turns that off. The body does not sleep while

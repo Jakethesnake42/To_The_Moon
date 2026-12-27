@@ -517,8 +517,30 @@ namespace CrewBodyTestLocal
 				// The settle's trace (CREWTEST settle trace): the fastest bone, the pelvis height and its gap to the capsule
 				SettleTraceAt = Now;
 				const FVector Pelvis = C->GetMesh()->GetSocketLocation(TEXT("pelvis"));
-				UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST settle trace %.2f fastest %s %.0f cm/s pelvis z %.0f gap2d %.0f"), Now - StepAt,
-					*Bone.ToString(), Fastest, Pelvis.Z, FVector::Dist2D(Pelvis, C->GetActorLocation()));
+				// What the fastest bone is doing: its height over the floor, its vertical speed (sinking or sliding), its angular
+				// damping (the settle stage: 6 base, 15 full) and the body's own bones its bounds touch (resting on itself)
+				const FBodyInstance* FastBody = Bone.IsNone() ? nullptr : C->GetMesh()->GetBodyInstance(Bone);
+				const UCapsuleComponent* TraceCapsule = C->GetCapsuleComponent();
+				float FastUp = -1.0f, FastVZ = 0.0f, FastDamp = -1.0f;
+				FString OnSelf;
+				if (FastBody && TraceCapsule)
+				{
+					FastUp = static_cast<float>(FastBody->GetUnrealWorldTransform().GetLocation().Z
+						- (TraceCapsule->GetComponentLocation().Z - TraceCapsule->GetScaledCapsuleHalfHeight()));
+					FastVZ = static_cast<float>(FastBody->GetUnrealWorldVelocity().Z);
+					FastDamp = FastBody->AngularDamping;
+					const FBox FastBox = FastBody->GetBodyBounds().ExpandBy(2.0);
+					for (const FBodyInstance* Other : C->GetMesh()->Bodies)
+					{
+						if (Other && Other != FastBody && Other->IsValidBodyInstance() && Other->BodySetup.IsValid() && FastBox.Intersect(Other->GetBodyBounds()))
+						{
+							OnSelf += OnSelf.IsEmpty() ? Other->BodySetup->BoneName.ToString() : (TEXT(" ") + Other->BodySetup->BoneName.ToString());
+						}
+					}
+				}
+				UE_LOG(LogCargoPhysics, Display, TEXT("CREWTEST settle trace %.2f fastest %s %.0f cm/s pelvis z %.0f gap2d %.0f | %s %.0f cm up, vz %.0f, ang damping %.1f, touches own %s"),
+					Now - StepAt, *Bone.ToString(), Fastest, Pelvis.Z, FVector::Dist2D(Pelvis, C->GetActorLocation()), *Bone.ToString(), FastUp, FastVZ,
+					FastDamp, OnSelf.IsEmpty() ? TEXT("-") : *OnSelf);
 				SettleContacts(C, Now - StepAt);
 			}
 			SettleFastest = FMath::Max(SettleFastest, Fastest);
