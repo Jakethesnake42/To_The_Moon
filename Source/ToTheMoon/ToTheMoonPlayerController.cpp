@@ -3530,11 +3530,11 @@ void AToTheMoonPlayerController::PillboxMeasure(const FString& OnOff)
 #endif
 }
 
-void AToTheMoonPlayerController::ServerPillboxAim_Implementation(uint16 YawQ, uint16 PitchQ)
+void AToTheMoonPlayerController::ServerPillboxAim_Implementation(uint16 YawQ, uint16 PitchQ, uint16 StampMs)
 {
 	if (APillboxTurret* Turret = APillboxTurret::Get(this))
 	{
-		Turret->ServerReceiveAim(this, YawQ, PitchQ);
+		Turret->ServerReceiveAim(this, YawQ, PitchQ, StampMs);
 	}
 }
 

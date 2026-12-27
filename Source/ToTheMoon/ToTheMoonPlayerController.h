@@ -779,9 +779,10 @@ public:
 	UFUNCTION(Exec)
 	void PillboxMeasure(const FString& OnOff);
 
-	/** Pillbox P1: the seated gunner's aim (the turret frame, two uint16), 20 Hz, unreliable. Ships in Shipping. */
+	/** Pillbox P1: the seated gunner's aim (the turret frame, two uint16) and its send time on the gunner's clock (ms,
+	 *  wrapping), 20 Hz while it moves and 4 Hz at rest, unreliable (APillboxTurret::SetLocalAim). Ships in Shipping. */
 	UFUNCTION(Server, Unreliable)
-	void ServerPillboxAim(uint16 YawQ, uint16 PitchQ);
+	void ServerPillboxAim(uint16 YawQ, uint16 PitchQ, uint16 StampMs);
 
 	/** EVA debug (F6a, EVA/EvaDebug.h): EvaSuit [on|off], EvaCycle [open|close] [force], EvaOut, EvaIn, EvaTether <m>,
 	 *  EvaLock [on|off], EvaShake [cm/s], EvaUnclip, EvaStatus [server]. Run on the server except EvaStatus. */

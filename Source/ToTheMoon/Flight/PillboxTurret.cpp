@@ -25,6 +25,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Sound/SoundBase.h"
+#include "HAL/IConsoleManager.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY(LogPillbox);
@@ -59,6 +60,27 @@ namespace TTMPillboxLocal
 	/** The heat needle's angle at heat 0 (deg about the dial's Z: 210 - 240 x heat). P1 has no heat. */
 	constexpr float PillboxNeedleColdDeg = 210.0f;
 
+	/** Watchers keep this much of the aim's history (s of the gunner's clock), and a late joiner's first aim within this
+	 *  long of the turret's BeginPlay snaps the look (s). */
+	constexpr double PillboxAimHistorySeconds = 3.0;
+	constexpr double PillboxAimJoinSnapSeconds = 3.0;
+	/** Extrapolation uses the last two samples only when they were sent this close together (s): a rest resend after a
+	 *  pause is not a velocity. */
+	constexpr double PillboxAimVelocityGapSeconds = 0.2;
+
+	/** Real time on this machine (s): the aim's stamps and arrivals (never paused or dilated). */
+	double PillboxRealNow(const UWorld* World)
+	{
+		return World ? World->GetRealTimeSeconds() : FPlatformTime::Seconds();
+	}
+
+#if !UE_BUILD_SHIPPING
+	/** Test (ttm.PillboxTest aim): the gunner drops its next N aim sends, as lost packets. */
+	int32 GPillboxTestDropAimSends = 0;
+	FAutoConsoleVariableRef CVarPillboxTestDropAimSends(TEXT("ttm.Pillbox.TestDropAimSends"), GPillboxTestDropAimSends,
+		TEXT("Test: the local gunner drops its next N pillbox aim sends (as lost packets)."));
+#endif
+
 	/** The level's parts the fitted pillbox replaces. */
 	const TCHAR* const PillboxCapMeshName = TEXT("SM_ShipExt_PillboxCap");
 	const TCHAR* const PillboxHatchMeshName = TEXT("SM_Cabin_CeilingHatch");
@@ -89,7 +111,19 @@ namespace TTMPillboxLocal
 		return !Name.IsEmpty() ? Name : (Pawn ? Pawn->GetName() : FString(TEXT("nobody")));
 	}
 
-	/** PillboxMeasure (local): one crosser's numbers. */
+	/** PillboxMeasure (local): one crosser's numbers.
+	 *  M1  InRange: seconds within 450 / 300 / 150 m (true distance from GunnerEye) while it closes (receding time is not
+	 *      shooting time).
+	 *  M2  AngleErr: the drawn rock's direction from GunnerEye against its true direction from GunnerEye (the true nav
+	 *      position at its true distance), at 450 / 150 / 50 m. FrameErr: the same two seen from the ship's pivot (the
+	 *      compression's origin): 0 if the frames agree, so AngleErr is all eye parallax. ParallaxPred: the parallax the
+	 *      pivot-eye offset predicts there (|offset across the ray| x (1 / drawn - 1 / true distance)).
+	 *  M3  Px / PxTrue: the drawn and the true radius on a 1080-row screen at the local camera's FOV.
+	 *  M4  Top: the drawn direction's angular speed from GunnerEye over windows of at least PillboxMeasureRateWindowS (one
+	 *      frame's step is noise), by true distance band: 150-450 m, 50-150 m, under 50 m (the pass itself, not a shot
+	 *      anyone tracks). Over120S: seconds faster than the bubble's 120 deg/s inside 50-450 m.
+	 *  M5  bBlind: ever below the gun's floor (-5, the aft collar +14) within 450 m while it closes (the spec's wording);
+	 *      ShootableS: seconds above the floor within 450 m while it closes; under 0.5 s counts as unshootable. */
 	struct FPillboxMeasureRock
 	{
 		int32 Index = INDEX_NONE;
@@ -97,14 +131,29 @@ namespace TTMPillboxLocal
 		double FirstSeen = 0.0;
 		double ContactAt = -1.0;
 		double LastSeen = 0.0;
-		float InRange[3] = { 0.0f, 0.0f, 0.0f };		// 450 / 300 / 150 m
+		float InRange[3] = { 0.0f, 0.0f, 0.0f };		// 450 / 300 / 150 m, closing
 		float AngleErr[3] = { -1.0f, -1.0f, -1.0f };	// at 450 / 150 / 50 m
+		float FrameErr[3] = { -1.0f, -1.0f, -1.0f };
+		float ParallaxPred[3] = { -1.0f, -1.0f, -1.0f };
+		float DrawnDistM[3] = { -1.0f, -1.0f, -1.0f };
 		float Px[3] = { -1.0f, -1.0f, -1.0f };			// at 450 / 300 / 150 m (drawn)
 		float PxTrue[3] = { -1.0f, -1.0f, -1.0f };
-		float TopDegS = 0.0f;
-		FVector LastDir = FVector::ZeroVector;
+		float TopFar = 0.0f;		// 150-450 m
+		float TopMid = 0.0f;		// 50-150 m
+		float TopNear = 0.0f;		// under 50 m
+		float Over120S = 0.0f;
+		float ShootableS = 0.0f;
+		float MinTrueDistM = UE_BIG_NUMBER;
+		/** The drawn direction a moment ago (for the windowed rate). */
+		double RateFromTime = -1.0;
+		FVector RateFromDir = FVector::ZeroVector;
 		bool bBlind = false;
 	};
+
+	/** M4's window (s): the angle the drawn direction turned over at least this long, divided by the time. */
+	constexpr double PillboxMeasureRateWindowS = 0.1;
+	/** M5: a crosser shootable for less than this inside 450 m before it passes is unshootable (s). */
+	constexpr float PillboxMeasureShootableMinS = 0.5f;
 
 	struct FPillboxMeasureState
 	{
@@ -114,6 +163,8 @@ namespace TTMPillboxLocal
 		int32 Done = 0;
 		int32 DoneBlind = 0;
 		int32 DoneHit = 0;
+		int32 DoneUnshootable = 0;
+		int32 DoneOver120 = 0;
 	};
 
 	FPillboxMeasureState& PillboxMeasure()
@@ -135,15 +186,22 @@ namespace TTMPillboxLocal
 		FPillboxMeasureState& M = PillboxMeasure();
 		const float WakeToContact = (Rock.ContactAt >= 0.0 && M.WakeTime >= 0.0) ? static_cast<float>(Rock.ContactAt - M.WakeTime) : -1.0f;
 		const TCHAR* SizeText = Rock.Size == EAsteroidRockSize::Small ? TEXT("S") : (Rock.Size == EAsteroidRockSize::Medium ? TEXT("M") : TEXT("L"));
-		UE_LOG(LogPillbox, Log, TEXT("[Pillbox] MROCK rock=%d size=%s hit=%d wake_to_contact=%s in450=%.2f in300=%.2f in150=%.2f err450=%s err150=%s err50=%s px450=%s px300=%s px150=%s truepx450=%s truepx300=%s truepx150=%s top_degs=%.1f blind=%d"),
+		const bool bUnshootable = Rock.ShootableS < PillboxMeasureShootableMinS;
+		UE_LOG(LogPillbox, Log, TEXT("[Pillbox] MROCK rock=%d size=%s hit=%d wake_to_contact=%s in450=%.2f in300=%.2f in150=%.2f err450=%s err150=%s err50=%s frame450=%s frame150=%s frame50=%s pred450=%s pred150=%s pred50=%s drawn450=%s drawn150=%s drawn50=%s px450=%s px300=%s px150=%s truepx450=%s truepx300=%s truepx150=%s top_far=%.1f top_mid=%.1f top_near=%.1f over120=%.2f min_dist=%.1f shootable=%.2f unshoot=%d blind=%d"),
 			Rock.Index, SizeText, Rock.ContactAt >= 0.0 ? 1 : 0, *PillboxMeasureNum(WakeToContact), Rock.InRange[0], Rock.InRange[1], Rock.InRange[2],
 			*PillboxMeasureNum(Rock.AngleErr[0]), *PillboxMeasureNum(Rock.AngleErr[1]), *PillboxMeasureNum(Rock.AngleErr[2]),
+			*PillboxMeasureNum(Rock.FrameErr[0]), *PillboxMeasureNum(Rock.FrameErr[1]), *PillboxMeasureNum(Rock.FrameErr[2]),
+			*PillboxMeasureNum(Rock.ParallaxPred[0]), *PillboxMeasureNum(Rock.ParallaxPred[1]), *PillboxMeasureNum(Rock.ParallaxPred[2]),
+			*PillboxMeasureNum(Rock.DrawnDistM[0]), *PillboxMeasureNum(Rock.DrawnDistM[1]), *PillboxMeasureNum(Rock.DrawnDistM[2]),
 			*PillboxMeasureNum(Rock.Px[0]), *PillboxMeasureNum(Rock.Px[1]), *PillboxMeasureNum(Rock.Px[2]),
 			*PillboxMeasureNum(Rock.PxTrue[0]), *PillboxMeasureNum(Rock.PxTrue[1]), *PillboxMeasureNum(Rock.PxTrue[2]),
-			Rock.TopDegS, Rock.bBlind ? 1 : 0);
+			Rock.TopFar, Rock.TopMid, Rock.TopNear, Rock.Over120S, Rock.MinTrueDistM < UE_BIG_NUMBER ? Rock.MinTrueDistM : -1.0f, Rock.ShootableS,
+			bUnshootable ? 1 : 0, Rock.bBlind ? 1 : 0);
 		++M.Done;
 		M.DoneBlind += Rock.bBlind ? 1 : 0;
 		M.DoneHit += Rock.ContactAt >= 0.0 ? 1 : 0;
+		M.DoneUnshootable += bUnshootable ? 1 : 0;
+		M.DoneOver120 += Rock.Over120S > 0.0f ? 1 : 0;
 	}
 
 	void PillboxMeasureFlush(const TCHAR* Why)
@@ -156,10 +214,10 @@ namespace TTMPillboxLocal
 		M.Rocks.Reset();
 		if (M.Done > 0)
 		{
-			UE_LOG(LogPillbox, Log, TEXT("[Pillbox] MFIELD crossers=%d hit=%d blind=%d blind_share=%.2f (%s)"), M.Done, M.DoneHit, M.DoneBlind,
-				static_cast<float>(M.DoneBlind) / static_cast<float>(M.Done), Why);
+			UE_LOG(LogPillbox, Log, TEXT("[Pillbox] MFIELD crossers=%d hit=%d blind=%d blind_share=%.2f unshootable=%d over120=%d (%s)"), M.Done, M.DoneHit, M.DoneBlind,
+				static_cast<float>(M.DoneBlind) / static_cast<float>(M.Done), M.DoneUnshootable, M.DoneOver120, Why);
 		}
-		M.Done = M.DoneBlind = M.DoneHit = 0;
+		M.Done = M.DoneBlind = M.DoneHit = M.DoneUnshootable = M.DoneOver120 = 0;
 		M.WakeTime = -1.0;
 	}
 }
@@ -214,6 +272,11 @@ APillboxTurret::APillboxTurret()
 	};
 	CollarMesh = MakeMesh(TEXT("CollarMesh"), Root);
 	BubbleMesh = MakeMesh(TEXT("BubbleMesh"), CollarMesh);
+	// The dome's collision on a copy that never turns (the bubble's own hull is round, so turning moves nothing, but a
+	// turning component is a moving base: a pawn standing on the crown would be carried round with the aim)
+	BubbleCollision = MakeMesh(TEXT("BubbleCollision"), CollarMesh);
+	BubbleCollision->SetVisibility(false);
+	BubbleCollision->SetCastShadow(false);
 	BarrelLeft = MakeMesh(TEXT("BarrelLeft"), BubbleMesh);
 	BarrelRight = MakeMesh(TEXT("BarrelRight"), BubbleMesh);
 	NeedleMesh = MakeMesh(TEXT("NeedleMesh"), BubbleMesh);
@@ -282,6 +345,7 @@ void APillboxTurret::OnConstruction(const FTransform& Transform)
 void APillboxTurret::BeginPlay()
 {
 	Super::BeginPlay();
+	BeginPlayRealS = TTMPillboxLocal::PillboxRealNow(GetWorld());
 	ApplyMeshes();
 	ApplyFitted(false, false);
 
@@ -354,6 +418,7 @@ void APillboxTurret::ApplyMeshes()
 
 	Put(CollarMesh, CollarMeshAsset);
 	Put(BubbleMesh, BubbleMeshAsset);
+	Put(BubbleCollision, BubbleMeshAsset);
 	Put(BarrelLeft, BarrelMeshAsset);
 	Put(BarrelRight, BarrelMeshAsset);
 	Put(NeedleMesh, NeedleMeshAsset);
@@ -369,6 +434,7 @@ void APillboxTurret::ApplyMeshes()
 	}
 
 	On(BubbleMesh, CollarMesh, PillboxSocketBubble, PillboxBubbleFallback);
+	On(BubbleCollision, CollarMesh, PillboxSocketBubble, PillboxBubbleFallback);
 	On(LadderMesh, CollarMesh, PillboxSocketLadderTop, PillboxLadderTopFallback);
 	On(BarrelLeft, BubbleMesh, PillboxSocketBarrelL, FVector(0.0f, -86.0f, 34.0f));
 	On(BarrelRight, BubbleMesh, PillboxSocketBarrelR, FVector(0.0f, 86.0f, 34.0f));
@@ -435,8 +501,166 @@ void APillboxTurret::GetAimDeg(float& OutYawDeg, float& OutPitchDeg) const
 		OutPitchDeg = LocalPitchDeg;
 		return;
 	}
+	OutYawDeg = PlaybackYawDeg;
+	OutPitchDeg = PlaybackPitchDeg;
+}
+
+void APillboxTurret::GetLatestAimDeg(float& OutYawDeg, float& OutPitchDeg) const
+{
 	OutYawDeg = Aim.GetYawDeg();
 	OutPitchDeg = Aim.GetPitchDeg();
+}
+
+void APillboxTurret::DebugTakeAim(float YawDeg, float PitchDeg)
+{
+#if !UE_BUILD_SHIPPING
+	if (!HasAuthority())
+	{
+		return;
+	}
+	const double Now = TTMPillboxLocal::PillboxRealNow(GetWorld());
+	Aim.YawQ = FPillboxAimNet::QuantizeYaw(YawDeg);
+	Aim.PitchQ = FPillboxAimNet::QuantizePitch(PitchDeg);
+	Aim.StampMs = static_cast<uint16>(static_cast<int64>(Now * 1000.0) & 0xFFFF);
+	Aim.bFromGunner = true;
+	bServerAimStampValid = true;
+	ServerAimStampMs = Aim.StampMs;
+	PushAimSample(Aim);
+#endif
+}
+
+void APillboxTurret::PushAimSample(const FPillboxAimNet& Sample)
+{
+	using namespace TTMPillboxLocal;
+
+	const double Now = PillboxRealNow(GetWorld());
+	if (!bAimEpochSeen || Sample.Epoch != AimEpochSeen)
+	{
+		// A new manning (or the first aim this machine sees): never blend with the last gunner's aims
+		if (!bAimEpochSeen && !HasAuthority() && Now - BeginPlayRealS < PillboxAimJoinSnapSeconds)
+		{
+			bSnapLookPending = true;	// a late joiner: the bubble is where the gunner looks, not swinging there
+		}
+		bAimEpochSeen = true;
+		AimEpochSeen = Sample.Epoch;
+		AimSamples.Reset();
+		bAimStampSeen = false;
+	}
+	FAimSample Entry;
+	Entry.ArrivedS = Now;
+	Entry.PitchDeg = Sample.GetPitchDeg();
+	const float Yaw = Sample.GetYawDeg();
+	if (!Sample.bFromGunner)
+	{
+		// The server's start aim at the man: held until the gunner's own first send
+		AimSamples.Reset();
+		bAimStampSeen = false;
+		Entry.YawDeg = Yaw;
+		AimSamples.Add(Entry);
+		return;
+	}
+	if (!bAimStampSeen)
+	{
+		AimSamples.Reset();
+		bAimStampSeen = true;
+		LastAimStampMs = Sample.StampMs;
+		Entry.SentS = 0.0;
+		Entry.YawDeg = Yaw;
+	}
+	else
+	{
+		const int16 StepMs = static_cast<int16>(static_cast<uint16>(Sample.StampMs - LastAimStampMs));
+		if (StepMs <= 0 || AimSamples.Num() == 0)
+		{
+			return;	// older than the newest (out of order) or the same one again
+		}
+		LastAimStampMs = Sample.StampMs;
+		const FAimSample& Last = AimSamples.Last();
+		Entry.SentS = Last.SentS + StepMs / 1000.0;
+		// Unwrapped: the short way round from the last sample, so 359 -> 1 is +2, never -358
+		Entry.YawDeg = Last.YawDeg + FMath::FindDeltaAngleDegrees(Last.YawDeg, Yaw);
+	}
+	AimSamples.Add(Entry);
+	// Keep the history (at least two samples)
+	int32 Drop = 0;
+	while (AimSamples.Num() - Drop > 2 && AimSamples[Drop].SentS < Entry.SentS - PillboxAimHistorySeconds)
+	{
+		++Drop;
+	}
+	if (Drop > 0)
+	{
+		AimSamples.RemoveAt(0, Drop, EAllowShrinking::No);
+	}
+	// The unwrapped yaw stays small (whole turns taken off every sample together)
+	if (FMath::Abs(Entry.YawDeg) > 3600.0f)
+	{
+		const float Turns = 360.0f * FMath::RoundToFloat(Entry.YawDeg / 360.0f);
+		for (FAimSample& Each : AimSamples)
+		{
+			Each.YawDeg -= Turns;
+		}
+	}
+}
+
+void APillboxTurret::UpdateAimPlayback()
+{
+	using namespace TTMPillboxLocal;
+
+	if (AimSamples.Num() == 0)
+	{
+		PlaybackYawDeg = Aim.GetYawDeg();
+		PlaybackPitchDeg = Aim.GetPitchDeg();
+		return;
+	}
+	const FAimSample& Last = AimSamples.Last();
+	float Yaw = Last.YawDeg;
+	float Pitch = Last.PitchDeg;
+	if (bAimStampSeen && AimSamples.Num() >= 2)
+	{
+		// The gunner's clock on this machine: the smallest arrival lag seen (the jitter only ever adds to it)
+		double Offset = UE_BIG_NUMBER;
+		for (const FAimSample& Each : AimSamples)
+		{
+			Offset = FMath::Min(Offset, Each.ArrivedS - Each.SentS);
+		}
+		const double Target = PillboxRealNow(GetWorld()) - Offset - FMath::Max(AimPlaybackDelaySeconds, 0.0f);
+		if (Target <= AimSamples[0].SentS)
+		{
+			Yaw = AimSamples[0].YawDeg;
+			Pitch = AimSamples[0].PitchDeg;
+		}
+		else if (Target >= Last.SentS)
+		{
+			// Ran out (more than one lost, or a late packet): carry on the last way for a moment, then hold. Never further
+			// than the last step itself (a flick between two close samples is not a speed to project)
+			const FAimSample& Prev = AimSamples[AimSamples.Num() - 2];
+			const double Gap = Last.SentS - Prev.SentS;
+			if (Gap > UE_KINDA_SMALL_NUMBER && Gap <= PillboxAimVelocityGapSeconds)
+			{
+				// ...and never faster than the bubble and barrels can turn anyway
+				const float AheadS = static_cast<float>(FMath::Min3(Target - Last.SentS, static_cast<double>(FMath::Max(AimExtrapolateMaxSeconds, 0.0f)), Gap));
+				const float YawRate = FMath::Clamp(static_cast<float>((Last.YawDeg - Prev.YawDeg) / Gap), -BubbleYawRateDegS, BubbleYawRateDegS);
+				const float PitchRate = FMath::Clamp(static_cast<float>((Last.PitchDeg - Prev.PitchDeg) / Gap), -BarrelPitchRateDegS, BarrelPitchRateDegS);
+				Yaw = Last.YawDeg + YawRate * AheadS;
+				Pitch = Last.PitchDeg + PitchRate * AheadS;
+			}
+		}
+		else
+		{
+			int32 Index = AimSamples.Num() - 2;
+			while (Index > 0 && AimSamples[Index].SentS > Target)
+			{
+				--Index;
+			}
+			const FAimSample& A = AimSamples[Index];
+			const FAimSample& B = AimSamples[Index + 1];
+			const float Alpha = static_cast<float>(FMath::Clamp((Target - A.SentS) / FMath::Max(B.SentS - A.SentS, 1.0e-4), 0.0, 1.0));
+			Yaw = FMath::Lerp(A.YawDeg, B.YawDeg, Alpha);
+			Pitch = FMath::Lerp(A.PitchDeg, B.PitchDeg, Alpha);
+		}
+	}
+	PlaybackYawDeg = FMath::Fmod(FMath::Fmod(Yaw, 360.0f) + 360.0f, 360.0f);
+	PlaybackPitchDeg = Pitch;
 }
 
 float APillboxTurret::GetBarrelPitchFloorDeg(float YawDeg) const
@@ -459,6 +683,7 @@ FString APillboxTurret::DescribeState() const
 
 void APillboxTurret::OnRep_Aim()
 {
+	PushAimSample(Aim);
 }
 
 void APillboxTurret::OnRep_LadderDown()
@@ -537,16 +762,21 @@ void APillboxTurret::ApplyFitted(bool bFitted, bool bLive)
 			Mesh->SetHiddenInGame(!bFitted);
 		}
 	}
-	// The collar and the bubble block like the cap did (EVA walkers, rocks' queries); the barrels never push a pawn
+	// The collar and the dome block like the cap did (EVA walkers, rocks' queries): the dome on its still copy, the turning
+	// bubble none (never a moving base under a pawn); the barrels never push a pawn
 	if (CollarMesh)
 	{
 		CollarMesh->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 		CollarMesh->SetCollisionEnabled(bFitted ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 	}
+	if (BubbleCollision)
+	{
+		BubbleCollision->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+		BubbleCollision->SetCollisionEnabled(bFitted ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+	}
 	if (BubbleMesh)
 	{
-		BubbleMesh->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
-		BubbleMesh->SetCollisionEnabled(bFitted ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+		BubbleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	}
 	for (UStaticMeshComponent* Barrel : { BarrelLeft.Get(), BarrelRight.Get() })
 	{
@@ -631,8 +861,13 @@ void APillboxTurret::Tick(float DeltaSeconds)
 		bLocalAimActive = false;
 	}
 
-	UpdateLook(DeltaSeconds, !bLookInitialised);
+	if (!bLocalAimActive)
+	{
+		UpdateAimPlayback();
+	}
+	UpdateLook(DeltaSeconds, !bLookInitialised || bSnapLookPending);
 	bLookInitialised = true;
+	bSnapLookPending = false;
 
 	if (TTMPillboxLocal::PillboxMeasure().bOn)
 	{
@@ -733,23 +968,42 @@ void APillboxTurret::SetLocalAim(APlayerController* PC, const FRotator& ControlR
 	LocalPitchDeg = FMath::Clamp(Local.Pitch, GunnerSeat ? GunnerSeat->GetPitchMinDeg() : -5.0f, GunnerSeat ? GunnerSeat->GetPitchMaxDeg() : 85.0f);
 	bLocalAimActive = true;
 
-	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	// 20 Hz while the aim changes and for AimStopTailSeconds where it stops; at rest AimRestResendHz (the sends are
+	// unreliable: a lost last aim is sent again), each stamped with this machine's clock
+	const double Now = TTMPillboxLocal::PillboxRealNow(GetWorld());
 	const uint16 YawQ = FPillboxAimNet::QuantizeYaw(LocalYawDeg);
 	const uint16 PitchQ = FPillboxAimNet::QuantizePitch(LocalPitchDeg);
-	if (Now < NextAimSendTime || (YawQ == LastSentYawQ && PitchQ == LastSentPitchQ))
+	const bool bChanged = YawQ != LastSentYawQ || PitchQ != LastSentPitchQ;
+	const bool bMoveSend = Now >= NextAimSendTime && (bChanged || Now - LastAimMoveSendTime <= FMath::Max(AimStopTailSeconds, 0.0f) + 1.0e-3);
+	const bool bRestSend = Now >= LastAimSendTime + 1.0 / FMath::Max(AimRestResendHz, 0.5f);
+	if (!bMoveSend && !bRestSend)
 	{
 		return;
 	}
 	NextAimSendTime = Now + 1.0 / FMath::Max(AimSendHz, 1.0f);
+	LastAimSendTime = Now;
+	if (bChanged)
+	{
+		LastAimMoveSendTime = Now;
+	}
 	LastSentYawQ = YawQ;
 	LastSentPitchQ = PitchQ;
+	const uint16 StampMs = static_cast<uint16>(static_cast<int64>(Now * 1000.0) & 0xFFFF);
+#if !UE_BUILD_SHIPPING
+	if (TTMPillboxLocal::GPillboxTestDropAimSends > 0)
+	{
+		--TTMPillboxLocal::GPillboxTestDropAimSends;
+		UE_LOG(LogPillbox, Log, TEXT("[Pillbox] Test: aim send %.1f/%.1f dropped."), LocalYawDeg, LocalPitchDeg);
+		return;
+	}
+#endif
 	if (HasAuthority())
 	{
-		ServerReceiveAim(PC, YawQ, PitchQ);
+		ServerReceiveAim(PC, YawQ, PitchQ, StampMs);
 	}
 	else if (AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC))
 	{
-		TTMPC->ServerPillboxAim(YawQ, PitchQ);
+		TTMPC->ServerPillboxAim(YawQ, PitchQ, StampMs);
 	}
 }
 
@@ -853,9 +1107,15 @@ void APillboxTurret::ServerFinishMan(TWeakObjectPtr<APlayerController> User)
 		}
 		return;
 	}
-	// The aim starts where the gunner's camera starts (straight ahead, a little up)
+	// The aim starts where the gunner's camera starts (straight ahead, a little up); a new manning (Epoch), so the
+	// watchers never blend it with the last gunner's aims, and the gunner's clock is learned from its first send
 	Aim.YawQ = FPillboxAimNet::QuantizeYaw(0.0f);
 	Aim.PitchQ = FPillboxAimNet::QuantizePitch(10.0f);
+	Aim.StampMs = 0;
+	Aim.bFromGunner = false;
+	++Aim.Epoch;
+	bServerAimStampValid = false;
+	PushAimSample(Aim);
 	UE_LOG(LogPillbox, Log, TEXT("[Pillbox] %s mans the Rock-Buster."), *TTMPillboxLocal::PillboxPlayerName(PC->GetPawn()));
 	ForceNetUpdate();
 }
@@ -877,20 +1137,28 @@ void APillboxTurret::ServerDropGunner(const TCHAR* Why)
 	}
 }
 
-void APillboxTurret::ServerReceiveAim(APlayerController* PC, uint16 YawQ, uint16 PitchQ)
+void APillboxTurret::ServerReceiveAim(APlayerController* PC, uint16 YawQ, uint16 PitchQ, uint16 StampMs)
 {
 	if (!HasAuthority() || !PC || !GunnerSeat || !PC->GetPawn() || GunnerSeat->GetSeatedPawn() != PC->GetPawn())
 	{
 		return;
 	}
-	FPillboxAimNet Clamped;
+	// Unreliable sends arrive out of order now and then: an older one than the last taken is dropped
+	if (bServerAimStampValid && static_cast<int16>(static_cast<uint16>(StampMs - ServerAimStampMs)) <= 0)
+	{
+		return;
+	}
+	bServerAimStampValid = true;
+	ServerAimStampMs = StampMs;
+	FPillboxAimNet Clamped = Aim;
 	Clamped.YawQ = YawQ;
 	Clamped.PitchQ = PitchQ;
 	Clamped.PitchQ = FPillboxAimNet::QuantizePitch(FMath::Clamp(Clamped.GetPitchDeg(), GunnerSeat->GetPitchMinDeg(), GunnerSeat->GetPitchMaxDeg()));
-	if (Clamped.YawQ != Aim.YawQ || Clamped.PitchQ != Aim.PitchQ)
-	{
-		Aim = Clamped;
-	}
+	Clamped.StampMs = StampMs;
+	Clamped.bFromGunner = true;
+	// Every send is taken (the rest resends too: they carry a new stamp, so the watchers' clocks stay fresh)
+	Aim = Clamped;
+	PushAimSample(Aim);
 }
 
 void APillboxTurret::SetLadderDown(bool bDown)
@@ -1077,12 +1345,14 @@ void APillboxTurret::TickMeasure(float DeltaSeconds)
 		const FVector TrueDir = (TrueWorld - Eye).GetSafeNormal();
 		const FVector DrawnDir = (DrawnWorld - Eye).GetSafeNormal();
 		const float DrawnDistCm = FMath::Max((DrawnWorld - Eye).Size(), 1.0f);
+		const bool bClosing = Contact.TimeToClosestS > 0.0f;
+		Rock.MinTrueDistM = FMath::Min(Rock.MinTrueDistM, TrueDistM);
 
 		for (int32 Band = 0; Band < 3; ++Band)
 		{
 			if (TrueDistM <= PillboxMeasureRanges[Band])
 			{
-				Rock.InRange[Band] += Dt;
+				Rock.InRange[Band] += bClosing ? Dt : 0.0f;
 				if (Rock.Px[Band] < 0.0f)
 				{
 					const float DrawnRadiusCm = Contact.RadiusM * Scale * DrawScale;
@@ -1093,23 +1363,56 @@ void APillboxTurret::TickMeasure(float DeltaSeconds)
 			if (TrueDistM <= PillboxMeasureErrRanges[Band] && Rock.AngleErr[Band] < 0.0f)
 			{
 				Rock.AngleErr[Band] = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(TrueDir, DrawnDir), -1.0f, 1.0f)));
+				// The frame check: from the pivot (the compression's origin) the drawn and true rock lie on one ray
+				const FVector PivotAt = DrawActor ? DrawActor->GetActorLocation() : Pivot.GetLocation();
+				const FVector TrueFromPivot = (TrueWorld - PivotAt).GetSafeNormal();
+				Rock.FrameErr[Band] = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(TrueFromPivot, (DrawnWorld - PivotAt).GetSafeNormal()), -1.0f, 1.0f)));
+				// The parallax the eye's offset from that origin predicts (small angles)
+				const FVector Offset = Eye - PivotAt;
+				const float Across = (Offset - FVector::DotProduct(Offset, TrueFromPivot) * TrueFromPivot).Size();
+				const float DrawnFromPivotCm = FMath::Max((DrawnWorld - PivotAt).Size(), 1.0f);
+				const float TrueFromPivotCm = FMath::Max((TrueWorld - PivotAt).Size(), 1.0f);
+				Rock.ParallaxPred[Band] = FMath::RadiansToDegrees(Across * (1.0f / DrawnFromPivotCm - 1.0f / TrueFromPivotCm));
+				Rock.DrawnDistM[Band] = DrawnDistCm / Scale;
 			}
 		}
-		// M4: the drawn rock's angular speed seen from the dome (inside 600 m, where it matters)
-		if (!Rock.LastDir.IsNearlyZero() && TrueDistM < 600.0f)
+		// M4: the drawn direction's angular speed from the dome over a window (one frame's step is noise), by band
+		if (Rock.RateFromTime < 0.0)
 		{
-			const float Deg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Rock.LastDir, DrawnDir), -1.0f, 1.0f)));
-			Rock.TopDegS = FMath::Max(Rock.TopDegS, Deg / Dt);
+			Rock.RateFromTime = RenderTime;
+			Rock.RateFromDir = DrawnDir;
 		}
-		Rock.LastDir = DrawnDir;
+		else if (RenderTime - Rock.RateFromTime >= PillboxMeasureRateWindowS)
+		{
+			const double Span = RenderTime - Rock.RateFromTime;
+			const float Rate = static_cast<float>(FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Rock.RateFromDir, DrawnDir), -1.0f, 1.0f))) / Span);
+			float& Top = TrueDistM >= 150.0f ? Rock.TopFar : (TrueDistM >= 50.0f ? Rock.TopMid : Rock.TopNear);
+			if (TrueDistM <= 450.0f)
+			{
+				Top = FMath::Max(Top, Rate);
+				if (TrueDistM >= 50.0f && Rate > 120.0f)
+				{
+					Rock.Over120S += static_cast<float>(Span);
+				}
+			}
+			Rock.RateFromTime = RenderTime;
+			Rock.RateFromDir = DrawnDir;
+		}
 
 		// M5: the gun's blind zone (below -5 deg, or the aft collar below +14) while it closes inside 450 m
 		const FVector TurretDir = GetActorTransform().InverseTransformVectorNoScale(DrawnDir);
 		const FRotator DirRot = TurretDir.Rotation();
 		const float YawDeg = FMath::Fmod(DirRot.Yaw + 360.0f, 360.0f);
-		if (TrueDistM <= 450.0f && Contact.TimeToClosestS > 0.0f && DirRot.Pitch < GetBarrelPitchFloorDeg(YawDeg))
+		if (TrueDistM <= 450.0f && bClosing)
 		{
-			Rock.bBlind = true;
+			if (DirRot.Pitch < GetBarrelPitchFloorDeg(YawDeg))
+			{
+				Rock.bBlind = true;
+			}
+			else
+			{
+				Rock.ShootableS += Dt;
+			}
 		}
 		// M1: the contact moment (the prediction's time to contact runs out)
 		if (Rock.ContactAt < 0.0 && Contact.TimeToContactS >= 0.0f && Contact.TimeToContactS <= Dt * 1.5f)

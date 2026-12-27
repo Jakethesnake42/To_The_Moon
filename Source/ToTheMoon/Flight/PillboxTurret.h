@@ -22,7 +22,8 @@ class UStaticMeshComponent;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogPillbox, Log, All);
 
-/** The gunner's aim, replicated as two uint16 (the turret frame: yaw 0 = the nose, 0..360; pitch -90..+90). */
+/** The gunner's aim, replicated as two uint16 (the turret frame: yaw 0 = the nose, 0..360; pitch -90..+90), with the
+ *  gunner's send time and the manning it belongs to, so other machines can play it back smoothly. */
 USTRUCT()
 struct FPillboxAimNet
 {
@@ -34,6 +35,18 @@ struct FPillboxAimNet
 	/** 32768 = level. */
 	UPROPERTY()
 	uint16 PitchQ = 32768;
+
+	/** The gunner's clock when it sent this aim (ms, wraps every 65.5 s): spaces the samples as they were sent. */
+	UPROPERTY()
+	uint16 StampMs = 0;
+
+	/** Bumped by the server each time someone mans the seat: a new gunner's aims never blend with the last one's. */
+	UPROPERTY()
+	uint8 Epoch = 0;
+
+	/** False for the server's own start aim at the man (no gunner clock yet). */
+	UPROPERTY()
+	bool bFromGunner = false;
 
 	static uint16 QuantizeYaw(float YawDeg);
 	static uint16 QuantizePitch(float PitchDeg);
@@ -59,7 +72,10 @@ struct FPillboxAimNet
  *           aft collar stop at +14 within 20 deg of straight aft), the repeater mirroring the cockpit scope's threat
  *           lamps (no replication), the SAFE lamp (always lit in P1), the ladder sounds.
  *  The gunner's own machine turns its bubble from its own camera, not the replicated aim.
- *  physics-netcode (later): smoothing of the replicated aim, the capsule checks, the barrels' collision, the tether wrap.
+ *  Watchers (physics-netcode): the aim is stamped with the gunner's clock and played back 0.1 s behind the newest sample,
+ *  interpolated the short way round 0/360 (a lost send is bridged by its neighbours); the gunner sends at 20 Hz while
+ *  it moves, once more where it stops and 4 Hz at rest, so the last aim always arrives. A new manning (Epoch) or a late
+ *  joiner's first copy snaps.
  *
  *  Debug (not in Shipping): Pillbox man|drop|status (server), PillboxMeasure on|off (this machine: M1-M5 log lines).
  */
@@ -102,8 +118,20 @@ public:
 	float GetShownBarrelPitchDeg() const { return ShownPitchDeg; }
 	bool IsCollarStopShown() const { return bCollarStopShown; }
 
-	/** The aim (turret frame) the bubble follows on this machine. */
+	/** The aim (turret frame) the bubble follows on this machine: the gunner's own camera on the gunner's machine, else
+	 *  the replicated aim played back (AimPlaybackDelaySeconds behind, between the samples). */
 	void GetAimDeg(float& OutYawDeg, float& OutPitchDeg) const;
+
+	/** The newest replicated aim (turret frame), not played back. */
+	void GetLatestAimDeg(float& OutYawDeg, float& OutPitchDeg) const;
+
+	/** Tests (server, not in Shipping; does nothing there): take this aim as if the seated gunner had sent it now, gunner
+	 *  or not (ttm.PillboxTest collide turns the bubble under a pawn standing on it). */
+	void DebugTakeAim(float YawDeg, float PitchDeg);
+
+	/** The dome's still collision copy (tests). */
+	const UStaticMeshComponent* GetBubbleCollision() const { return BubbleCollision; }
+	const UStaticMeshComponent* GetBarrel(bool bRight) const { return bRight ? BarrelRight : BarrelLeft; }
 
 	/** The repeater's lamps as shown on this machine. */
 	const FRadarThreatLamps& GetRepeaterLamps() const { return RepeaterLamps; }
@@ -130,8 +158,10 @@ public:
 	/** Puts the gunner down (under the hatch). */
 	void ServerDropGunner(const TCHAR* Why);
 
-	/** The seated client's aim (AToTheMoonPlayerController::ServerPillboxAim). Ignored unless PC's pawn is the gunner. */
-	void ServerReceiveAim(APlayerController* PC, uint16 YawQ, uint16 PitchQ);
+	/** The seated client's aim (AToTheMoonPlayerController::ServerPillboxAim), sent at StampMs on its clock. Ignored
+	 *  unless PC's pawn is the gunner, and when older than the last one taken (unreliable sends can be lost, never
+	 *  replayed). */
+	void ServerReceiveAim(APlayerController* PC, uint16 YawQ, uint16 PitchQ, uint16 StampMs);
 
 	/** Debug (not in Shipping): man, drop, status. Lines for the caller. */
 	static void RunServerCommand(APlayerController* PC, const FString& Args, TArray<FString>& OutLines);
@@ -163,9 +193,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox", meta = (ClampMin = "0"))
 	float LadderRollUpSeconds = 2.0f;
 
-	/** The seated client sends its aim this often (Hz). */
+	/** The seated client sends its aim this often (Hz) while it changes. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox", meta = (ClampMin = "1"))
 	float AimSendHz = 20.0f;
+
+	/** And this often while it holds still: the sends are unreliable, so the last aim is sent again until one arrives. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Net", meta = (ClampMin = "0.5"))
+	float AimRestResendHz = 4.0f;
+
+	/** Where the aim stops it is sent at AimSendHz for this long more (s) before falling to the rest rate: a lost stop
+	 *  then costs one send gap, not a rest gap (at 200 ms and 2 % loss the bubble otherwise paused short of the stop). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Net", meta = (ClampMin = "0"))
+	float AimStopTailSeconds = 0.2f;
+
+	/** Other machines play the aim back this far behind the newest sample (s): two sends, so one lost send (2 % loss)
+	 *  or a late packet is bridged by the samples either side instead of a stop and a jump. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Net", meta = (ClampMin = "0"))
+	float AimPlaybackDelaySeconds = 0.1f;
+
+	/** When the samples run out (more than one lost in a row), the aim carries on its way for at most this long (s),
+	 *  then holds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Net", meta = (ClampMin = "0"))
+	float AimExtrapolateMaxSeconds = 0.1f;
 
 	/** The level's roof cap and closed hatch within this distance of the turret are hidden while fitted (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox", meta = (ClampMin = "10"))
@@ -203,6 +252,8 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<USceneComponent> Root;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> CollarMesh;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> BubbleMesh;
+	/** The dome's collision: the bubble mesh, hidden, on the collar's Bubble socket, never turning. */
+	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> BubbleCollision;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> BarrelLeft;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> BarrelRight;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> NeedleMesh;
@@ -282,10 +333,43 @@ private:
 	float LocalYawDeg = 0.0f;
 	float LocalPitchDeg = 0.0f;
 	double NextAimSendTime = 0.0;
+	double LastAimSendTime = -1.0e9;
 	uint16 LastSentYawQ = 0;
 	uint16 LastSentPitchQ = 0;
+	/** The last send that carried a change: AimStopTailSeconds after it the 20 Hz slots still send (the stop, repeated). */
+	double LastAimMoveSendTime = -1.0e9;
+
+	/** Watchers: the aim samples as sent (the gunner's clock unwrapped, s; yaw unwrapped, deg) and when they arrived
+	 *  here (real time, s). Played back AimPlaybackDelaySeconds behind the newest (APillboxTurret::UpdateAimPlayback). */
+	struct FAimSample
+	{
+		double SentS = 0.0;
+		double ArrivedS = 0.0;
+		float YawDeg = 0.0f;
+		float PitchDeg = 0.0f;
+	};
+	TArray<FAimSample, TInlineAllocator<48>> AimSamples;
+	bool bAimStampSeen = false;
+	uint16 LastAimStampMs = 0;
+	uint8 AimEpochSeen = 0;
+	bool bAimEpochSeen = false;
+	float PlaybackYawDeg = 0.0f;
+	float PlaybackPitchDeg = 10.0f;
+	/** The look snaps to the next playback (the first aim this machine sees: a late joiner). */
+	bool bSnapLookPending = false;
+	double BeginPlayRealS = 0.0;
+
+	/** Watchers: one replicated aim in (server: from ServerReceiveAim and the man; clients: OnRep_Aim). */
+	void PushAimSample(const FPillboxAimNet& Sample);
+
+	/** Watchers: PlaybackYawDeg / PlaybackPitchDeg for this frame. */
+	void UpdateAimPlayback();
 
 	// ---- Server ----
+
+	/** The last stamp taken from this manning's gunner (older or equal sends are dropped). */
+	bool bServerAimStampValid = false;
+	uint16 ServerAimStampMs = 0;
 
 	bool bServerSeatWasOccupied = false;
 	double LadderRollUpAt = -1.0;
