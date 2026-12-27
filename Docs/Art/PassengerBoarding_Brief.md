@@ -167,8 +167,8 @@ around the face and header, one per leg. 1,500 tris.
 `HullCream` "BAG DROP" (cap 0.16) along the -Y edge, two `HullCream` boomerangs between the bag spots. Not a reserved
 colour: it is where bags wait, not a goal. One UCX the size of the slab. 600 tris.
 
-**`SM_Gate_Sign`** ("GATE 1 - GOPHER SPACELINES"): Googie sign on two legs. Board 2.4 x 0.12 x 0.8, bevel 6 cm,
-`ShuttleOrange`, centred z 2.6. On both faces: a Gibby badge r 0.3 at the left; baked `HullCream` "GATE 1" (cap 0.30)
+**`SM_Gate_Sign`** ("GATE 3 - GOPHER SPACELINES"; it read GATE 1 until 27 Dec 2026, see `EarthLaunch_DomeTerminal_Brief.md` Review 8, S1: the boarding deck is Gate 3): Googie sign on two legs. Board 2.4 x 0.12 x 0.8, bevel 6 cm,
+`ShuttleOrange`, centred z 2.6. On both faces: a Gibby badge r 0.3 at the left; baked `HullCream` "GATE 3" (cap 0.30)
 and "GOPHER SPACELINES" (cap 0.10) under it; a `CabinTeal` swoosh under the text. A boomerang fin on top (`HullCream`,
 flat prism, swept back), a small starburst r 0.25 in `Starlight_Glow` on a chrome stalk at the right end (a neon sign,
 same precedent as the dock pylon; keep the rays short and blunt so it doesn't read as danger). `ChromeTrim` legs r 0.05
