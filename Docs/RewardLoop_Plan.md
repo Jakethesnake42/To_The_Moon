@@ -1374,6 +1374,42 @@ best seat for the takeoff and the arrival. It's mergeable and playable behind `t
 its structure but its numbers change before code (bigger aim help, a gunsight lead ring, or shooting starts closer).
 P1 still merges as a lookout seat.
 
+**P1 results, headless (physics-netcode, 27 Dec 2026).** Method: `SEEDS="1 2 3 4 5" bash Tools/Tests/flight/pillbox_headless.sh measure`
+(Lvl_CargoRun, `NavField on seed <n>`, `NavAuto on` after the launch, the host alone on the gun, `PillboxMeasure on`), then
+`python Tools/Tests/flight/pillbox_measure_summary.py Saved/PillboxTest/pm/pillbox_measure_seed*.log`. 5 full fields, 30
+crossers, 8 of them on course to hit under AUTO. The spec asked for 2 players; the numbers are geometry of the field and
+the ship, so one seated host gives the same values (the 2P aim replication is tested apart, `aim` part).
+- **M1 (time):** hitters wake 14.1 s before contact (median; p10 12.1, max 21.7). While closing, a crosser is inside
+  450 m for 3.8 s (hitters 3.6 s), inside 300 m for 2.6 s (hitters 2.4 s), inside 150 m for 1.35 s (hitters 1.14 s).
+  Time in range counts only while the distance falls.
+- **M2 (direction):** the drawn rock seen from `GunnerEye` is 2.8 deg off its true direction at 450 m, 2.25 deg at
+  150 m, 0.9 deg at 50 m. The frame check (the drawn and true directions seen from the compression centre, the ship's
+  pivot) is 0.00 deg at every range, and a parallax prediction (the eye's offset across the ray x (1 / drawn − 1 / true
+  distance)) matches the error to 0.05 deg. So the error is all eye parallax: rocks are drawn at about 45 m
+  (37 m at 50 m true) about the pivot, and the eye sits off the pivot. It is not depth compression of the direction.
+  The aim help (rock radius + 1.5 m) is 0.2 deg at 450 m, far under 2.8 deg. **Call for P2:** run the shot test in
+  drawn space: the bolt from `GunnerEye` along the gunner's aim against the drawn (compressed) rock, which the server
+  rebuilds from the same compression and the rewound ship transform. What the gunner sees is what counts, and the aim
+  help stays as specced. (The other choice, compressing about the eye, moves every machine's drawn field and the pilot's
+  view with it.)
+- **M4 (turn rate):** the top rate seen from the dome, over windows of at least 0.1 s: 150-450 m median 4 deg/s
+  (max 9); 50-150 m median 36 (p90 80, max 100); under 50 m (the pass itself) median 336 (max 798). None of the 30
+  crossers goes over the bubble's 120 deg/s anywhere inside 50-450 m. The earlier 900 deg/s figure was the close pass,
+  where the rock is already at or past the ship.
+- **M5 (blind):** 17 of 30 crossers (57 %) dip below the barrels' floor (−5 deg, or the aft collar) at some point
+  inside 450 m; 8 of 30 (27 %) are unshootable (under 0.5 s above the floor). For the hitters: 3 of 8 (38 %) blind at
+  some point, 1 of 8 (12.5 %) unshootable; a hitter is shootable for 3.6 s median (p10 3.1).
+- **M3 (provisional, headless camera FOV):** the rock's radius on a 1080-row screen: small 7.0 / 10.6 / 21 px at
+  450 / 300 / 150 m, medium 18.7 / 28 / 56 px; drawn and true sizes agree within 0.1 px. editor-operator re-reads it
+  at the game's real FOV in PIE (`PillboxMeasure on`, the `px=` key of `MROCK` lines). Note these are radii: a small rock
+  at 300 m is about 21 px across.
+- **Still needed from the editor or a human:** M3 at the real FOV and resolution, and a look at whether a small rock
+  against the starfield is visible at 300 m; M6 (PA field call to a seated gunner, from the pilot seat and from the
+  hold) needs a person or the PIE bridge walking the route; M7 (a human lookout's spots before the ROCK lamp) needs a
+  human in 5 fields.
+- **Stop rule: not triggered** on these numbers. M4: no crosser outruns the 120 deg/s bubble inside 50 m-450 m. M3: a
+  small rock at 300 m is about 10.6 px in radius here, far over 3 px; confirm at the real FOV.
+
 #### P2: the gun
 
 **What the player sees and does:**
