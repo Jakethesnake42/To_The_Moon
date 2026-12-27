@@ -243,3 +243,34 @@ Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "d
 1. Rope ladder and dangling legs: funny or too silly for the crew's own ship?
 2. Should a gunner's bust ever pay a little (a "pest control" line from Gibby), or stay pride only?
 3. The rope ladder drops in this plan; the reward loop says "the ladder unfolds". Same thing, or a fixed folding ladder?
+
+## P1 playtest checklist (reviewer-qa, 27 Dec 2026)
+
+Setup: place the turret (`Tools/Tests/flight/place_pillbox.py`), then `ttm.Upgrade.Force pillbox on` (on every machine that is its own process).
+
+**Solo**
+- [ ] `E` on the cord: ladder drops, seated in 0.4 s, look all round, pitch stops at 5 down and 85 up, COLLAR near aft.
+- [ ] Leave with `Space`; then again with `E` (the prompt says "Drop out"). Both must work.
+- [ ] After leaving, you stand at full height (no walking under things you could not before), and the ladder rolls up after 2 s.
+- [ ] Sit in the pilot and copilot seats: look limits are as before, also right after leaving the gun.
+- [ ] Ride the whole Earth launch, a blowout, rock hits and a roll in the seat: held, full air.
+- [ ] Standing under the hatch: the cockpit ground-control radio should not be audible unless it was before (the gunner seat counts as a flight deck seat).
+
+**2 players**
+- [ ] Each takes the gun in turn; the other sees the bubble, barrels and legs; the aisle stays passable with a trolley.
+- [ ] Both pull the cord together: one gets it, one reads "Rock-Buster occupied".
+- [ ] Watcher stands on the dome from outside while the gunner spins it: not carried round.
+- [ ] Join late while someone is on the gun: bubble at their aim, legs in the right place, ladder down.
+
+**With lag (100 and 200 ms, 2% loss)**
+- [ ] Spin and stop sharply: the watcher's bubble is smooth and ends on the gunner's aim.
+- [ ] Man and drop out quickly, three times: no rubber-banding, no short capsule left on anyone's screen.
+
+**Try to break it**
+- [ ] From outside (magboots or floating, clipped), look at the dome and press `E`: you should not end up in the seat.
+- [ ] Black out on the gun (drain the air), and while the ladder is still dropping: down under the hatch, limp and low on every screen.
+- [ ] Disconnect while seated, and during the 0.4 s climb: seat free, ladder rolls up.
+- [ ] `ttm.Upgrade.Force pillbox off` while seated and while climbing; restart the mission seated; load a company without the part.
+- [ ] Put a passenger and a crate under the hatch, then drop out: nobody is launched or stuck.
+- [ ] Freeze the gunner's game for 40 s (drag the window), then aim: the watcher's bubble follows again at once.
+- [ ] Spacewalk past the pillbox with the tether: the line goes round it and never through, no sudden length jumps.
