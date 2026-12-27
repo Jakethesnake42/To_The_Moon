@@ -3,11 +3,12 @@
 // Headless suit-breath check (not in Shipping), gameplay-coder: ttm.SuitBreathTest [quit] on the listen host
 // (Tools/Tests/vitals/suit_breath_headless.sh). Switch-on S2: a healthy suit outside gives the calm SFX_SuitBreath; the
 // strained SFX_BreathLoop only when the suit's tank runs low or the wearer is short of air; never both.
-//   1. UVitalsFxSubsystem::PickBreathLoops on made-up views: calm outside, low tank outside, short of air outside, inside
-//      on the tank in bad air (V5), inside in good air, out cold;
+//   1. UVitalsFxSubsystem::PickBreathLoops on made-up views: calm outside, low tank outside, an empty tank outside (rate
+//      0) with Air still 100, short of air outside, inside on the tank in bad air (V5), inside in good air, out cold;
 //   2. live, on the host's own pawn with the drains forced on: EvaOut (suit, clip, outside) with a full tank, then the
-//      tank at 15 %, then an empty tank with Air at 20, then EvaIn; each time the loop this machine wants (IsBreathLoopWanted and
-//      IsSuitBreathWanted, kept with -nosound too).
+//      tank at 15 %, then an empty tank with Air at 100, then an empty tank with Air at 20, then EvaIn; each time the loop
+//      this machine wants (IsBreathLoopWanted and IsSuitBreathWanted, kept with -nosound too).
+// The forced drains go back off at the end, on a timeout, if the world goes away mid-run, and when the run is destroyed.
 // One "SUITBREATHTEST PASS|FAIL" line at the end; SUITBREATHTEST ok/BAD lines for each check.
 
 #if !UE_BUILD_SHIPPING
@@ -45,7 +46,11 @@ namespace TTMSuitBreathTestLocal
 			StartReal = FPlatformTime::Seconds();
 			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FSuitBreathRun::Tick));
 		}
-		~FSuitBreathRun() { FTSTicker::GetCoreTicker().RemoveTicker(Handle); }
+		~FSuitBreathRun()
+		{
+			FTSTicker::GetCoreTicker().RemoveTicker(Handle);
+			UCrewVitalsComponent::TestForceDrains() = false;
+		}
 
 		void Check(bool bOk, const FString& What)
 		{
@@ -80,6 +85,7 @@ namespace TTMSuitBreathTestLocal
 				{ TEXT("calm outside (tank 100)"), 100.0f, 100.0f, true, false, true, false, true },
 				{ TEXT("outside, tank 30 (not low yet)"), 30.0f, 100.0f, true, false, true, false, true },
 				{ TEXT("low tank outside (15)"), 15.0f, 100.0f, true, false, true, true, false },
+				{ TEXT("empty tank outside (rate 0), Air 100"), 0.0f, 100.0f, true, false, true, true, false },
 				{ TEXT("short of air outside (Air 20)"), 100.0f, 20.0f, true, false, true, true, false },
 				{ TEXT("inside on the tank in bad air (V5)"), 100.0f, 100.0f, false, false, true, true, false },
 				{ TEXT("inside in good air"), 100.0f, 100.0f, false, true, true, false, false },
@@ -90,6 +96,10 @@ namespace TTMSuitBreathTestLocal
 				FCrewVitalsView V = Base;
 				V.SuitTank = C.Tank;
 				V.Air = C.Air;
+				if (C.Tank <= 0.0f)
+				{
+					V.TankRate = 0.0f;	// an empty tank no longer drains (the live view reads 0)
+				}
 				if (C.bGoodAir)
 				{
 					V.Reading = FTTMAirReading();
@@ -127,7 +137,9 @@ namespace TTMSuitBreathTestLocal
 			UWorld* W = World.Get();
 			if (!W)
 			{
-				return false;
+				// The world went away mid-run (map change, PIE ended): no forced drains left behind
+				Check(false, TEXT("the world went away mid-run"));
+				return Finish();
 			}
 			const double Now = FPlatformTime::Seconds();
 			if (Now - StartReal > SuitBreathTestTimeoutSeconds)
@@ -166,12 +178,20 @@ namespace TTMSuitBreathTestLocal
 			case 3:
 				Check(Fx->IsBreathLoopWanted() && !Fx->IsSuitBreathWanted(),
 					FString::Printf(TEXT("live, low tank outside: %s (want the strained breath only)"), *Describe(*Vitals, Outside, *Fx)));
+				// An empty tank with Air still full: the rate reads 0, the strained breath all the same
+				Vitals->ServerSetVital(TEXT("Tank"), 0.0f);
+				Vitals->ServerSetVital(TEXT("Air"), 100.0f);
+				WaitUntil = Now + 0.2;
+				return true;
+			case 4:
+				Check(Fx->IsBreathLoopWanted() && !Fx->IsSuitBreathWanted(),
+					FString::Printf(TEXT("live, empty tank outside, Air full: %s (want the strained breath only)"), *Describe(*Vitals, Outside, *Fx)));
 				// Short of air: the tank empty (a fed suit refills Air at once) and Air at 20
 				Vitals->ServerSetVital(TEXT("Tank"), 0.0f);
 				Vitals->ServerSetVital(TEXT("Air"), 20.0f);
 				WaitUntil = Now + 0.2;
 				return true;
-			case 4:
+			case 5:
 				Check(Fx->IsBreathLoopWanted() && !Fx->IsSuitBreathWanted(),
 					FString::Printf(TEXT("live, short of air outside: %s (want the strained breath only)"), *Describe(*Vitals, Outside, *Fx)));
 				Vitals->ServerSetVital(TEXT("Tank"), 100.0f);
@@ -179,7 +199,7 @@ namespace TTMSuitBreathTestLocal
 				Exec(*W, TEXT("EvaIn"));
 				WaitUntil = Now + 3.0;
 				return true;
-			case 5:
+			case 6:
 				Check(Outside && !Outside->IsOutside() && !Fx->IsSuitBreathWanted(),
 					FString::Printf(TEXT("live, back inside: %s (want no suit breath)"), *Describe(*Vitals, Outside, *Fx)));
 				return true;

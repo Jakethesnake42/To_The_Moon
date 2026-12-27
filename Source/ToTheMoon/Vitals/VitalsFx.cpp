@@ -1675,12 +1675,14 @@ void UVitalsFxSubsystem::PickBreathLoops(const FCrewVitalsView& View, bool bAwak
 	bool& bOutSuitBreath)
 {
 	// The strained breath (V5): Air under 30, or breathing off the tank in bad air. Outside in the suit, the tank always
-	// feeds in vacuum, so there it waits until the tank runs low (under LowTankBelowPercent, the HUD's low-tank line);
-	// until then the calm suit breath plays (switch-on S2). Never both. Inside, the V5 rule stands.
+	// feeds in vacuum, so there it waits until the tank runs low (under LowTankBelowPercent, the HUD's low-tank line),
+	// whatever the tank rate (an empty tank reads rate 0, not draining); until then the calm suit breath plays
+	// (switch-on S2). Never both. Inside, the V5 rule stands.
 	const bool bOutsideSuited = bOutside && View.bSuited;
 	const bool bOnTank = View.bSuited && View.Reading.IsBad() && View.TankRate < 0.0f;
 	const bool bShortOfAir = View.Air < TTMVitalsFxLocal::VitalsFxEdgeStartBelow;
-	bOutBreath = bAwake && (bShortOfAir || (bOnTank && (!bOutsideSuited || View.SuitTank < LowTankBelowPercent)));
+	const bool bOutsideTankLow = bOutsideSuited && View.SuitTank < LowTankBelowPercent;
+	bOutBreath = bAwake && (bShortOfAir || bOutsideTankLow || (bOnTank && !bOutsideSuited));
 	bOutSuitBreath = bAwake && !bOutBreath && bOutsideSuited;
 }
 

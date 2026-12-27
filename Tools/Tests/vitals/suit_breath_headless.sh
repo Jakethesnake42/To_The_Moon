@@ -1,7 +1,8 @@
 #!/bin/bash
 # Headless suit-breath check, gameplay-coder (switch-on S2): ttm.SuitBreathTest (Source/ToTheMoon/Vitals/SuitBreathTest.cpp)
 # on the listen host's pawn in a -game -nullrhi process on Lvl_CargoRun: the breath choice on made-up views, then live
-# (EvaOut with a full tank, the tank at 15 %, an empty tank with Air at 20, EvaIn). The editor must be CLOSED (the Editor DLLs).
+# (EvaOut with a full tank, the tank at 15 %, an empty tank with Air at 100, then
+# at 20, EvaIn). The editor must be CLOSED (the Editor DLLs).
 # Real time (no -UseFixedTimeStep): the short-of-air state lasts well under a second of game time. OUT=<dir> sets the log
 # folder (default Saved/SuitBreathTest).
 ROOT="C:/Users/Mulli/Projects/To_the_Moon"
