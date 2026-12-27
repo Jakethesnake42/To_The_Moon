@@ -81,6 +81,11 @@ def reset_field(cfg):
     set_field(cfg, "full")
 
 
+# --solo-combo (27 Dec 2026): "built" = what the game does today (MixedRuns_Plan "Not built: the solo contract"): a
+# solo COMBO gets the crew contract (3 crates + oversize, 4 passengers) at the crew's Combo Saver rate, with the x1.25
+# timers. "planned" = the solo contract (2 crates + 2 passengers at Mixed.SoloContractPayMultiplier).
+SOLO_COMBO = "built"
+SOLO_MIXED_EXTRA_MIN = 0.0     # set in main: the full contract's extra boarding + turnaround time for one player
 PAX_PAY_MULT = 1.0             # --pax-mult: a ContractPayMultiplier on the passenger template (fares x this)
 
 
@@ -103,8 +108,10 @@ def runs(cfg, kind, prof, players, n, seed, mode, dmg_p=None):
     return rows
 
 
-def minutes(kind, mode):
+def minutes(kind, mode, players=2):
     m = mix.run_minutes(kind)
+    if kind == "mixed" and players == 1:
+        m += SOLO_MIXED_EXTRA_MIN
     if kind == "cargo" and mode == "none":
         m -= (90 - NO_FIELD_CARGO_CRUISE_S) / 60.0
     return m
@@ -130,13 +137,27 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--quick", action="store_true", help="250 runs a row (a few minutes; noisier)")
     ap.add_argument("--light-hazard", type=float, default=None, help="try another light-field hazard pay")
+    ap.add_argument("--solo-combo", choices=("built", "planned"), default="built",
+                    help="solo COMBO's contract: built = the crew contract (as the game is), planned = 2 crates + 2 pax")
     ap.add_argument("--pax-mult", type=float, default=1.0, help="try a pay multiplier on passenger runs (fares)")
     a = ap.parse_args()
-    global PAX_PAY_MULT
+    global PAX_PAY_MULT, SOLO_COMBO, SOLO_MIXED_EXTRA_MIN
+    SOLO_COMBO = a.solo_combo
     PAX_PAY_MULT = a.pax_mult
     if a.quick:
         a.runs = 250
     cfg = load()
+    # the solo run length: a full contract's extra boarding and turnaround time over the solo contract's, for one player
+    tsum = {}
+    for full in (False, True):
+        mix.SOLO_FULL = full
+        bs = mix.run_many(cfg, cargo.PROFILES["sloppy"], pax.PROFILES["sloppy"], 1, 200, a.seed, None)
+        tsum[full] = statistics.mean(b.turnaround_s + b.board_s for b in bs)
+    mix.SOLO_FULL = SOLO_COMBO == "built"
+    SOLO_MIXED_EXTRA_MIN = (tsum[True] - tsum[False]) / 60.0 if mix.SOLO_FULL else 0.0
+    print(f"Solo COMBO contract: {SOLO_COMBO} ({'crew contract, crew rate' if mix.SOLO_FULL else 'solo contract'}); "
+          f"the full contract adds {(tsum[True] - tsum[False]) / 60.0:.1f} min of boarding and turnaround for one player"
+          f"{' (counted)' if mix.SOLO_FULL else ' (not counted)'}")
     if a.light_hazard is not None:
         cfg["Field.HazardPayLight"] = a.light_hazard
     N, S = a.runs, a.seed
@@ -176,7 +197,7 @@ def main():
                     rows = get(kind, prof, players, mode)
                     nets = [r.net for r in rows]
                     mean_net[(kind, prof, players, mode)] = statistics.mean(nets)
-                    per_min[(kind, prof, players, mode)] = statistics.mean(nets) / minutes(kind, mode)
+                    per_min[(kind, prof, players, mode)] = statistics.mean(nets) / minutes(kind, mode, players)
                     loss[(kind, prof, players, mode)] = sum(x < 0 for x in nets) / len(nets)
 
     print("\n1. The cards: what each run promises, against what crews bank (full field; mean net, and as a share of the")
