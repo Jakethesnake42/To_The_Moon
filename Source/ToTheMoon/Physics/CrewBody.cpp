@@ -113,6 +113,8 @@ namespace TTMCrewBodyLocal
 	constexpr float TTMCrewBodyLieTraceLiftCm = 10.0f;
 	/** The late joiner's lying start: the arms hang this far (deg) out from the body's sides. */
 	constexpr float TTMCrewBodyLieArmOutDeg = 12.0f;
+	/** A late copy with no room to lie at the capsule's spot may have its pelvis moved this far (cm, capped by the leash slack). */
+	constexpr float TTMCrewBodyLieShiftMaxCm = 35.0f;
 
 	/** V5 pose profiles of the cosmetic ragdoll (CrewRagdollProfile). */
 	enum class ECrewRagdollProfile : uint8 { None, Inside, Outside, Carried };
@@ -1667,41 +1669,83 @@ bool UToTheMoonCharacterMovementComponent::ApplyCrewRagdollLyingStart()
 	LieObjects.AddObjectTypesToQuery(ECC_WorldStatic);
 	LieObjects.AddObjectTypesToQuery(ECC_WorldDynamic);
 	const FVector LieLift = Up * TTMCrewBodyLocal::TTMCrewBodyLieTraceLiftCm;
+	const FCollisionShape LieSphere = FCollisionShape::MakeSphere(TTMCrewBodyLocal::TTMCrewBodyLieTraceRadiusCm);
+	// The server's body lies near the capsule, not on it (25-50 cm off, the way it fell), so by a wall or a seat bank the
+	// capsule's own spot can have no room in any of the four turns (V5 watcher: 5 of 12 late copies fell from the crouch and
+	// sat up). Try eight turns, then the pelvis moved up to the leash slack along and across the body, nearest first
+	const float LieTurnsDeg[] = { 0.0f, 180.0f, 90.0f, -90.0f, 45.0f, -45.0f, 135.0f, -135.0f };
+	const float LieShiftMaxCm = FMath::Min(TTMCrewBodyLocal::TTMCrewBodyLieShiftMaxCm, RagdollLeashSlackCm);
+	const float LieShiftsCm[] = { 0.0f, LieShiftMaxCm * 0.5f, LieShiftMaxCm };
 	FQuat Turn = FQuat::Identity;
+	FVector LiePelvis = PelvisLying;
 	int32 TurnTry = -1;
+	float ShiftUsed = 0.0f;
+	int32 Tries = 0;
 	FString LieBlocks;
-	for (int32 Try = 0; Try < 4 && TurnTry < 0; ++Try)
+	for (int32 ShiftStep = 0; ShiftStep < UE_ARRAY_COUNT(LieShiftsCm) && TurnTry < 0; ++ShiftStep)
 	{
-		const FVector TryDir = Dir.RotateAngleAxis(Try == 0 ? 0.0f : Try == 1 ? 180.0f : Try == 2 ? 90.0f : -90.0f, Up);
-		const FQuat TryTurn = FRotationMatrix::MakeFromXZ(Up, -TryDir).ToQuat() * Stand.Inverse();
-		bool bClear = true;
-		for (const FName& EndBone : LieEndBones)
+		const float ShiftCm = LieShiftsCm[ShiftStep];
+		if (ShiftStep > 0 && ShiftCm < 1.0f)
 		{
-			const int32 EndIndex = Mesh->GetBoneIndex(EndBone);
-			if (EndIndex == INDEX_NONE || !ComponentRef.IsValidIndex(EndIndex))
-			{
-				continue;
-			}
-			const FVector End = PelvisLying + TryTurn.RotateVector((ComponentRef[EndIndex] * MeshTM).GetLocation() - PelvisNow);
-			FHitResult LieHit;
-			if (LieWorld->SweepSingleByObjectType(LieHit, PelvisLying + LieLift, End + LieLift, FQuat::Identity, LieObjects,
-				FCollisionShape::MakeSphere(TTMCrewBodyLocal::TTMCrewBodyLieTraceRadiusCm), LieParams))
-			{
-				bClear = false;
-				LieBlocks += FString::Printf(TEXT(" [%d %s: %s at %.0f cm%s]"), Try, *EndBone.ToString(), *GetNameSafe(LieHit.GetActor()),
-					LieHit.Distance, LieHit.bStartPenetrating ? TEXT(", starts inside") : TEXT(""));
-				break;
-			}
+			break;
 		}
-		if (bClear)
+		for (int32 Try = 0; Try < UE_ARRAY_COUNT(LieTurnsDeg) && TurnTry < 0; ++Try)
 		{
-			Turn = TryTurn;
-			TurnTry = Try;
+			const FVector TryDir = Dir.RotateAngleAxis(LieTurnsDeg[Try], Up);
+			const FVector TrySide = FVector::CrossProduct(Up, TryDir);
+			const FQuat TryTurn = FRotationMatrix::MakeFromXZ(Up, -TryDir).ToQuat() * Stand.Inverse();
+			const FVector Shifts[] = { TryDir, -TryDir, TrySide, -TrySide };
+			for (int32 ShiftDir = 0; ShiftDir < (ShiftStep == 0 ? 1 : 4) && TurnTry < 0; ++ShiftDir)
+			{
+				++Tries;
+				const FVector TryPelvis = PelvisLying + Shifts[ShiftDir] * ShiftCm;
+				bool bClear = true;
+				if (ShiftStep > 0)
+				{
+					// The moved pelvis must be clear, and not through a wall from the capsule's spot (a start inside, as on a
+					// door threshold, does not count: that is what the move gets it out of)
+					FHitResult MoveHit;
+					const bool bMoveBlocked = LieWorld->SweepSingleByObjectType(MoveHit, PelvisLying + LieLift, TryPelvis + LieLift, FQuat::Identity,
+						LieObjects, LieSphere, LieParams) && !MoveHit.bStartPenetrating;
+					bClear = !bMoveBlocked && !LieWorld->OverlapAnyTestByObjectType(TryPelvis + LieLift, FQuat::Identity, LieObjects, LieSphere, LieParams);
+				}
+				for (const FName& EndBone : LieEndBones)
+				{
+					if (!bClear)
+					{
+						break;
+					}
+					const int32 EndIndex = Mesh->GetBoneIndex(EndBone);
+					if (EndIndex == INDEX_NONE || !ComponentRef.IsValidIndex(EndIndex))
+					{
+						continue;
+					}
+					const FVector End = TryPelvis + TryTurn.RotateVector((ComponentRef[EndIndex] * MeshTM).GetLocation() - PelvisNow);
+					FHitResult LieHit;
+					if (LieWorld->SweepSingleByObjectType(LieHit, TryPelvis + LieLift, End + LieLift, FQuat::Identity, LieObjects, LieSphere, LieParams))
+					{
+						bClear = false;
+						if (ShiftStep == 0)
+						{
+							LieBlocks += FString::Printf(TEXT(" [%.0f %s: %s at %.0f cm%s]"), LieTurnsDeg[Try], *EndBone.ToString(), *GetNameSafe(LieHit.GetActor()),
+								LieHit.Distance, LieHit.bStartPenetrating ? TEXT(", starts inside") : TEXT(""));
+						}
+					}
+				}
+				if (bClear)
+				{
+					Turn = TryTurn;
+					TurnTry = Try;
+					LiePelvis = TryPelvis;
+					ShiftUsed = ShiftCm;
+				}
+			}
 		}
 	}
 	if (TurnTry < 0)
 	{
-		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: already down when first seen here, no room to lay it out: it falls instead.%s"), *GetNameSafe(CharacterOwner), *LieBlocks);
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: already down when first seen here, no room to lay it out (%d tries, moves up to %.0f cm): it falls instead.%s"),
+			*GetNameSafe(CharacterOwner), Tries, LieShiftMaxCm, *LieBlocks);
 		return false;
 	}
 	int32 Laid = 0;
@@ -1712,14 +1756,14 @@ bool UToTheMoonCharacterMovementComponent::ApplyCrewRagdollLyingStart()
 			continue;
 		}
 		const FTransform Standing = ComponentRef[Body->InstanceBoneIndex] * MeshTM;
-		const FTransform Lying(Turn * Standing.GetRotation(), PelvisLying + Turn.RotateVector(Standing.GetLocation() - PelvisNow), Standing.GetScale3D());
+		const FTransform Lying(Turn * Standing.GetRotation(), LiePelvis + Turn.RotateVector(Standing.GetLocation() - PelvisNow), Standing.GetScale3D());
 		Body->SetBodyTransform(Lying, ETeleportType::TeleportPhysics);
 		Body->SetLinearVelocity(FVector::ZeroVector, false);
 		Body->SetAngularVelocityInRadians(FVector::ZeroVector, false);
 		++Laid;
 	}
-	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: already down when first seen here: %d bodies laid out on the back (no fall), turn %d."),
-		*GetNameSafe(CharacterOwner), Laid, TurnTry);
+	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: already down when first seen here: %d bodies laid out on the back (no fall), turn %.0f deg, pelvis moved %.0f cm (%d tries)."),
+		*GetNameSafe(CharacterOwner), Laid, LieTurnsDeg[TurnTry], ShiftUsed, Tries);
 	return Laid > 0;
 }
 
