@@ -1471,8 +1471,10 @@ private:
 	float CrewSettleApplied = 0.f;
 	/** Inside: seconds since the ragdoll came on (the righting's clock). */
 	float CrewRagdollFallSeconds = 0.f;
-	/** Kneeling now (the righting's end-pose test): no sleep. */
+	/** Kneeling or face down now (the righting's end-pose test): no sleep. Cleared once RagdollRightingSeconds is over. */
 	bool bCrewRagdollKneeling = false;
+	/** Limp but the ragdoll not on yet: how long (s) it has waited for the capsule to lie down (not driven here). */
+	float CrewRagdollWaitLieSeconds = 0.f;
 	/** How long (s) the body has been face down (the righting roll grows with it). */
 	float CrewRagdollFaceDownSeconds = 0.f;
 	/** The kneel leg drive is on. */

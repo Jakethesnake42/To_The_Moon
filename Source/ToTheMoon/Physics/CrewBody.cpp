@@ -92,6 +92,11 @@ namespace TTMCrewBodyLocal
 	constexpr float TTMCrewBodyKneelCheckAfterSeconds = 0.6f;
 	/** The face-down roll grows by this much of itself per second face down (capped at x3). */
 	constexpr float TTMCrewBodyRightingGrowPerS = 2.0f;
+	/** On a machine that does not drive the body (the server of a remote client's body, a simulated proxy) the ragdoll
+	 *  waits for the capsule to lie down, at most this long (s): the owner's moves from before it knew keep the capsule
+	 *  running (limp to lying measured 32 / 166 / 250 ms at 0 / 100 / 200 ms lag, 18 / 97 / 144 cm), and a ragdoll
+	 *  already down was dragged that far by its leash (sat up or rolled face down). A client that never answers: the cap. */
+	constexpr float TTMCrewBodyRagdollWaitLieMaxSeconds = 0.5f;
 	/** The ragdoll starts with at most this speed (cm/s) of the capsule's. V5: 100 (was 200), so a body that blacks out at a
 	 *  run lands near its capsule and the leash does not drag it back for a second after the fall (the settle). */
 	constexpr float TTMCrewBodyRagdollStartMaxCmS = 100.0f;
@@ -1109,7 +1114,32 @@ void UToTheMoonCharacterMovementComponent::UpdateCrewBodyLocal(float DeltaTime)
 	// The cosmetic ragdoll (Limp only: Waking blends back to the animation)
 	if (!IsNetMode(NM_DedicatedServer))
 	{
-		SetCrewRagdoll(State == TTMCrewBody::EBodyState::Limp);
+		bool bRagdoll = State == TTMCrewBody::EBodyState::Limp;
+		// Not driven here and lying down inside: the ragdoll comes on once the capsule lies (bIsCrouched, from the owner's
+		// Limp move on the server, replicated to a simulated proxy), or after the wait
+		const bool bDrivenElsewhere = IsServerForRemoteClient() || CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy;
+		if (!bRagdoll)
+		{
+			CrewRagdollWaitLieSeconds = 0.0f;
+		}
+		else if (!bCrewRagdollOn && bDrivenElsewhere && !CharacterOwner->bIsCrouched && !IsOutside() && !IsFloating()
+			&& GetCrewCarrierHere() == nullptr)
+		{
+			CrewRagdollWaitLieSeconds += DeltaTime;
+			bRagdoll = CrewRagdollWaitLieSeconds >= TTMCrewBodyLocal::TTMCrewBodyRagdollWaitLieMaxSeconds;
+			if (bRagdoll)
+			{
+				UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on without the capsule lying (waited %.2f s)."),
+					*GetNameSafe(CharacterOwner), CrewRagdollWaitLieSeconds);
+			}
+		}
+		else if (!bCrewRagdollOn && bDrivenElsewhere && CrewRagdollWaitLieSeconds > 0.0f)
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll on once the capsule lies (waited %.2f s)."),
+				*GetNameSafe(CharacterOwner), CrewRagdollWaitLieSeconds);
+			CrewRagdollWaitLieSeconds = 0.0f;
+		}
+		SetCrewRagdoll(bRagdoll);
 		TickCrewRagdoll(DeltaTime);
 	}
 }
@@ -1322,7 +1352,9 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	// so the pace is the same at any frame rate); any capsule move puts it back
 	const bool bLyingInside = bGravity && GetCrewCarrierHere() == nullptr;
 	{
-		const float Ramp = bLyingInside && bTargetStill
+		// Not while the righting still works on it (kneeling or face down): damping 15 held the roll to a crawl, and an arm
+		// propped the body at front Z -0.32 until the test called it at rest
+		const float Ramp = bLyingInside && bTargetStill && !bCrewRagdollKneeling
 			? FMath::Clamp((CrewLeashTargetStillSeconds - RagdollSettleDelaySeconds) / FMath::Max(RagdollSettleRampSeconds, 0.05f), 0.0f, 1.0f) : 0.0f;
 		ApplyCrewRagdollSettle(FMath::RoundToFloat(Ramp * 8.0f) / 8.0f);
 	}
@@ -1598,7 +1630,10 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdollRighting(float DeltaTi
 	{
 		return;
 	}
-	bCrewRagdollKneeling = bKneel;
+	// Kneeling or face down: no sleep (both sleeps test this). Face down used to be allowed to sleep, and the forced sleep
+	// then put the body back to sleep in the same tick this woke it, so the roll never ran (crewfall at -30 deg: 29
+	// "forced to sleep" lines in a row, the body left at front Z -0.32; Docs/Gotchas.md)
+	bCrewRagdollKneeling = bKneel || bFaceDown;
 	if (bCrewLeashResting)
 	{
 		bCrewLeashResting = false;

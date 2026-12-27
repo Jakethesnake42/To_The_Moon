@@ -171,6 +171,10 @@ namespace CrewBodyTestLocal
 		bool bSlideEnded = false;
 		FVector SlideMark = FVector::ZeroVector;
 		float SlideCm = -1.0f;
+		// The capsule's travel after the limp (the owner's moves from before it knew), and after this machine's ragdoll came on
+		FVector LimpMark = FVector::ZeroVector;
+		FVector RagdollMark = FVector::ZeroVector;
+		double RagdollOnAt = -1.0;
 		bool bHeadMarked = false;
 		FVector HeadRelMark = FVector::ZeroVector;
 		float MaxHeadDrift = 0.0f;
@@ -689,6 +693,8 @@ namespace CrewBodyTestLocal
 				if ((In > 0.6 && SlidePeak > CrewBodyTestBlackoutMinSpeed && FlatSpeed(B) > 0.95f * SlidePeak) || In > 3.0)
 				{
 					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest"));
+					LimpMark = B->GetActorLocation();
+					RagdollOnAt = -1.0;
 					SettleFastAt = Now;
 					SettleFastest = 0.0f;
 					bSlideStarted = false;
@@ -717,6 +723,11 @@ namespace CrewBodyTestLocal
 				{
 					Mark = B->GetActorLocation();
 				}
+				if (RagdollOnAt < 0.0 && B->GetMesh() && B->GetMesh()->IsSimulatingPhysics())
+				{
+					RagdollOnAt = In;
+					RagdollMark = B->GetActorLocation();
+				}
 				SettleSample(B, Now);
 				if (In > 3.0)
 				{
@@ -725,6 +736,13 @@ namespace CrewBodyTestLocal
 					Check(bSlideEnded && SlideCm < CrewBodyTestBlackoutSlideCm,
 						FString::Printf(TEXT("blackout: slid %.1f cm once braking (want < %.0f)%s"), SlideCm, CrewBodyTestBlackoutSlideCm, bSlideEnded ? TEXT("") : TEXT(", never stopped")));
 					Results.Add(FString::Printf(TEXT("blackout at %.0fcm/s slid %.1fcm"), SlidePeak, SlideCm));
+					// The slide above starts at the braking: the run on the owner's old moves before it is not in it
+					const float AfterLimp = static_cast<float>(FVector::Dist2D(LimpMark, B->GetActorLocation()));
+					const float AfterRagdoll = RagdollOnAt >= 0.0 ? static_cast<float>(FVector::Dist2D(RagdollMark, B->GetActorLocation())) : -1.0f;
+					Check(RagdollOnAt >= 0.0 && AfterRagdoll < CrewBodyTestBlackoutSlideCm,
+						FString::Printf(TEXT("blackout: the capsule ran %.0f cm after the limp; the ragdoll came on %.2f s in, and the capsule moved %.0f cm after that (want < %.0f: not dragged)"),
+							AfterLimp, RagdollOnAt, AfterRagdoll, CrewBodyTestBlackoutSlideCm));
+					Results.Add(FString::Printf(TEXT("ran %.0fcm after the limp, %.0fcm after the ragdoll"), AfterLimp, AfterRagdoll));
 					const float Drift = static_cast<float>(FVector::Dist2D(Mark, B->GetActorLocation()));
 					const float HalfHeight = HalfHeightOf(B);
 					Check(Drift <= CrewBodyTestLimpDriftCm, FString::Printf(TEXT("limp: drifted %.1f cm in 2.25 s with W held (want <= %.0f)"), Drift, CrewBodyTestLimpDriftCm));
@@ -947,9 +965,6 @@ namespace CrewBodyTestLocal
 					}
 					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest no controller"));
 					Place(*B, BodySpot + FVector(0.0f, 0.0f, 80.0f), In2D);
-					// The host out of the fall's way: it stood 120 cm behind the body, and the fixed fall side laid the head
-					// against its capsule every time (a body resting on a friend, not the settle on the floor this step checks)
-					Place(*H, BodySpot + DoorOut * 120.0f + FVector::CrossProduct(FVector::UpVector, In2D) * 150.0f, In2D);
 					Mark = B->GetActorLocation();
 					SettleFastAt = Now;
 					SettleFastest = 0.0f;
