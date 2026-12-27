@@ -48,6 +48,8 @@ namespace TTMDispatchConsoleLocal
 	const TCHAR* const DispatchHeaderFontPath = TEXT("/Game/Art/FirstPlayable/Fonts/Font_Dispatch_Header.Font_Dispatch_Header");
 	const FName DispatchParamCard(TEXT("Card"));
 	const FName DispatchParamBrightness(TEXT("Brightness"));
+	const FName DispatchParamBandBrightness(TEXT("BandBrightness"));
+	const FName DispatchParamMask(TEXT("Mask"));
 
 	/** The sockets without the art (UE cm, Art/FirstPlayable/import_report_Dispatch.txt): key Y 38 / 0 / -38. */
 	constexpr float DispatchKeyY[ADispatchConsole::KeyCount] = { 38.0f, 0.0f, -38.0f };
@@ -83,6 +85,9 @@ namespace TTMDispatchConsoleLocal
 	constexpr float DispatchBrightSelected = 2.1f;
 	constexpr float DispatchBrightOther = 0.86f;
 	constexpr float DispatchBrightLocked = 0.6f;
+	/** Review 3 (S3-M1): the header band, the field band and the border keep their swatch in every state; only the paper
+	 *  takes the state's brightness (the card mask: 1 paper, 0 bands). The unselected card's value. */
+	constexpr float DispatchBrightBand = 0.86f;
 	/** COMING SOON TO GATE 3: cap 1.8 cm (the brief's 2.0 does not fit the 30.4 cm box in Roboto even at 80 %). */
 	constexpr float DispatchBannerCapCm = 1.8f;
 	/** The selected card's Signal Blue border, just inside the card edge (Review 2, call 1). */
@@ -1149,6 +1154,7 @@ void ADispatchConsole::EnsureCards()
 	UMaterialInterface* CardMaterial = Cast<UMaterialInterface>(StaticLoadObject(UMaterialInterface::StaticClass(), nullptr, DispatchCardMaterialPath,
 		nullptr, LOAD_NoWarn | LOAD_Quiet));
 	CardTargets.Reset();
+	CardMasks.Reset();
 	CardMaterials.Reset();
 	for (int32 K = 0; K < KeyCount; ++K)
 	{
@@ -1158,11 +1164,21 @@ void ADispatchConsole::EnsureCards()
 		UMaterialInterface* Slot = CardFaces[K]->GetMaterial(0);
 		const bool bSlotIsCard = Slot && Slot->GetBaseMaterial() && Slot->GetBaseMaterial()->GetName().Contains(TEXT("DispatchCard"));
 		UMaterialInstanceDynamic* MID = (bSlotIsCard || CardMaterial) ? CardFaces[K]->CreateDynamicMaterialInstance(0, bSlotIsCard ? Slot : CardMaterial) : nullptr;
+		// The paper mask (R8, the card's size): 1 on the paper, 0 on the bands and the border, drawn with opaque rects in
+		// the same pass as the card. Not the card target's alpha: text blended over a band writes its coverage there
+		UTextureRenderTarget2D* Mask = UKismetRenderingLibrary::CreateRenderTarget2D(this, DispatchCardW, DispatchCardH, RTF_R8,
+			FLinearColor::White, false);
 		if (MID && Target)
 		{
 			MID->SetTextureParameterValue(DispatchParamCard, Target);
+			if (Mask)
+			{
+				MID->SetTextureParameterValue(DispatchParamMask, Mask);
+			}
+			MID->SetScalarParameterValue(DispatchParamBandBrightness, DispatchBrightBand);
 		}
 		CardTargets.Add(Target);
+		CardMasks.Add(Mask);
 		CardMaterials.Add(MID);
 	}
 }
@@ -1217,6 +1233,8 @@ void ADispatchConsole::DrawCard(int32 Index, const FDispatchCardView& View)
 	const FLinearColor Band = View.bLocked ? DispatchRegolith : (K == 0 ? DispatchSlate : (K == 1 ? DispatchTeal : DispatchOrange));
 	const FLinearColor BandText = (View.bLocked || K == 2) ? DispatchInk : DispatchCream;
 	DispatchDrawRect(Canvas, 0.0f, 0.0f, W, DispatchCm(7.0f) - 3.0f, Band);
+	TArray<FBox2D> BandRects;		// the mask's band areas (px), the same rects as drawn
+	BandRects.Add(FBox2D(FVector2D(0.0f, 0.0f), FVector2D(W, DispatchCm(7.0f) - 3.0f)));
 	DispatchDrawText(Canvas, Fonts, EDispatchFace::Header, View.Word, Left, DispatchMid(0.0f, 7.0f), 0.0f, TextW, BandText);
 
 	// Rows 1-3: the contract, what's aboard (with the key's icon), the pay
@@ -1268,6 +1286,7 @@ void ADispatchConsole::DrawCard(int32 Index, const FDispatchCardView& View)
 		if (View.FieldKind > 0)
 		{
 			DispatchDrawRect(Canvas, BX, BY, BW, BH, DispatchRed);
+			BandRects.Add(FBox2D(FVector2D(BX, BY), FVector2D(BX + BW, BY + BH)));
 			const FVector2D Top(IconX + IconS * 0.5f, FieldMid - IconS * 0.45f);
 			const FVector2D Right(IconX + IconS, FieldMid + IconS * 0.42f);
 			const FVector2D LeftPt(IconX, FieldMid + IconS * 0.42f);
@@ -1283,6 +1302,7 @@ void ADispatchConsole::DrawCard(int32 Index, const FDispatchCardView& View)
 		else
 		{
 			DispatchDrawRect(Canvas, BX, BY, BW, BH, DispatchStationPanel);
+			BandRects.Add(FBox2D(FVector2D(BX, BY), FVector2D(BX + BW, BY + BH)));
 			DispatchDrawDisc(Canvas, FVector2D(IconX + IconS * 0.5f, FieldMid), IconS * 0.5f, DispatchGreen);
 			DispatchDrawLine(Canvas, FVector2D(IconX + IconS * 0.25f, FieldMid + IconS * 0.02f), FVector2D(IconX + IconS * 0.44f, FieldMid + IconS * 0.22f),
 				5.0f, DispatchInk);
@@ -1301,8 +1321,30 @@ void ADispatchConsole::DrawCard(int32 Index, const FDispatchCardView& View)
 		DispatchDrawRect(Canvas, 0.0f, H - B, W, B, DispatchBlue);
 		DispatchDrawRect(Canvas, 0.0f, B, B, H - 2.0f * B, DispatchBlue);
 		DispatchDrawRect(Canvas, W - B, B, B, H - 2.0f * B, DispatchBlue);
+		BandRects.Add(FBox2D(FVector2D(0.0f, 0.0f), FVector2D(W, B)));
+		BandRects.Add(FBox2D(FVector2D(0.0f, H - B), FVector2D(W, H)));
+		BandRects.Add(FBox2D(FVector2D(0.0f, B), FVector2D(B, H - B)));
+		BandRects.Add(FBox2D(FVector2D(W - B, B), FVector2D(W, H - B)));
 	}
 	UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, Context);
+
+	// The paper mask: white paper, black bands and border (opaque rects only, so no edge carries a text's coverage)
+	UTextureRenderTarget2D* Mask = CardMasks.IsValidIndex(Index) ? CardMasks[Index].Get() : nullptr;
+	UCanvas* MaskCanvas = nullptr;
+	FDrawToRenderTargetContext MaskContext;
+	if (Mask)
+	{
+		UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(this, Mask, MaskCanvas, Size, MaskContext);
+		if (MaskCanvas)
+		{
+			DispatchDrawRect(MaskCanvas, 0.0f, 0.0f, W, static_cast<float>(DispatchCardH), FLinearColor::White);
+			for (const FBox2D& R : BandRects)
+			{
+				DispatchDrawRect(MaskCanvas, R.Min.X, R.Min.Y, R.Max.X - R.Min.X, R.Max.Y - R.Min.Y, FLinearColor::Black);
+			}
+		}
+		UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, MaskContext);
+	}
 }
 
 void ADispatchConsole::Tick(float DeltaSeconds)

@@ -257,6 +257,10 @@ protected:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTextureRenderTarget2D>> CardTargets;
 
+	/** Each card's paper mask (R8): 1 on the paper, 0 on the header band, the field band and the border (S3-M1). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextureRenderTarget2D>> CardMasks;
+
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> CardMaterials;
 

@@ -516,3 +516,10 @@ Try to break it:
     to judge). The selected card's Signal Blue border is drawn into its texture; a selection change redraws the card in
     place with no flip (the flip stays for content changes), on every machine from the replicated selection
     [Claude, 27 Dec 2026].
+21. S3-M1 (art Review 3): the state's brightness lifts only the paper. Each card has a second render target, an R8
+    paper mask the card's size (1 paper, 0 on the header band, the field band and the Signal Blue border), drawn with
+    opaque rects in the same pass; `M_DispatchCard` emissive = Card x `EyeAdaptationInverse` x
+    `lerp(BandBrightness 0.86, Brightness, Mask.R)`. A separate mask rather than the card target's alpha: canvas text
+    blended over a band would write its coverage into the alpha and lift a fringe round the band text. A locked card's
+    Regolith header now also sits at 0.86 (about 180 grey over a 169 face). Lvl_CargoRun is off `MapsToCook` (6.7):
+    only test code loads it, and the map stays for the tests [Claude, 27 Dec 2026].
