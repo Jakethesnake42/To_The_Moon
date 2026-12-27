@@ -1,7 +1,7 @@
 """Switch-on S3 placement (Docs/SwitchOn_Plan.md 6.1, 6.7 and 4.2), for editor-operator. In /Game/Maps/Test/Lvl_PassengerRun:
   1. the Gibby Dispatch Console (ADispatchConsole, label S3_DispatchConsole) on the Gate 3 deck beside the OPEN THE GATE
      lever (R2_GateLever at (-210, 870, 35) yaw -90 in r2_place.py): at CONSOLE, its front (+X) toward the deck, 230 cm
-     to the lever's left as you face the terminal, so the two read as one control desk;
+     to the lever's right as you face the terminal, so the two read as one control desk;
   2. C-02 (BP_Crate_Standard, ManifestId C-02) on the spot it has in Lvl_CargoRun, with RunTypeMask Cargo (1): it flies on
      freight runs only, so a cargo run has 4 crates and a combo run keeps 3;
   3. bUsePoppedTieDown on the hold's wall zone actor (AShipWallZoneActor, Zone CargoHold), and its TieDownRelative copied
@@ -42,6 +42,10 @@ def _eas():
 def _load(path):
     world = unreal.EditorLevelLibrary.get_editor_world()
     if world is None or world.get_path_name().split('.')[0] != path:
+        # load_level drops unsaved map changes without asking (Docs/Gotchas.md)
+        dirty = [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()]
+        if dirty:
+            raise RuntimeError('[S3P] unsaved map changes in %s: save or discard them first' % ', '.join(dirty))
         _les().load_level(path)
     return _eas().get_all_level_actors()
 
@@ -60,7 +64,7 @@ def _crate(actors, manifest_id):
 
 def _hold_zone(actors):
     for a in actors:
-        if a.get_class().get_name() == 'ShipWallZoneActor' and str(a.get_editor_property('zone')).endswith('CARGO_HOLD'):
+        if a.get_class().get_name() == 'ShipWallZoneActor' and a.get_editor_property('zone') == unreal.ShipDamageZone.CARGO_HOLD:
             return a
     return None
 
@@ -72,7 +76,7 @@ def place():
     crate_xf = src.get_actor_transform() if src else None
     _log('%s: %s at %s' % (CARGO_MAP, CRATE_ID, crate_xf.translation if crate_xf else 'MISSING'))
     hold = _hold_zone(acts)
-    tie = hold.get_editor_property('tie_down_relative') if hold else None
+    tie = hold.get_editor_property('tie_down_relative').copy() if hold else None
     _log('%s: hold zone %s, bUsePoppedTieDown %s, TieDownRelative %s' % (CARGO_MAP, hold.get_actor_label() if hold else 'MISSING',
          hold.get_editor_property('use_popped_tie_down') if hold else '-', tie.translation if tie else '-'))
 
@@ -106,10 +110,13 @@ def place():
                      (a.get_actor_location() - loc).length()))
         crate = _eas().spawn_actor_from_object(bp, loc, crate_xf.rotation.rotator())
         crate.set_actor_label(CRATE_ID)
-        item = _item(crate)
-        item.set_editor_property('manifest_id', CRATE_ID)
-        item.set_editor_property('run_type_mask', MASK_CARGO)
+        # Each set reruns the construction script and may replace the component: fetch it again every time
+        _item(crate).set_editor_property('manifest_id', CRATE_ID)
+        _item(crate).set_editor_property('run_type_mask', MASK_CARGO)
         crate.modify()
+        item = _item(crate)
+        if str(item.get_editor_property('manifest_id')) != CRATE_ID or item.get_editor_property('run_type_mask') != MASK_CARGO:
+            _log('FAIL %s did not keep its id and mask' % CRATE_ID)
         _log('%s (%s) at %s, run_type_mask %s' % (CRATE_ID, CRATE_BP, loc, item.get_editor_property('run_type_mask')))
 
     hold = _hold_zone(_eas().get_all_level_actors())

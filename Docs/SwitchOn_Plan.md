@@ -1,6 +1,6 @@
 # Switch-On Plan: turn on what is built, and let the crew pick the run (stages S1-S3)
 
-**Status (25 Dec 2026): S1 and S2 built (claude/switchon-s1, cdba186), needs playtest; 4.2 (popped tie-down in the passenger level) not set yet. S3 not built.** Owner: game-designer. Comes **straight after R3 and before the
+**Status (25 Dec 2026): S1 and S2 built (claude/switchon-s1, cdba186), needs playtest; 4.2 (popped tie-down in the passenger level) not set yet. S3 built in C++ (0e20122), not run; templates not filled, console and C-02 not placed.** Owner: game-designer. Comes **straight after R3 and before the
 pillbox (P1-P3)** in milestone 5 (`Docs/Roadmap.md`). Every call is **[Claude, 25 Dec 2026]** unless marked; Jake is
 away, so change any. Numbers are PLACEHOLDERS for economy-designer unless they quote the built game.
 
@@ -381,6 +381,35 @@ Try to break it:
 - [ ] Shake a full hold (launch with loose crates): bumps do not turn into a roar, no network hitch.
 - [ ] `ttm.Field.Gentle` and `NavField` while a field is awake: the field does not change under you.
 - [ ] Finish a run as a TOTAL LOSS on the light field: the next field is still light.
+
+### S3 playtest checklist (reviewer-qa, 27 Dec 2026)
+
+Before playing: fill the templates, place the console (fix and check the script first), run `dispatch_headless.sh`.
+
+Solo:
+- [ ] Fresh company: the session starts on FREIGHT; PASSENGERS and COMBO buzz and say what opens them.
+- [ ] After one run, "NEW AT GATE 3: passenger runs!" and the key opens; after a passenger run, COMBO.
+- [ ] FREIGHT, COMBO, PASSENGERS, FREIGHT: the dock shows 4 crates / 3 crates and bags / bags / 4 crates. Nothing floats, falls or is left behind.
+- [ ] Each card reads clearly from the deck; the pay matches what a perfect run pays.
+- [ ] Order from the Wish Book, change run, open the gate: the order arrives and the bank is charged once.
+- [ ] A passenger run chosen at the console boards one roster; its launch, checklist and payout are that run's.
+- [ ] The console stands flat, clear of the lever, the rail and the departure board.
+
+2 players:
+- [ ] The client presses: bell and "would like" on both screens, nothing moves. Spam it: one notice per 5 s.
+- [ ] The host changes the run while the client stands among the crates, walks into them, or presses E on one: the client sees the same crates vanish and return, in the right places.
+- [ ] A client joins after a change: same key down, same cards, board and dock, with no clunk, flip or clack on joining.
+- [ ] Both Next run HUD lines read right (host: change it; client: suggest).
+
+With lag (`Net PktLag=150`, `Net PktLoss=2`):
+- [ ] Changes reach the client's cards, board and dock together within a moment; no crate hangs in mid-air or stays solid while hidden.
+
+Try to break it:
+- [ ] Client presses a key in the same moment the host finishes OPEN THE GATE; host starts holding the lever and then presses a key.
+- [ ] Alternate COMBO and FREIGHT as fast as allowed: one oversize item on COMBO (it can reroll), never two, no crates under the deck.
+- [ ] Change run while wearing a suit, holding a welder, pushing the cart or holding the fuel nozzle: everything goes home cleanly.
+- [ ] Client disconnects just after ringing; host presses a key while the client is still loading in.
+- [ ] Packaged build: cards, tape, lamps and the three sounds present.
 
 ## 9. Playtest checklist (Jake's crew, after S3)
 
