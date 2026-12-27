@@ -435,7 +435,7 @@ Try to break it:
 - [ ] Black out on the moving ship, in a jolt, and outside: nothing stretches or flies off.
 - [ ] After a respawn with `Net PktLag=100`, `Net PktLoss=2`, A walks off at once: no snap back. Repeat 10 times.
 - [ ] Kill A, then start a new mission (or `Revive`) within a second, while A holds W: A can still move on the host's screen afterwards.
-- [ ] A has been in the body for over a minute before that: same check (a stuck server copy would last about that long).
+- [ ] A has been in the body for about a minute (under two) before that: same check (a stuck server copy would last about as long as A had been in the body).
 - [ ] A joins while B's body is already lying: it does not jump or fall again.
 
 ## 9. Playtest checklist (Jake's crew, after S3)
