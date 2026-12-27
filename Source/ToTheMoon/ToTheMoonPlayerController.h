@@ -770,6 +770,19 @@ public:
 	UFUNCTION(Exec)
 	void RepairReset();
 
+	/** Pillbox P1 debug (Flight/PillboxTurret.h), server: Pillbox man (seat yourself from the cord, no reach), drop,
+	 *  status. */
+	UFUNCTION(Exec)
+	void Pillbox(const FString& Args);
+
+	/** Pillbox P1, this machine: PillboxMeasure on|off logs the M1-M5 numbers ([Pillbox] M1 ... lines) in a field. */
+	UFUNCTION(Exec)
+	void PillboxMeasure(const FString& OnOff);
+
+	/** Pillbox P1: the seated gunner's aim (the turret frame, two uint16), 20 Hz, unreliable. Ships in Shipping. */
+	UFUNCTION(Server, Unreliable)
+	void ServerPillboxAim(uint16 YawQ, uint16 PitchQ);
+
 	/** EVA debug (F6a, EVA/EvaDebug.h): EvaSuit [on|off], EvaCycle [open|close] [force], EvaOut, EvaIn, EvaTether <m>,
 	 *  EvaLock [on|off], EvaShake [cm/s], EvaUnclip, EvaStatus [server]. Run on the server except EvaStatus. */
 	UFUNCTION(Exec)
@@ -926,6 +939,10 @@ protected:
 	/** Server: the Eva* debug commands (empty in Shipping). */
 	UFUNCTION(Server, Reliable)
 	void ServerEvaCommand(const FString& Command, const FString& Args);
+
+	/** Server: the Pillbox debug commands (empty in Shipping). */
+	UFUNCTION(Server, Reliable)
+	void ServerPillboxCommand(const FString& Args);
 
 	/** Server: the stage 17 vitals debug commands (empty in Shipping). */
 	UFUNCTION(Server, Reliable)

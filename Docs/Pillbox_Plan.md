@@ -222,6 +222,22 @@ Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "d
 
 **Smallest version worth playtesting:** P1 + P2 with small rocks only, AUTO through the starter field, one gunner.
 
+**P1 build calls (gameplay-coder) [Claude, 27 Dec 2026]:**
+- The fit is `IsFitted(UPG_Pillbox)` (ownership or `ttm.Upgrade.Force pillbox on`), not `bHasPillbox`; UPG_Pillbox stays InShop 0.
+  Fitted, the turret hides the level's cap and ceiling hatch meshes itself (found by mesh name within 4 m; the cap's
+  collision goes off) and puffs at the collar and the hatch on a live change.
+- One `APillboxGunnerSeat` per turret, spawned by the server at the turret's origin: the pilot seat's rules and refusals
+  (copilot-style, no nav), free yaw, pitch -5..85, starts at 10 up. The capsule shrinks to r30 / half height 40 centred
+  70 cm below the turret origin (HF 300: in the hatch well, inside the cabin volumes) on every machine.
+- Pulling the cord drops the ladder; the seat takes the player 0.4 s later. The ladder rolls up 2 s after the seat empties.
+- Dropping out (Space, the cord again, blackout, disconnect, a new mission, the part removed) lands on the cabin floor under
+  the hatch, else 60 cm fore or aft along the aisle; a passenger within 60 cm is asked to step aside.
+- Aim: the seated machine turns its own bubble at once and sends yaw and pitch as two uint16 at up to 20 Hz; the server
+  clamps the pitch and replicates it; everyone else turns the bubble at 120 deg/s and the barrels at 90 deg/s. Within
+  20 deg of aft the barrels stop at +14 and the panel reads COLLAR.
+- P1 is SAFE everywhere: the SAFE lamp is lit, the trigger (LMB or right trigger) only dry-clicks, the heat needle rests at 0.
+- The threat repeater shows the cockpit radar's own lamps on this machine (dark when the scope is dark).
+
 ## 12. Open questions for Jake
 
 1. Rope ladder and dangling legs: funny or too silly for the crew's own ship?
