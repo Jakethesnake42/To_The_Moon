@@ -272,6 +272,20 @@ SETS = {
         'SM_Pillbox_Collar', 'SM_Pillbox_Bubble', 'SM_Pillbox_Barrel', 'SM_Pillbox_HeatNeedle',
         'SM_Pillbox_Lamp_Safe_Off', 'SM_Pillbox_Lamp_Safe_On', 'SM_Pillbox_Lamp_Hot_Off', 'SM_Pillbox_Lamp_Hot_On',
         'SM_Pillbox_RopeLadder_Rolled', 'SM_Pillbox_RopeLadder_Down', 'SM_Pillbox_Bolt',
+        'SM_Pillbox_BandRepeater', 'SM_Pillbox_RockLamp_Off', 'SM_Pillbox_RockLamp_On', 'SM_Pillbox_CollisionLamp_Off',
+        'SM_Pillbox_CollisionLamp_On', 'SM_Pillbox_ThreatArrow_Off', 'SM_Pillbox_ThreatArrow_On',
+        'SM_FX_Puff_Regolith', 'SM_FX_Shard_Chrome',
+    ],
+    # Pillbox Review 1 (in game): the thin gunsight with two struts (ThreatRepeater socket 4.7 cm to port) and the
+    # hung placard beside the hatch. Same slots, sockets and hulls otherwise.
+    'PillboxR1': ['SM_Pillbox_Bubble', 'SM_Pillbox_Collar'],
+    # Pillbox Review 2: the band repeater (SM_Pillbox_BandRepeater on the Bubble's ThreatRepeater, which moved to its
+    # face centre; the grip box lost the bar's bracket), its own lenses at cap 3.0 (Hazard Red lit), the third glint
+    # strip on the dome, and the pillbox fit puff's particle meshes (Regolith dust, chrome chips)
+    'PillboxR2': [
+        'SM_Pillbox_Bubble', 'SM_Pillbox_BandRepeater', 'SM_Pillbox_RockLamp_Off', 'SM_Pillbox_RockLamp_On',
+        'SM_Pillbox_CollisionLamp_Off', 'SM_Pillbox_CollisionLamp_On', 'SM_Pillbox_ThreatArrow_Off',
+        'SM_Pillbox_ThreatArrow_On', 'SM_FX_Puff_Regolith', 'SM_FX_Shard_Chrome',
     ],
     # Docs/Art/Docking_Brief.md (build_docking.py): F7 docking station, DOCK camera, Gibby's Orbital Depot berth 3
     # and station, the approach gate. The panel's screen slot is named M_HullCamScreen (run F6d once before it).
@@ -522,6 +536,8 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          'SM_Suit_ChestLamp_On', 'SM_Suit_Beacon_On', 'SM_FlightDeck_CrewLamp_On', 'SM_FlightDeck_AdriftLamp_On',
          # Pillbox: the lit lamps and the zap-ring bolt
          'SM_Pillbox_Lamp_Safe_On', 'SM_Pillbox_Lamp_Hot_On', 'SM_Pillbox_Bolt',
+         # Review 2: the band repeater's lit lenses (Hazard Red; their Ink legends sit on non-glow cells)
+         'SM_Pillbox_RockLamp_On', 'SM_Pillbox_CollisionLamp_On', 'SM_Pillbox_ThreatArrow_On',
          # Docking (F7): the lit annunciator tiles, strike lamps, the cockpit repeater, the berth lights and beacons
          'SM_DockStation_Tile_StandBy_On', 'SM_DockStation_Tile_YouHaveControl_On', 'SM_DockStation_Tile_AutoHasControl_On',
          'SM_DockStation_Tile_TugHasControl_On', 'SM_DockStation_Tile_OnCentre_On', 'SM_DockStation_Tile_TooFast_On',

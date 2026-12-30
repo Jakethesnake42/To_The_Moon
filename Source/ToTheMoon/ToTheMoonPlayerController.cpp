@@ -40,6 +40,9 @@
 #include "Flight/ShipNavComponent.h"
 #include "Flight/PilotSeat.h"
 #include "Flight/CrewJumpSeat.h"
+#include "Flight/PillboxGunnerSeat.h"
+#include "Flight/PillboxTurret.h"
+#include "Components/BoxComponent.h"
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Flight/RadarScopeComponent.h"
 #include "Flight/HullCamMonitor.h"
@@ -352,8 +355,9 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 	APilotSeat* const OwnSeat = APilotSeat::FindSeatOccupiedBy(GetPawn());
 	if (OwnSeat)
 	{
-		// Cabin refit: strapped into a jump seat, nothing is in reach: Use always gets up
-		if (Cast<ACrewJumpSeat>(OwnSeat))
+		// Cabin refit: strapped into a jump seat, nothing is in reach: Use always gets up. Pillbox P1: the same up in the
+		// dome (the cord is below you)
+		if (Cast<ACrewJumpSeat>(OwnSeat) || Cast<APillboxGunnerSeat>(OwnSeat))
 		{
 			return OwnSeat;
 		}
@@ -380,8 +384,12 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 			return HitPassenger->GetNetState().Seat.Get();
 		}
 
+		// Pillbox P1: the turret is usable only at its pull cord; its collar, dome and barrels are hull (no prompt, no Use)
+		const APillboxTurret* HitTurret = Cast<APillboxTurret>(HitActor);
+		const bool bTurretShell = HitTurret && Hit.GetComponent() != HitTurret->GetCordUseZone();
+
 		// A crewmate is never a Use target (F6c: a crew pawn is usable only as its owner's own D-ring, below)
-		if (HitActor && HitActor->Implements<UUseInteractable>() && !Cast<APawn>(HitActor))
+		if (HitActor && !bTurretShell && HitActor->Implements<UUseInteractable>() && !Cast<APawn>(HitActor))
 		{
 			return HitActor;
 		}
@@ -867,9 +875,14 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 	}
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseSightTrace), false, ControlledPawn);
 	TTMPaxTraceHelpers::IgnoreAttachedActors(ControlledPawn, Params);
-	// Seated: your own seat never blocks the controls in reach (its use zone is round your head)
-	if (APilotSeat* OwnSeat = APilotSeat::FindSeatOccupiedBy(ControlledPawn); OwnSeat && OwnSeat != Target)
+	// Seated: your own seat never blocks the controls in reach (its use zone is round your head), and is always in
+	// sight itself (getting up: the gunner's eye is inside the pillbox's collar and dome, which would block the trace)
+	if (APilotSeat* OwnSeat = APilotSeat::FindSeatOccupiedBy(ControlledPawn))
 	{
+		if (OwnSeat == Target)
+		{
+			return true;
+		}
 		Params.AddIgnoredActor(OwnSeat);
 	}
 	if (HeldTool)
@@ -3507,6 +3520,44 @@ void AToTheMoonPlayerController::EvaJob(const FString& ZoneAndWhat)
 {
 #if !UE_BUILD_SHIPPING
 	ServerEvaCommand(TEXT("Job"), ZoneAndWhat);
+#endif
+}
+
+void AToTheMoonPlayerController::Pillbox(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPillboxCommand(Args.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PillboxMeasure(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	const FString Word = OnOff.TrimStartAndEnd();
+	const bool bOn = Word.IsEmpty() ? !APillboxTurret::IsMeasureOn() : (Word.Equals(TEXT("on"), ESearchCase::IgnoreCase) || Word == TEXT("1"));
+	APillboxTurret::SetMeasure(this, bOn);
+	ClientMessage(FString::Printf(TEXT("[Ship] PillboxMeasure %s."), bOn ? TEXT("on") : TEXT("off")));
+#endif
+}
+
+void AToTheMoonPlayerController::ServerPillboxAim_Implementation(uint16 YawQ, uint16 PitchQ, uint16 StampMs)
+{
+	if (APillboxTurret* Turret = APillboxTurret::Get(this))
+	{
+		Turret->ServerReceiveAim(this, YawQ, PitchQ, StampMs);
+	}
+}
+
+void AToTheMoonPlayerController::ServerPillboxCommand_Implementation(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	APillboxTurret::RunServerCommand(this, Args.Left(64), Lines);
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogPillbox, Log, TEXT("[Pillbox] %s (requested by %s)"), *Lines[Index], *GetNameSafe(PlayerState));
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] Pillbox: %s"), *Lines[Index]) : Lines[Index]);
+	}
 #endif
 }
 

@@ -641,6 +641,13 @@ void URadarScopeComponent::UpdateThreatBar(ERadarAntennaCondition Antenna, doubl
 	SetLens(Deck.ArrowRight, Deck.ArrowOff, Deck.ArrowOn, bRight);
 	SetLens(Deck.ArrowHigh, Deck.ArrowOff, Deck.ArrowOn, bHigh);
 	SetLens(Deck.ArrowLow, Deck.ArrowOff, Deck.ArrowOn, bLow);
+	ThreatLamps.bRock = bRockOn;
+	ThreatLamps.bCollision = bCollisionOn;
+	ThreatLamps.bCollisionLit = bCollisionLit;
+	ThreatLamps.bLeft = bLeft;
+	ThreatLamps.bRight = bRight;
+	ThreatLamps.bHigh = bHigh;
+	ThreatLamps.bLow = bLow;
 
 	// One log line per change of the bar (not per blink): the test reads this
 	FString Text = TEXT("dark");

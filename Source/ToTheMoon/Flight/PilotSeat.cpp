@@ -400,6 +400,7 @@ void APilotSeat::SeatPawnLocally(APawn* Pawn)
 
 	// The body faces the seat's forward; looking around turns only the camera (server and owning client must agree)
 	Pawn->bUseControllerRotationYaw = false;
+	OnSeatedPoseChanged(Pawn, true);
 
 	// The owning client puts itself in the seat too, so the server's next correction finds it already there
 	if (!HasAuthority() && Pawn->IsLocallyControlled())
@@ -427,6 +428,7 @@ void APilotSeat::ReleasePawnLocally(APawn* Pawn)
 	{
 		return;
 	}
+	OnSeatedPoseChanged(Pawn, false);
 
 	// Give the body its yaw rule back, unless a scripted roll has the cabin gravity turned (F2): the roll owns the rotation
 	// rules then (controller yaw off) and restores the yaw rule itself when it ends. Only the roll turns a crew member's
@@ -637,6 +639,7 @@ bool APilotSeat::ServerSit(APlayerController* User, FText& OutRefusal)
 	}
 
 	ServerSitFromLocation = Pawn->GetActorLocation();
+	OnSeatedPoseChanged(Pawn, true);
 
 	// Teleport first, then movement None: the teleport's floor check would switch a None character to Falling
 	Pawn->TeleportTo(GetSeatedPawnLocation(Pawn), GetSeatFacing(), false, true);
@@ -706,6 +709,8 @@ void APilotSeat::ServerLeave(const TCHAR* Why, bool bMoveToExit)
 	FVector Exit = FVector::ZeroVector;
 	if (bPawnAlive)
 	{
+		// The seat's pose off first (the gunner seat's capsule back to full size before the stand-up teleport)
+		OnSeatedPoseChanged(Pawn, false);
 		if (ACharacter* Character = Cast<ACharacter>(Pawn))
 		{
 			if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
@@ -953,8 +958,9 @@ void APilotSeat::BeginLocalPilot(APawn* Pawn)
 		bCameraLimitsSaved = true;
 		CameraManager->ViewPitchMin = SeatedLookPitchMinDeg;
 		CameraManager->ViewPitchMax = SeatedLookPitchMaxDeg;
-		CameraManager->ViewYawMin = Facing.Yaw - SeatedLookYawLimitDeg;
-		CameraManager->ViewYawMax = Facing.Yaw + SeatedLookYawLimitDeg;
+		// Pillbox P1: the gunner's look is free all the way round (only that seat sets bSeatedFreeYaw)
+		CameraManager->ViewYawMin = bSeatedFreeYaw ? 0.0f : Facing.Yaw - SeatedLookYawLimitDeg;
+		CameraManager->ViewYawMax = bSeatedFreeYaw ? 359.999f : Facing.Yaw + SeatedLookYawLimitDeg;
 	}
 
 	// The pilot's keys (consumes W/A/S/D, Shift, Ctrl, the wheel, Space and the mouse buttons while seated)

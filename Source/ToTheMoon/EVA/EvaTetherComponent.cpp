@@ -12,6 +12,8 @@
 #include "Physics/GrabbableComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/FlightDeckAssets.h"
+#include "Company/CompanyTypes.h"
+#include "Company/UpgradeFit.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -161,6 +163,14 @@ namespace TTMEvaTetherWrapLocal
 
 	using FTTMEvaWrapPoly16 = TArray<FVector2D, TInlineAllocator<16>>;
 	using FTTMEvaWrapPoly4 = TArray<FVector2D, TInlineAllocator<4>>;
+	using FTTMEvaWrapObstacle = FTTMEvaTetherPath::FObstacle;
+
+	/** Is the Rock-Buster fitted (the collar and dome on the crown in place of the low cap)? */
+	bool TTMEvaWrapPillboxFitted(const UObject* WorldContextObject)
+	{
+		const UUpgradeFitSubsystem* Fit = UUpgradeFitSubsystem::Get(WorldContextObject);
+		return Fit && Fit->IsSeeded() && Fit->IsFitted(TTMUpgrades::Pillbox());
+	}
 
 	/** Is Q inside the convex counter-clockwise polygon (on the edge counts as inside)? */
 	template <typename PolyType>
@@ -245,7 +255,8 @@ namespace TTMEvaTetherWrapLocal
 	}
 
 	/** The convex counter-clockwise polygon grown outward by By (cm). */
-	void TTMEvaWrapGrow(const FTTMEvaWrapPoly4& In, float By, FTTMEvaWrapPoly4& Out)
+	template <typename InPolyType, typename OutPolyType>
+	void TTMEvaWrapGrow(const InPolyType& In, float By, OutPolyType& Out)
 	{
 		const int32 Count = In.Num();
 		Out.Reset();
@@ -550,8 +561,9 @@ namespace TTMEvaTetherWrapLocal
 		return BestLength;
 	}
 
-	/** Does the leg A-B cut the fin (its slab, standoff included, inside its outline grown by the standoff)? */
-	bool TTMEvaWrapCutsFin(const FTTMEvaTetherPath& Path, const FVector& A, const FVector& B)
+	/** Does the leg A-B cut the obstacle (the fin, the pillbox: its slab, standoff included, inside its outline grown by the
+	 *  standoff)? */
+	bool TTMEvaWrapCutsFin(const FTTMEvaTetherPath& Path, const FTTMEvaWrapObstacle& Ob, const FVector& A, const FVector& B)
 	{
 		FVector2D QA, QB;
 		float FA, FB;
@@ -562,15 +574,15 @@ namespace TTMEvaTetherWrapLocal
 		const double DU = QB.X - QA.X;
 		if (FMath::Abs(DU) < UE_KINDA_SMALL_NUMBER)
 		{
-			if (FMath::Abs(QA.X) > Path.FinSlabCm)
+			if (FMath::Abs(QA.X) > Ob.SlabCm)
 			{
 				return false;
 			}
 		}
 		else
 		{
-			double Ta = (-Path.FinSlabCm - QA.X) / DU;
-			double Tb = (Path.FinSlabCm - QA.X) / DU;
+			double Ta = (-Ob.SlabCm - QA.X) / DU;
+			double Tb = (Ob.SlabCm - QA.X) / DU;
 			if (Ta > Tb)
 			{
 				Swap(Ta, Tb);
@@ -584,12 +596,13 @@ namespace TTMEvaTetherWrapLocal
 		}
 		const FVector2D A2(FA, QA.Y);
 		const FVector2D B2(FB, QB.Y);
-		return TTMEvaWrapSegmentHits(Path.FinTest, FMath::Lerp(A2, B2, T0), FMath::Lerp(A2, B2, T1));
+		return TTMEvaWrapSegmentHits(Ob.Test, FMath::Lerp(A2, B2, T0), FMath::Lerp(A2, B2, T1));
 	}
 
 	/** In the fin's plane: the bends over its rim from A to B (the hull of A, B and the rim's corners on the side away from
 	 *  the root, seen along the leg). Appends them to OutOver; false if there are none. */
-	bool TTMEvaWrapFinChain(const FTTMEvaTetherPath& Path, const FVector& A, const FVector& B, FTTMEvaTetherPath::FBends& OutOver)
+	bool TTMEvaWrapFinChain(const FTTMEvaTetherPath& Path, const FTTMEvaWrapObstacle& Ob, const FVector& A, const FVector& B,
+		FTTMEvaTetherPath::FBends& OutOver)
 	{
 		FVector2D QA, QB;
 		float FA, FB;
@@ -605,15 +618,15 @@ namespace TTMEvaTetherWrapLocal
 		}
 		const FVector2D Dir = Along / Span;
 		FVector2D RootLow = FVector2D::ZeroVector;
-		for (const FVector2D& Corner : Path.FinRim)
+		for (const FVector2D& Corner : Ob.Rim)
 		{
 			RootLow += Corner;
 		}
-		RootLow /= Path.FinRim.Num();
+		RootLow /= Ob.Rim.Num();
 		RootLow.Y = Path.CrownY - 1000.0;
 		const double Side = FVector2D::CrossProduct(Dir, RootLow - A2) > 0.0 ? -1.0 : 1.0;
-		TArray<TPair<double, FVector2D>, TInlineAllocator<4>> Seen;
-		for (const FVector2D& Corner : Path.FinRim)
+		TArray<TPair<double, FVector2D>, TInlineAllocator<12>> Seen;
+		for (const FVector2D& Corner : Ob.Rim)
 		{
 			const double Off = FVector2D::CrossProduct(Dir, Corner - A2) * Side;
 			const double Proj = FVector2D::DotProduct(Corner - A2, Dir);
@@ -627,7 +640,7 @@ namespace TTMEvaTetherWrapLocal
 			return false;
 		}
 		Seen.Sort([](const TPair<double, FVector2D>& L, const TPair<double, FVector2D>& R) { return L.Key < R.Key; });
-		TArray<FVector2D, TInlineAllocator<6>> Chain;
+		TArray<FVector2D, TInlineAllocator<14>> Chain;
 		Chain.Add(A2);
 		auto Push = [&Chain, Side](const FVector2D& Next)
 		{
@@ -650,15 +663,16 @@ namespace TTMEvaTetherWrapLocal
 	}
 
 	/** The point of the fin's rim (above the crown; Right = Lateral) with the shortest A-rim-B line. */
-	bool TTMEvaWrapFinRimPoint(const FTTMEvaTetherPath& Path, const FVector& A, const FVector& B, double Lateral, FVector& OutAt, float& OutLength)
+	bool TTMEvaWrapFinRimPoint(const FTTMEvaTetherPath& Path, const FTTMEvaWrapObstacle& Ob, const FVector& A, const FVector& B, double Lateral,
+		FVector& OutAt, float& OutLength)
 	{
 		bool bAny = false;
 		OutLength = UE_BIG_NUMBER;
-		const int32 Count = Path.FinRim.Num();
+		const int32 Count = Ob.Rim.Num();
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
-			FVector2D E0 = Path.FinRim[Index];
-			FVector2D E1 = Path.FinRim[(Index + 1) % Count];
+			FVector2D E0 = Ob.Rim[Index];
+			FVector2D E1 = Ob.Rim[(Index + 1) % Count];
 			if (E0.Y < Path.CrownY && E1.Y < Path.CrownY)
 			{
 				continue;	// the root, in the hull
@@ -726,15 +740,16 @@ namespace TTMEvaTetherWrapLocal
 	 *  Round the fin: if the leg A-B cuts it, the shortest of: over its rim in its plane (the chain), or one bend on its rim
 	 *  in its plane or beside it on either side (kept only if neither new leg cuts it). Appends the bends; false if clear.
 	 */
-	bool TTMEvaWrapOverFin(const FTTMEvaTetherPath& Path, const FVector& A, const FVector& B, FTTMEvaTetherPath::FBends& OutOver)
+	bool TTMEvaWrapOverFin(const FTTMEvaTetherPath& Path, const FTTMEvaWrapObstacle& Ob, const FVector& A, const FVector& B,
+		FTTMEvaTetherPath::FBends& OutOver)
 	{
-		if (Path.FinTest.Num() < 3 || Path.FinRim.Num() < 3 || !TTMEvaWrapCutsFin(Path, A, B))
+		if (Ob.Test.Num() < 3 || Ob.Rim.Num() < 3 || !TTMEvaWrapCutsFin(Path, Ob, A, B))
 		{
 			return false;
 		}
 		FTTMEvaTetherPath::FBends Chain;
 		float BestLength = UE_BIG_NUMBER;
-		if (TTMEvaWrapFinChain(Path, A, B, Chain))
+		if (TTMEvaWrapFinChain(Path, Ob, A, B, Chain))
 		{
 			BestLength = static_cast<float>(FVector::Dist(A, Chain[0]) + FVector::Dist(Chain.Last(), B));
 			for (int32 Index = 1; Index < Chain.Num(); ++Index)
@@ -744,12 +759,12 @@ namespace TTMEvaTetherWrapLocal
 		}
 		bool bSingle = false;
 		FVector Single = FVector::ZeroVector;
-		for (const double Lateral : { 0.0, static_cast<double>(Path.FinSlabCm), -static_cast<double>(Path.FinSlabCm) })
+		for (const double Lateral : { 0.0, static_cast<double>(Ob.SlabCm), -static_cast<double>(Ob.SlabCm) })
 		{
 			FVector At;
 			float Length;
-			if (TTMEvaWrapFinRimPoint(Path, A, B, Lateral, At, Length) && Length < BestLength
-				&& !TTMEvaWrapCutsFin(Path, A, At) && !TTMEvaWrapCutsFin(Path, At, B))
+			if (TTMEvaWrapFinRimPoint(Path, Ob, A, B, Lateral, At, Length) && Length < BestLength
+				&& !TTMEvaWrapCutsFin(Path, Ob, A, At) && !TTMEvaWrapCutsFin(Path, Ob, At, B))
 			{
 				BestLength = Length;
 				Single = At;
@@ -769,28 +784,32 @@ namespace TTMEvaTetherWrapLocal
 		return false;
 	}
 
-	/** Each leg from the door's mouth on (Bends[1]; the last leg ends at P): round the fin where it would cut it. */
+	/** Each leg from the door's mouth on (Bends[1]; the last leg ends at P): round each obstacle (the fin, then the
+	 *  pillbox when fitted) where it would cut it. */
 	void TTMEvaWrapAvoidFin(const FTTMEvaTetherPath& Path, const FVector& P, FTTMEvaTetherPath::FBends& Bends)
 	{
-		if (Path.FinTest.Num() < 3 || Bends.Num() < 2)
+		for (const FTTMEvaWrapObstacle& Ob : Path.Obstacles)
 		{
-			return;
-		}
-		FTTMEvaTetherPath::FBends Out;
-		Out.Add(Bends[0]);
-		for (int32 Index = 1; Index <= Bends.Num(); ++Index)
-		{
-			const bool bToPawn = Index == Bends.Num();
-			if (Index >= 2)
+			if (Ob.Test.Num() < 3 || Bends.Num() < 2)
 			{
-				TTMEvaWrapOverFin(Path, Bends[Index - 1], bToPawn ? P : Bends[Index], Out);
+				continue;
 			}
-			if (!bToPawn)
+			FTTMEvaTetherPath::FBends Out;
+			Out.Add(Bends[0]);
+			for (int32 Index = 1; Index <= Bends.Num(); ++Index)
 			{
-				Out.Add(Bends[Index]);
+				const bool bToPawn = Index == Bends.Num();
+				if (Index >= 2)
+				{
+					TTMEvaWrapOverFin(Path, Ob, Bends[Index - 1], bToPawn ? P : Bends[Index], Out);
+				}
+				if (!bToPawn)
+				{
+					Out.Add(Bends[Index]);
+				}
 			}
+			Bends = MoveTemp(Out);
 		}
-		Bends = MoveTemp(Out);
 	}
 
 	/** The distance from P to the segment A-B. */
@@ -898,7 +917,7 @@ namespace TTMEvaTetherWrapLocal
 	/** The search's measure of an aft-edge parameter: the wrap from the door's mouth to the pawn, round the fin. */
 	float TTMEvaWrapSearchLength(const FTTMEvaTetherPath& Path, float SEdge, const FTTMEvaWrapTarget& Target)
 	{
-		if (Path.FinTest.Num() < 3)
+		if (Path.Obstacles.Num() == 0)
 		{
 			return TTMEvaWrapBuild(Path, SEdge, Target, nullptr);
 		}
@@ -1201,11 +1220,14 @@ bool FTTMEvaTetherPath::PushOutOfHull(FVector& InOutPoint) const
 	float Fwd;
 	TTMEvaWrapLocalOf(*this, InOutPoint, Q, Fwd);
 	bool bMoved = TTMEvaWrapPushOutOfSection(*this, Q, Fwd);
-	if (FinTest.Num() >= 3 && FMath::Abs(Q.X) < FinSlabCm && TTMEvaWrapInside(FinTest, FVector2D(Fwd, Q.Y)))
+	for (const FObstacle& Ob : Obstacles)
 	{
-		// Beside the fin: out to its side
-		Q.X = Q.X < 0.0 ? -FinSlabCm : FinSlabCm;
-		bMoved = true;
+		if (Ob.Test.Num() >= 3 && FMath::Abs(Q.X) < Ob.SlabCm && TTMEvaWrapInside(Ob.Test, FVector2D(Fwd, Q.Y)))
+		{
+			// Inside the fin or the pillbox: out to its side
+			Q.X = Q.X < 0.0 ? -Ob.SlabCm : Ob.SlabCm;
+			bMoved = true;
+		}
 	}
 	if (bMoved)
 	{
@@ -1299,14 +1321,20 @@ FTTMEvaTetherPath FTTMEvaTetherPath::Make(const UObject* WorldContextObject, con
 		Path.TipFwdCm = Path.Taper.Last().Fwd;
 	}
 
-	// The fin, in the (forward, up) plane, counter-clockwise
-	if (T.HullFinOutlineHf.Num() >= 3)
+	// The obstacles on the crown's centre line, in the (forward, up) plane, counter-clockwise: the fin, and the pillbox's
+	// collar and dome while it is fitted (UUpgradeFitSubsystem: the same on the owner and the server; else the roof cap,
+	// which was never in the wrap)
+	auto AddObstacle = [&Path, &T, Skin](const TArray<FVector2D>& OutlineHf, float OffsetXCm, float OffsetZCm, float HalfWidthCm, float RimExtraCm)
 	{
-		FTTMEvaWrapPoly4 Outline;
-		double Area = 0.0;
-		for (const FVector2D& Corner : T.HullFinOutlineHf)
+		if (OutlineHf.Num() < 3)
 		{
-			Outline.Add(FVector2D(Corner.X - T.HatchHfXCm, Corner.Y - T.HatchCentreZCm));
+			return;
+		}
+		TArray<FVector2D, TInlineAllocator<12>> Outline;
+		double Area = 0.0;
+		for (const FVector2D& Corner : OutlineHf)
+		{
+			Outline.Add(FVector2D(Corner.X + OffsetXCm - T.HatchHfXCm, Corner.Y + OffsetZCm - T.HatchCentreZCm));
 		}
 		for (int32 Index = 0; Index < Outline.Num(); ++Index)
 		{
@@ -1316,9 +1344,16 @@ FTTMEvaTetherPath FTTMEvaTetherPath::Make(const UObject* WorldContextObject, con
 		{
 			Algo::Reverse(Outline);
 		}
-		TTMEvaWrapGrow(Outline, Skin, Path.FinTest);
-		TTMEvaWrapGrow(Outline, Skin + T.HullFinHalfThicknessCm, Path.FinRim);
-		Path.FinSlabCm = T.HullFinHalfThicknessCm + Skin;
+		FObstacle& Ob = Path.Obstacles.AddDefaulted_GetRef();
+		TTMEvaWrapGrow(Outline, Skin, Ob.Test);
+		TTMEvaWrapGrow(Outline, Skin + RimExtraCm, Ob.Rim);
+		Ob.SlabCm = HalfWidthCm + Skin;
+	};
+	AddObstacle(T.HullFinOutlineHf, 0.0f, 0.0f, T.HullFinHalfThicknessCm, T.HullFinHalfThicknessCm);
+	if (TTMEvaTetherWrapLocal::TTMEvaWrapPillboxFitted(WorldContextObject))
+	{
+		Path.bPillboxInWrap = true;
+		AddObstacle(T.HullPillboxOutlineTf, T.HullPillboxHfXCm, T.HullPillboxHfZCm, T.HullPillboxHalfWidthCm, T.HullPillboxRimClearCm);
 	}
 	return Path;
 }

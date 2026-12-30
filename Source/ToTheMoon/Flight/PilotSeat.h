@@ -242,6 +242,20 @@ protected:
 	/** Shown while SeatMeshAsset is not imported (the copilot seat borrows the pilot seat); its sockets are not used. */
 	TSoftObjectPtr<UStaticMesh> FallbackSeatMeshAsset;
 
+	/** Pillbox P1 (APillboxGunnerSeat only): the seated look turns all the way round (no yaw limit; pitch still clamped). */
+	bool bSeatedFreeYaw = false;
+
+	/** Any side: where a seated pawn's capsule centre goes (default: its eyes at PilotEye). The watchdog uses it too. */
+	virtual FVector GetSeatedPawnLocation(const APawn* Pawn) const;
+
+	/** Server: a free stand-up spot (default: ExitPoint, the other side, where they sat down from). */
+	virtual bool ServerMoveToExit(APawn* Pawn);
+
+	/** Every machine (the server and the owning client before their own teleports): Pawn is being seated (true) or let
+	 *  go (false). Called more than once for one change: keep it idempotent. Default: nothing (the gunner seat shrinks
+	 *  and restores the capsule here). */
+	virtual void OnSeatedPoseChanged(APawn* Pawn, bool bSeated) {}
+
 private:
 
 	UFUNCTION()
@@ -277,12 +291,8 @@ private:
 	/** Server: the watchdog (pawn gone, unpossessed, moved off the seat, controls taken by someone else). */
 	void ServerCheckSeated();
 
-	/** Any side: where a seated pawn's capsule centre goes (its eyes at PilotEye), and the seat's facing. */
-	FVector GetSeatedPawnLocation(const APawn* Pawn) const;
+	/** Any side: the seat's facing. */
 	FRotator GetSeatFacing() const;
-
-	/** Server: a free stand-up spot (ExitPoint, the other side, where they sat down from). */
-	bool ServerMoveToExit(APawn* Pawn);
 
 	void PlaySeatSound(bool bSat) const;
 

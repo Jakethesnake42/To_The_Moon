@@ -222,8 +222,95 @@ Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "d
 
 **Smallest version worth playtesting:** P1 + P2 with small rocks only, AUTO through the starter field, one gunner.
 
+**P1 build calls (gameplay-coder) [Claude, 27 Dec 2026]:**
+- The fit is `IsFitted(UPG_Pillbox)` (ownership or `ttm.Upgrade.Force pillbox on`), not `bHasPillbox`; UPG_Pillbox stays InShop 0.
+  Fitted, the turret hides the level's cap and ceiling hatch meshes itself (found by mesh name within 4 m; the cap's
+  collision goes off) and puffs at the collar and the hatch on a live change.
+- One `APillboxGunnerSeat` per turret, spawned by the server at the turret's origin: the pilot seat's rules and refusals
+  (copilot-style, no nav), free yaw, pitch -5..85, starts at 10 up. The capsule shrinks to r30 / half height 40 centred
+  70 cm below the turret origin (HF 300: in the hatch well, inside the cabin volumes) on every machine.
+- Pulling the cord drops the ladder; the seat takes the player 0.4 s later. The ladder rolls up 2 s after the seat empties.
+- Dropping out (Space, the cord again, blackout, disconnect, a new mission, the part removed) lands on the cabin floor under
+  the hatch, else 60 cm fore or aft along the aisle; a passenger within 60 cm is asked to step aside.
+- Aim: the seated machine turns its own bubble at once and sends yaw and pitch as two uint16 at up to 20 Hz; the server
+  clamps the pitch and replicates it; everyone else turns the bubble at 120 deg/s and the barrels at 90 deg/s. Within
+  20 deg of aft the barrels stop at +14 and the panel reads COLLAR.
+- P1 is SAFE everywhere: the SAFE lamp is lit, the trigger (LMB or right trigger) only dry-clicks, the heat needle rests at 0.
+- The threat repeater shows the cockpit radar's own lamps on this machine (dark when the scope is dark).
+
+**P1 editor round 2 calls (gameplay-coder) [Claude, 30 Dec 2026]:**
+- Seated pose: no sit animation exists, so a native anim instance (`UPillboxSeatedAnimInstance`) replaces the body's anim
+  class while seated, on every machine: the reference pose with the thighs 60 deg forward and the shins hanging, the root
+  moved so the pelvis sits on the bubble's `SeatPose` socket (HF 352) and turned to the bubble's yaw. Feet bones land at
+  HF 286 (soles about 278). Only bones move; the capsule and the mesh component stay. The body's own anim class comes
+  back on every way out. Tuning on the seat class: `SeatedThighPitchDeg`, `SeatedShinPitchDeg`, `bSeatedPose`.
+- A body let go while crouched (the reviewer's lie-down before the release) gets the engine's crouch mesh offset back
+  (`OnStartCrouch`), checked each tick until it stands, never while ragdolled or in another pose.
+- The seated gunner's HUD hides the whole debug line stack (Mission, Manifest, Checks, Arriving, Nav, Field, Hull, Repair,
+  Lever and the rest). "Arriving" is one of those debug lines, not a player line, so it goes too.
+- Space exposure: while manned and the exterior is Space, the gunner's view gets Histogram, Min = Max =
+  `SpaceExposureEV100` (turret property: -1.25, measured best in the P1 visual round; the first guess was -2), bias 0,
+  bloom 0.15, blended over 0.3 s in and out. `ttm.Pillbox.SpaceEV <ev>` overrides it live (-99 = the property; not in
+  Shipping). Local only. [Claude, 30 Dec] It is a camera modifier (`UPillboxExposureModifier`) on the gunner's own camera
+  manager, a post-process layer of its own: the camera component's settings and weight are never touched, so a camera
+  with overrides of its own no longer blinks them off during the blend.
+- [Claude, 30 Dec] The repeater lenses floated about 7 cm off the strip in `-game` runs. The placed turret loads with
+  the cockpit ThreatBar on its strip and swaps to the band, and the lenses kept the old socket spots (Docs/Gotchas.md).
+  `ApplyMeshes` now refreshes children after every mesh swap and after every attach; the ladder swap does the same for
+  the cord's Use zone. `pillbox_headless.sh parts` checks every socket part (0.5 cm, 1 deg) and that the lenses are on the
+  strip, through live fit, aims, Force off and on, a spawned turret and owned at load. The late joiner is checked in `late`.
+- `ttm.Pillbox.TestRepeaterLamps <bits>` (not in Shipping) forces the repeater lamps for shots: 1 ROCK, 2 COLLISION,
+  4 left, 8 right, 16 high, 32 low, 0 = the scope's own.
+- Seated gunner HUD: the panel stays in the bottom-left corner within the left 26 % of the width (`GunnerCornerWidthShare`),
+  word-wrapping and growing upward; the vitals row goes to the bottom-right corner within the right 26 %, its sections
+  packed into rows that stack upward. The middle of the bottom (the band repeater, about 28-72 %) stays clear.
+- Repeater: `SM_Pillbox_BandRepeater` with the `SM_Pillbox_*` lenses when imported, else the cockpit bar and lenses.
+  `RepeaterLensScale` scales all six. COLLISION blinks on its own 1 Hz (50 %) from the moment it is called; ROCK and
+  the arrows are steady.
+- Fit puff: one `NS_PillboxFitPuff` at the collar's `LadderTop` socket, scale 1, when it is imported; else the shared
+  puff at the collar and the hatch as before. The clatter stays.
+
 ## 12. Open questions for Jake
 
 1. Rope ladder and dangling legs: funny or too silly for the crew's own ship?
 2. Should a gunner's bust ever pay a little (a "pest control" line from Gibby), or stay pride only?
 3. The rope ladder drops in this plan; the reward loop says "the ladder unfolds". Same thing, or a fixed folding ladder?
+
+## P1 playtest checklist (reviewer-qa, 27 Dec 2026)
+
+Setup: place the turret (`Tools/Tests/flight/place_pillbox.py`), then `ttm.Upgrade.Force pillbox on` (on every machine that is its own process).
+
+**Solo**
+- [ ] `E` on the cord: ladder drops, seated in 0.4 s, look all round, pitch stops at 5 down and 85 up, COLLAR near aft.
+- [ ] Leave with `Space`; then again with `E` (the prompt says "Drop out"). Both must work.
+- [ ] After leaving, you stand at full height (no walking under things you could not before), and the ladder rolls up after 2 s.
+- [ ] Sit in the pilot and copilot seats: look limits are as before, also right after leaving the gun.
+- [ ] Ride the whole Earth launch, a blowout, rock hits and a roll in the seat: held, full air.
+- [ ] Standing under the hatch: the cockpit ground-control radio is not audible (the gunner seat is not a flight deck seat).
+- [ ] Look at the collar, dome and barrels from the cabin: no prompt. The cord prompts and works from each side of the hatch.
+- [ ] While seated, `E` still works for nothing but getting down, and the pilot, copilot, jump and docking seats still get you up with `E`.
+
+**2 players**
+- [ ] Each takes the gun in turn; the other sees the bubble, barrels and legs; the aisle stays passable with a trolley.
+- [ ] Both pull the cord together: one gets it, one reads "Rock-Buster occupied".
+- [ ] Watcher stands on the dome from outside while the gunner spins it: not carried round.
+- [ ] Join late while someone is on the gun: bubble at their aim, legs in the right place, ladder down.
+- [ ] Watch the gunner from the cabin and from outside: seated on the pan, facing with the bubble, no legs through the collar; walking and idle animation back to normal after they leave (Space, blackout, Force off).
+
+**With lag (100 and 200 ms, 2% loss)**
+- [ ] Spin and stop sharply: the watcher's bubble is smooth and ends on the gunner's aim.
+- [ ] Man and drop out quickly, three times: no rubber-banding, no short capsule left on anyone's screen.
+
+**Try to break it**
+- [ ] From outside (magboots or floating), look at the dome and press `E`: no prompt, no seat. Clipped to a tether inside, pull the cord: "Come in and unclip first".
+- [ ] Clip to the tether during the 0.4 s climb: refused, the ladder rolls up.
+- [ ] Black out on the gun (drain the air), and while the ladder is still dropping: down under the hatch, limp and low on every screen (with lag, check the body is not sunk into the floor on the watcher's screen), and full height on every screen after the revive.
+- [ ] Disconnect while seated, and during the 0.4 s climb: seat free, ladder rolls up.
+- [ ] `ttm.Upgrade.Force pillbox off` while seated and while climbing; restart the mission seated; load a company without the part.
+- [ ] Put a passenger and a crate under the hatch, then drop out: nobody is launched or stuck.
+- [ ] Freeze the gunner's game for 40 s (drag the window), then aim: the watcher's bubble follows again at once.
+- [ ] Spacewalk past the pillbox with the tether: the line goes round it and never through, no sudden length jumps.
+- [ ] With lag, black out on the gun and watch from the other machine: no twitching or stretched ragdoll, then a normal stand-up with normal animation.
+- [ ] In space, man and leave the gun: the view's brightness blends in and out, and the cabin view afterwards looks exactly as before (also after a blackout on the gun and after the ship arrives while manned).
+- [ ] Field warning while manned: ROCK steady, COLLISION blinks, arrows match the cockpit; all dark with the antenna broken.
+- [ ] Fit and remove live (`ttm.Upgrade.Force`): a puff at the hatch either way.

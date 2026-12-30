@@ -108,6 +108,10 @@ public:
 	AActor* GetLocalUseTarget() const { return LocalUseTarget.Get(); }
 	uint8 GetLocalUseHoldId() const { return LocalUseHoldId; }
 
+	/** Local, tests only (headless scripts): the Use input's own press and release (the trace, the focus, the RPCs). */
+	void TestPressUse() { OnUsePressed(); }
+	void TestReleaseUse() { OnUseReleased(); }
+
 	/** Local: display name of the keyboard/mouse key bound to UseAction in the active mapping contexts (e.g. "E"). */
 	FText GetUseKeyLabel() const;
 
@@ -770,6 +774,20 @@ public:
 	UFUNCTION(Exec)
 	void RepairReset();
 
+	/** Pillbox P1 debug (Flight/PillboxTurret.h), server: Pillbox man (seat yourself from the cord, no reach), drop,
+	 *  status. */
+	UFUNCTION(Exec)
+	void Pillbox(const FString& Args);
+
+	/** Pillbox P1, this machine: PillboxMeasure on|off logs the M1-M5 numbers ([Pillbox] M1 ... lines) in a field. */
+	UFUNCTION(Exec)
+	void PillboxMeasure(const FString& OnOff);
+
+	/** Pillbox P1: the seated gunner's aim (the turret frame, two uint16) and its send time on the gunner's clock (ms,
+	 *  wrapping), 20 Hz while it moves and 4 Hz at rest, unreliable (APillboxTurret::SetLocalAim). Ships in Shipping. */
+	UFUNCTION(Server, Unreliable)
+	void ServerPillboxAim(uint16 YawQ, uint16 PitchQ, uint16 StampMs);
+
 	/** EVA debug (F6a, EVA/EvaDebug.h): EvaSuit [on|off], EvaCycle [open|close] [force], EvaOut, EvaIn, EvaTether <m>,
 	 *  EvaLock [on|off], EvaShake [cm/s], EvaUnclip, EvaStatus [server]. Run on the server except EvaStatus. */
 	UFUNCTION(Exec)
@@ -926,6 +944,10 @@ protected:
 	/** Server: the Eva* debug commands (empty in Shipping). */
 	UFUNCTION(Server, Reliable)
 	void ServerEvaCommand(const FString& Command, const FString& Args);
+
+	/** Server: the Pillbox debug commands (empty in Shipping). */
+	UFUNCTION(Server, Reliable)
+	void ServerPillboxCommand(const FString& Args);
 
 	/** Server: the stage 17 vitals debug commands (empty in Shipping). */
 	UFUNCTION(Server, Reliable)

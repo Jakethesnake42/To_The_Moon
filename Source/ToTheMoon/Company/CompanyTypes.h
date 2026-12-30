@@ -23,6 +23,8 @@ namespace TTMUpgrades
 	inline FName QuickRatchet() { static const FName Id(TEXT("UPG_QuickRatchet")); return Id; }
 	inline FName LongHose() { static const FName Id(TEXT("UPG_LongHose")); return Id; }
 	inline FName PaddedSeats() { static const FName Id(TEXT("UPG_PaddedSeats")); return Id; }
+	/** Pillbox P1 (RewardLoop_Plan "Pillbox build spec"): the Rock-Buster turret. InShop 0 until P3 (ttm.Upgrade.Force). */
+	inline FName Pillbox() { static const FName Id(TEXT("UPG_Pillbox")); return Id; }
 }
 
 /**

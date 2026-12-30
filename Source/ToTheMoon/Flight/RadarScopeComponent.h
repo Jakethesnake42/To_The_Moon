@@ -56,6 +56,18 @@ struct FRadarDeckParts
 	ARadarRangeKnob* RangeKnob = nullptr;
 };
 
+/** The threat bar's lamps as last shown (local): ROCK, COLLISION (lit this frame, blinking), the four arrows. */
+struct FRadarThreatLamps
+{
+	bool bRock = false;
+	bool bCollision = false;
+	bool bCollisionLit = false;
+	bool bLeft = false;
+	bool bRight = false;
+	bool bHigh = false;
+	bool bLow = false;
+};
+
 /**
  *  The flight deck's radar scope and threat bar (Docs/ShipFlightDamage_Plan.md F4.6, stage F4c; the picture contract in
  *  Docs/Art/AsteroidField_Brief.md 4.3-4.5 and 5). A component on AFlightDeckConsole.
@@ -94,6 +106,10 @@ public:
 	/** Local: NavScopeTest: an arrow at the top centre and a dot at the upper left of the picture (axis check). */
 	void SetTestPattern(bool bOn) { bTestPattern = bOn; }
 	bool IsTestPattern() const { return bTestPattern; }
+
+	/** Local: the threat bar's lamps as this scope last set them (Pillbox P1: the dome's repeater mirrors them, so it
+	 *  reads the same radar API with the same rules and goes dark with a broken antenna, adding no replication). */
+	const FRadarThreatLamps& GetThreatLamps() const { return ThreatLamps; }
 
 	/** Local: every scope in World (NavScopeTest). */
 	static void ForEachScope(const UObject* WorldContextObject, TFunctionRef<void(URadarScopeComponent&)> Fn);
@@ -359,6 +375,7 @@ private:
 	int32 MaidenPAPhaseSerial = -1;
 
 	// Threat bar state (local)
+	FRadarThreatLamps ThreatLamps;
 	bool bRockOn = false;
 	bool bCollisionOn = false;
 	double CollisionStartTime = 0.0;
