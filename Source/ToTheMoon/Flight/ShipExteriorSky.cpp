@@ -17,6 +17,7 @@
 #include "Flight/ShipNavComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "HAL/IConsoleManager.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -56,7 +57,7 @@ namespace TTMShipExteriorSkyLocal
 		{ TEXT("Booster"), 14.0f, FLinearColor(0.2705f, 0.5906f, 0.7913f), FLinearColor(0.4342f, 0.6867f, 0.8228f), FLinearColor(1.0000f, 0.4564f, 0.3613f), 0.18f, 0.80f, 0.0f },
 		{ TEXT("Dusk"),    19.0f, FLinearColor(0.0273f, 0.0423f, 0.1683f), FLinearColor(0.2705f, 0.1590f, 0.4342f), FLinearColor(1.0000f, 0.4564f, 0.3613f), 0.14f, 0.60f, 0.0f },
 		{ TEXT("StarsOn"), 20.0f, FLinearColor(0.0203f, 0.0296f, 0.1441f), FLinearColor(0.2307f, 0.1356f, 0.4125f), FLinearColor(1.0000f, 0.4564f, 0.3613f), 0.13f, 0.50f, 0.0f },
-		{ TEXT("Space"),   24.0f, FLinearColor(0.0070f, 0.0086f, 0.0273f), FLinearColor(0.0704f, 0.0273f, 0.2270f), FLinearColor(1.0000f, 0.4564f, 0.3613f), 0.08f, 0.42f, 1.0f },
+		{ TEXT("Space"),   24.0f, FLinearColor(0.0070f, 0.0086f, 0.0273f), FLinearColor(0.1441f, 0.1022f, 0.3325f), FLinearColor(1.0000f, 0.4564f, 0.3613f), 0.05f, 0.42f, 1.0f },
 		{ TEXT("Cruise"),  34.0f, FLinearColor(0.0070f, 0.0086f, 0.0273f), FLinearColor(0.0070f, 0.0086f, 0.0273f), FLinearColor(0.0070f, 0.0086f, 0.0273f), 0.08f, 0.42f, 1.0f },
 	};
 	constexpr int32 SkyKeyCount = UE_ARRAY_COUNT(SkyKeyRows);
@@ -99,17 +100,45 @@ namespace TTMShipExteriorSkyLocal
 		return Base && Base->GetName() == BaseName;
 	}
 
+	/** The Space key's row (its band colour has a live override outside Shipping). */
+	constexpr int32 SkySpaceKey = 6;
+
+#if !UE_BUILD_SHIPPING
+	/** Live tuning of the Space key's band colour: "R G B" in linear (e.g. "0.1441 0.1022 0.3325"); empty = the baked row. */
+	FString SkySpaceBandOverride;
+	FAutoConsoleVariableRef CVarSkySpaceBand(TEXT("ttm.Sky.SpaceBand"), SkySpaceBandOverride,
+		TEXT("The space sky's Space key band colour, \"R G B\" linear (empty = the baked EarthSky_Keys value). Applies at once."));
+#endif
+
+	/** A key row, with the Space band override applied. */
+	FSkyKeyRow SkyKeyAt(int32 Index)
+	{
+		FSkyKeyRow Row = SkyKeyRows[Index];
+#if !UE_BUILD_SHIPPING
+		if (Index == SkySpaceKey && !SkySpaceBandOverride.IsEmpty())
+		{
+			TArray<FString> Parts;
+			SkySpaceBandOverride.ParseIntoArrayWS(Parts);
+			if (Parts.Num() >= 3)
+			{
+				Row.Band = FLinearColor(FCString::Atof(*Parts[0]), FCString::Atof(*Parts[1]), FCString::Atof(*Parts[2]));
+			}
+		}
+#endif
+		return Row;
+	}
+
 	/** The keys First..Last blended at Seconds (colours in linear, as the art asks). */
 	FSkyKeyRow SkyBlendKeys(float Seconds, int32 First, int32 Last)
 	{
 		if (Seconds <= SkyKeyRows[First].Seconds)
 		{
-			return SkyKeyRows[First];
+			return SkyKeyAt(First);
 		}
 		for (int32 Index = First; Index < Last; ++Index)
 		{
-			const FSkyKeyRow& A = SkyKeyRows[Index];
-			const FSkyKeyRow& B = SkyKeyRows[Index + 1];
+			const FSkyKeyRow A = SkyKeyAt(Index);
+			const FSkyKeyRow B = SkyKeyAt(Index + 1);
 			if (Seconds <= B.Seconds)
 			{
 				const float Alpha = FMath::Clamp((Seconds - A.Seconds) / FMath::Max(B.Seconds - A.Seconds, KINDA_SMALL_NUMBER), 0.0f, 1.0f);
@@ -124,7 +153,7 @@ namespace TTMShipExteriorSkyLocal
 				return Out;
 			}
 		}
-		return SkyKeyRows[Last];
+		return SkyKeyAt(Last);
 	}
 
 	/**
@@ -520,6 +549,15 @@ void AShipExteriorRoot::TickSky(const UShipNavComponent& Nav, const FQuat& Inver
 	const bool bAscentPending = SinceAscent < 0.0 && (State.Mode == EShipNavMode::Ascent || State.IsGroundLaunchMode());
 	const float SpaceSeconds = !bSpace || bAscentPending ? SkyArtSwapSeconds
 		: (SinceAscent >= 0.0 ? FMath::Min(SkyArtSwapSeconds + static_cast<float>(SinceAscent), SkyArtCruiseSeconds) : SkyArtCruiseSeconds);
+#if !UE_BUILD_SHIPPING
+	// ttm.Sky.SpaceBand changed: apply it now, wherever the timeline is
+	static FString SkyLastBandOverride;
+	if (SkyLastBandOverride != SkySpaceBandOverride)
+	{
+		SkyLastBandOverride = SkySpaceBandOverride;
+		SkySpaceSeconds = -1.0f;
+	}
+#endif
 	if (SpaceSkyMID && FMath::Abs(SpaceSeconds - SkySpaceSeconds) > 0.005f)
 	{
 		SkyApplyKey(SpaceSkyMID, SkyBlendKeys(SpaceSeconds, SkySpaceFirstKey, SkyKeyCount - 1), Sky);

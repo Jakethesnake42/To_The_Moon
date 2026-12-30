@@ -29,7 +29,7 @@ SKY_KEYS = [
     ('Booster',  14.0,  'Space', '8ECAE6', 'B0D8EA', 'FFB4A2', 0.18, 0.0, 0.80),   # blue sky, a Sunset Haze glow on the horizon (M1)
     ('Dusk',     19.0,  'Space', '2E3A72', '8E6FB0', 'FFB4A2', 0.14, 0.0, 0.60),   # zenith first toward Deep Space
     ('StarsOn',  20.0,  'Space', '27306A', '8467AC', 'FFB4A2', 0.13, 0.0, 0.50),   # stars start to fade in
-    ('Space',    24.0,  'Space', '14172E', '4B2E83', 'FFB4A2', 0.08, 1.0, 0.42),   # Deep Space above 25 deg (sin 25 = 0.42), a thin violet-pink band
+    ('Space',    24.0,  'Space', '14172E', '6A5A9C', 'FFB4A2', 0.05, 1.0, 0.42),   # Deep Space above 25 deg (sin 25 = 0.42), a thin violet-pink band; Pillbox Review 3: 6A5A9C (tonemaps to Nebula Violet 4B2E83), band_h 0.05
     ('Cruise',   34.0,  'Space', '14172E', '14172E', '14172E', 0.08, 1.0, 0.42),   # Deep Space throughout, as today
 ]
 
