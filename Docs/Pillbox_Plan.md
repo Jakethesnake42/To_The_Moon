@@ -270,6 +270,35 @@ Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "d
 - Fit puff: one `NS_PillboxFitPuff` at the collar's `LadderTop` socket, scale 1, when it is imported; else the shared
   puff at the collar and the hatch as before. The clatter stays.
 
+**P2 build calls (physics-netcode) [Claude, 30 Dec 2026]:**
+- The shot test runs in drawn space: from `GunnerEye` against the compressed rock (`AsteroidField::DrawCompressionScale`)
+  rebuilt from the rewound ship pose, so the gunner hits what the screen shows. Aim help stays rock radius + 1.5 m
+  (in true metres, scaled with the drawing).
+- The rewind clamp started at 0.4 s. The lag tests set it to **0.65 s**. A shot reaches the server the nav
+  interpolation delay (0.1 s) plus a round trip plus a send gap after the moment it drew. Measured at 2 % loss:
+  340-410 ms at 100 ms each way and 536-593 ms at 200 ms each way. At 0.4 s every 200 ms shot was clamped. At 0.65 s
+  none are, and 10 of 10 aimed shots and 5 of 5 swerving shots count at 200 ms. A shot more than 0.3 s past the clamp
+  (`StaleSlackSeconds`) is refused as stale.
+- About 12.5 % of hitters can't be shot. That is intended: they stay the pilot's.
+- The bust records are capped at **96, not 48**. A full field with a busy gunner plus every split's record must fit,
+  and the records stay small (about 22 bytes). Later busts still count and hide on the server, and an overflow is
+  logged.
+- Fragment ids are `256 + 2 x parent + k` (256-751). They can't clash with the field's rocks (0-247) or the NavRock
+  debug slots (240-247, whose fragments are 736-751). Fragments are seeded from the field seed and the parent, and the
+  spin, variant and paths match on every machine (checked to 4 decimals).
+- SAVE = the rock would have hit the hull within 20 s if the ship had flown straight on from the shot pose (0.05 s
+  steps of the hull sweep). Counted once on the server in `RocksSaved`.
+- Armed only when the exterior is Space and the nav is in Ascent or Flight, or Docking until the clamp latches.
+  Everywhere else the gun is SAFE (the trigger clicks dry and the server refuses).
+- Skipped as planned: the large-rock nudge, junk busting, the ZAP shove and "Mark it!". A large rock takes hits and
+  chips but never busts.
+- Tuning: the `Pillbox.*` rows in `Data/Milestone5_Rewards.csv` mirror the `UPillboxGunComponent` properties of the
+  same names, since there is no loader for those rows yet.
+- Measured over 10 seeded full fields on AUTO (`pillbox_gun_headless.sh bot`, seeds 1-10): AUTO alone **1.7 hits a
+  field** (2,2,1,0,2,3,2,1,1,3); AUTO + PillboxBot **0.8** (1,1,1,0,0,1,2,1,1,0); 1.8 busts and 1.5 saves a field;
+  2.1 % of the field's 86 rocks busted; 0 s overheated. On target (about 2.0 and 1.0), and the 0.71 pilot alone still
+  beats AUTO + a gunner, so heat, bolt speed and range stay at the spec values.
+
 ## 12. Open questions for Jake
 
 1. Rope ladder and dangling legs: funny or too silly for the crew's own ship?
