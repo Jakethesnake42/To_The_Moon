@@ -199,3 +199,141 @@ at the hatch on both machines.
    gameplay-coder.
 
 **Reshoot after the fixes:** `pbv_gunner_fwd`, `_down` and `_aft` on the client, plus one frame with the repeater lit.
+
+## Review 2 (in game: the slim sight, taxi to space, a field, outside): `Saved/Shots/S123/` (art-director, 30 Dec 2026)
+
+Shots:
+- `pbr_sheet1`, `pbx2_sheet`, `pbx_sheet1`, `pbf_sheet1`, `pbo_sheet` (and its `pbo_*` frames);
+- `pbr_placard_zoom_hires`, `pbr_puffzoom2`, `pbr_legs_sheet`, `pbr_sheet4`.
+
+Already with gameplay-coder, so not repeated here: the gunner's straight, low body and the debug lines across the view.
+
+**What now passes:**
+- **The slim sight** passes Review 1's test. The band is thin, the column under the aim point is clear, and the two
+  struts sit well off centre. From taxi to orbit (`pbf_sheet1`), the field, runway, clouds and horizon all read
+  through it.
+- **The placard** passes (`pbr_placard_zoom_hires`). Hung on its rods and tilted, `MIND THE GUNNER'S BOOTS` reads from
+  the aisle. The small line doesn't need to.
+
+**Verdict: two must-fixes (the repeater, the space view), two later polish items (the puff, the outside look).**
+
+### 1. Where the threat repeater goes (must fix; pipeline-artist, with gameplay-coder for the socket)
+
+**Why it can't stay on the grip box:**
+- The bar sits about 28 cm under `GunnerEye` and 45 cm ahead: about **32 deg below the eye line**.
+- At 16:9 with a 90 deg horizontal FOV the view is about +-29 deg tall. So looking level only its top edge shows, and
+  at -5 deg only part of it.
+- Raising it on the grip box doesn't work either. Any bar between the eye line and about -20 deg sits in the strip
+  under the reticle that Review 1 cleared: a 30 x 3 cm bar there would cover about 600 x 40 px at 1280, many rocks
+  wide.
+- Tilting it doesn't help; smaller only makes the legends unreadable.
+
+**The call: put it on the dome band.** The band's top rim is 22 deg below level (the numbers above), at the bottom of
+the view. On screen it sits over the nose, where no rock can be seen anyway, and it turns with the bubble, so it is
+always in front of the gunner.
+
+- **What:** `SM_Pillbox_BandRepeater`, a strip on the **inside face of the band's top rim, front centre**, about 70 cm
+  from the eye.
+  - Face tilted 25 deg up toward the eye.
+  - **44 x 6 cm**, `PanelSlate`, with a chrome edge.
+- **Legends, left to right:**
+  - a left arrow;
+  - `ROCK` with a Hazard Red triangle;
+  - `COLLISION` with a Hazard Red triangle;
+  - a right arrow.
+
+  All four at **cap 3.0 cm**, which is about 25 px at 1280 at 70 cm, a glance read. The legends sit at 10 cm pitch.
+- **Lamp rules,** as on the flight deck repeater (ArtStyle "Damage lamps" and the stage-11 glare-shield bar):
+  - unlit legends in Regolith;
+  - lit lenses `HazardRed_Glow` on `MI_Palette_Lamp`;
+  - ROCK steady, COLLISION blinking 1 Hz with its off state Ink;
+  - each arrow lit in Hazard Red on its side.
+- **Socket:** `ThreatRepeater` moves to the strip's centre. The grip box loses its bar and keeps the grips and the heat
+  dial.
+- **Where it can be seen:**
+  - from level to -5 deg, at the bottom of the screen, about 82-92 % of the way down at level;
+  - it stays in view up to about +7 deg;
+  - above that the gunner relies on the klaxon and the cockpit callout, which is fine for a glance readout.
+- **Check against Review 1:** it is below the reticle's clear column, under the struts' feet and over the nose. No
+  strut crosses it from `GunnerEye`.
+- **Pass:**
+  - looking level, all four legends read on the client;
+  - a lit ROCK keeps its hue (the lamp pass test, R leading by 100 or more);
+  - the strip covers no sky or horizon at level.
+
+### 2. In space: the white nose and the star flecks (must fix; gameplay-coder and editor-operator, then pipeline-artist if needed)
+
+**Measured in the 649 px client window:**
+- `pbx_field_1`: 99 % of the sunlit nose under the sight reads 250 or more, pure white.
+- Stars: about 52 flecks per 100 x 100 px, mostly 4-5 px in area (2 px across), many above 150 grey.
+
+**Can a 10 px rock be told from a star?** Only when the gunner stops and looks. A rock at that size is about 300 px in
+area, faceted grey, so it is bigger than any star. At a glance, in a field of bright flecks, it isn't obvious, and a
+rock still farther out (3-6 px) can't be told from a star at all. The white nose is the brightest thing in view, right
+under the aim point, and it pulls the eye off the rocks.
+
+**One cause:** auto exposure meters the black sky, so lit surfaces and stars both clip. The same fix as the field
+(`PPV_FieldExposure`) and the dome: **fixed exposure while a gunner is seated in space**.
+- **gameplay-coder:** while the Rock-Buster is manned and the ship is off the ground, the gunner's camera gets a
+  post-process override:
+  - Min EV100 = Max EV100 = **G**;
+  - Bloom Intensity 0.15 (the dome's).
+- **editor-operator** finds G: start at the cockpit's space exposure plus 2 EV, then step by 0.25 until the pass below
+  holds.
+
+**Pass** (gunner on the client, sunlit, in a field):
+- the sunlit nose reads **225-240 grey**, with no more than 2 % of it at 250 or more;
+- rocks' lit faces read 120-200;
+- stars at **150 grey or under**.
+
+**If the stars still fail at G** (pipeline-artist, the star sky): cut the visible stars to **15 or fewer per 100 x 100
+px** in the 649 px window (about 4 per 100 x 100 at 1280), each 2 px or smaller and 150 grey or under. Keep a few
+brighter ones (1 in 10) for the sparkle. The rule: **nothing smaller than 6 px may read brighter than a rock's lit
+face.**
+
+### 3. The fit puff (later polish; pipeline-artist for the Niagara values, editor-operator for placement)
+
+`pbr_puffzoom2` shows a few white specks on a cream ceiling: too small, too few, and Starlight on Hull Cream has no
+value contrast.
+
+| Value | Setting |
+| --- | --- |
+| Count | **20 puffs** in one burst, plus **6 small "clatter" chips** |
+| Puffs | sprites 15 cm at spawn, growing to **50 cm** |
+| Chips | 3 cm, chrome |
+| Spawn | a ring r 45 cm round the ceiling hatch |
+| Initial speed | 60-120 cm/s, down and outward |
+| Drag | 2 |
+| Life | 0.9 s, opacity 0.85 fading to 0 over the last 0.5 s |
+| Colour | **Regolith `#BFC0C9`**, a dust grey about 40 grey under the Hull Cream ceiling, so it reads as a puff and not as a glow |
+| Lighting | not emissive |
+
+The `SFX_FitOutClatter` stays. **Pass:** from the aisle at 3 m, the puff covers about the hatch's own width at its
+largest and reads against the ceiling in the grey copy.
+
+### 4. The bubble from outside, and the grey check (later polish)
+
+- **From the tail** (`pbo_tail_server`, crop checked in grey): the Shuttle Orange band and ball mounts sit a clear step
+  darker than the Hull Cream roof (about 150 against 230). The chrome barrels and ribs read as a toy on the roof.
+  Value before hue passes.
+- **From the wing and the ground:** the barrels and emitter rings read against the sky. From the ground the bubble is
+  a small bump, which is fine for a roof turret.
+- **The glass dome** nearly vanishes (body opacity 0), so from outside the bubble reads as a cage of ribs on an orange
+  ring, not the "diner dessert dome" of the look line.
+  - **Later:** widen the two glint strips by half and add a third low on the starboard side, so the dome's curve shows
+    from every side. pipeline-artist.
+- **Not mixed up with the bubble:** the chrome ball near the tail in the same shot is the GibbyVision camera.
+
+### Must fix before merge
+
+1. **The repeater moves to the dome band** (section 1). pipeline-artist (mesh, legends); gameplay-coder (socket, lamp
+   states).
+2. **Fixed exposure for the gunner in space,** then the star check (section 2). gameplay-coder (the override);
+   editor-operator (G and shots); pipeline-artist (stars, only if they still fail).
+
+**Reshoot after the fixes:**
+- the gunner level and at -5 deg, in a field, on the client, with ROCK lit;
+- the same view in sun with a rock at about 300 m;
+- the puff mid-burst from the aisle.
+
+**Producer call, 30 Dec 2026:** the band repeater keeps all six cockpit signals. HIGH and LOW arrows go on the strip too (stacked pair at the right-hand end, inside the right arrow); the P1 spec makes them a Must. Widen the strip to at most 50 cm if they need it.
