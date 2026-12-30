@@ -390,6 +390,26 @@ FQuat FAsteroidRock::GetRotationAt(double ServerTime) const
 	return FQuat(SpinAxis, Angle) * Rotation0;
 }
 
+FVector FAsteroidBust::GetAxis() const
+{
+	const double Yaw = static_cast<double>(AxisYawQ) * (360.0 / 65536.0);
+	const double Pitch = static_cast<double>(AxisPitchQ) * (360.0 / 65536.0) - 180.0;
+	return FRotator(Pitch, Yaw, 0.0).Vector();
+}
+
+void FAsteroidBust::SetAxis(const FVector& Axis)
+{
+	const FRotator Rot = Axis.GetSafeNormal().Rotation();
+	AxisYawQ = static_cast<uint16>(FMath::RoundToInt(FRotator::ClampAxis(Rot.Yaw) * (65536.0 / 360.0)) & 0xFFFF);
+	AxisPitchQ = static_cast<uint16>(FMath::Clamp(FMath::RoundToInt((Rot.Pitch + 180.0) * (65536.0 / 360.0)), 0, 65535));
+}
+
+void FAsteroidBust::SetPositionAndVelocity(const FVector& PositionM, const FVector& VelocityMs)
+{
+	PositionCm = FIntVector(FMath::RoundToInt(PositionM.X * 100.0), FMath::RoundToInt(PositionM.Y * 100.0), FMath::RoundToInt(PositionM.Z * 100.0));
+	VelocityCmS = FIntVector(FMath::RoundToInt(VelocityMs.X * 100.0), FMath::RoundToInt(VelocityMs.Y * 100.0), FMath::RoundToInt(VelocityMs.Z * 100.0));
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Generation (every machine, deterministic)
 
@@ -490,6 +510,50 @@ namespace AsteroidField
 			++Turned;
 		}
 		return Turned;
+	}
+
+	FAsteroidRock MakeFragment(const FAsteroidFieldSpec& Spec, int32 FieldSeed, int32 ParentIndex, const FAsteroidRock& Parent,
+		const FAsteroidBust& Bust, int32 K, float SplitSpeedMs, float FragmentOffsetM)
+	{
+		const double Sign = (K & 1) ? -1.0 : 1.0;
+		const FVector Axis = Bust.GetAxis();
+		FAsteroidRock Rock;
+		Rock.Kind = Parent.Kind;
+		Rock.Size = EAsteroidRockSize::Small;
+		Rock.RadiusM = Spec.GetRockRadiusM(EAsteroidRockSize::Small);
+		Rock.BaseServerTime = Bust.ServerTime;
+		Rock.P0 = Bust.GetPositionM() + Axis * (Sign * FragmentOffsetM);
+		Rock.V = Bust.GetVelocityMs() + Axis * (Sign * SplitSpeedMs);
+		Rock.bTurned = false;
+		Rock.CrossX = Parent.CrossX;
+		Rock.AimMissM = Parent.AimMissM;
+
+		// Seeded from the field and the parent: the same spin on every machine
+		FRandomStream Stream(static_cast<int32>(HashCombine(GetTypeHash(FieldSeed), GetTypeHash(ParentIndex * 2 + (K & 1) + 0x5F1D))));
+		Rock.Rotation0 = TTMAsteroidTypesLocal::AsteroidRandomRotation(Stream);
+		Rock.SpinAxis = Stream.VRand().GetSafeNormal();
+		if (Rock.SpinAxis.IsNearlyZero())
+		{
+			Rock.SpinAxis = FVector::UpVector;
+		}
+		Rock.SpinDegS = Stream.FRandRange(Spec.MinSpinDegS, Spec.MaxSpinDegS) * 1.5f;
+		Rock.SideRoll = Stream.FRand();
+		Rock.Variant = static_cast<uint8>(Stream.RandRange(0, 2));
+		return Rock;
+	}
+
+	float DrawCompressionScale(const FVector& LocalCm, float RadiusCm, float TrueCm, float MaxCm)
+	{
+		const float Distance = static_cast<float>(LocalCm.Size());
+		const float Far = Distance + RadiusCm;
+		const float TrueClamped = FMath::Min(TrueCm, MaxCm - 1.0f);
+		if (Far <= TrueClamped)
+		{
+			return 1.0f;
+		}
+		const float Span = FMath::Max(MaxCm - TrueClamped, 1.0f);
+		const float Mapped = TrueClamped + Span * (1.0f - FMath::Exp(-(Far - TrueClamped) / Span));
+		return Mapped / Far;
 	}
 
 	int32 MakeFieldSeed(int32 MissionSeed, int32 LegIndex)

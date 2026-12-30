@@ -40,6 +40,13 @@ namespace TTMAsteroidFieldLocal
 
 	/** Debug rocks are cleared once all of them are this far behind the ship (m). */
 	constexpr float FieldDebugRockExpireBehindM = 300.0f;
+
+#if !UE_BUILD_SHIPPING
+	/** Tests: debug rocks (and their hits, busts and fragments) stay after they pass, until the next leg or a slot reuse,
+	 *  so a late joiner still has them to rebuild (Tools/Tests/flight/pillbox_gun_headless.sh late). Server. */
+	TAutoConsoleVariable<int32> CVarFieldKeepDebugRocks(TEXT("ttm.Field.KeepDebugRocks"), 0,
+		TEXT("1: NavRock rocks are not cleared once behind the ship (late-join tests). Server."), ECVF_Cheat);
+#endif
 	// NavRock final approach: steered every server step in the last this-many seconds before contact
 	constexpr double FieldNavRockSteerSeconds = 1.5;
 	// NavRock: the most one step may change its velocity (m/s; a debug rock, so far above the field's 30 m/s drift cap)
@@ -173,10 +180,12 @@ void UAsteroidFieldComponent::BeginPlay()
 
 	// Late joiners: no state-change event for what already happened (Docs/Gotchas.md, one-shot events)
 	ShownState = NetState.State;
-	HitLookup.Init(INDEX_NONE, 256);
+	HitLookup.Init(INDEX_NONE, AsteroidField::MaxRockIndex);
+	BustLookup.Init(INDEX_NONE, AsteroidField::MaxRockIndex);
 
 	if (HasServerAuthority())
 	{
+		bBustsSeeded = true;	// the server queues every bust's event as it writes it
 		DebugStream.Initialize(FMath::Rand());
 		MissionSeed = FMath::Rand();
 		LoadSpec(EMissionRunType::Cargo);
@@ -386,6 +395,14 @@ void UAsteroidFieldComponent::HandleMissionStarted(EMissionRunType RunType)
 	const bool bHadField = NetState.State != EAsteroidFieldState::None;
 	NetState.Hits.Reset();
 	NetState.DebugRocks.Reset();
+	// Pillbox P2: the run's busts and counters start again (a restart counts nothing twice)
+	NetState.Busts.Reset();
+	NetState.RocksBusted = 0;
+	NetState.RocksSaved = 0;
+	NetState.LastBustSerial = 0;
+	ServerBoltHits.Reset();
+	FragmentFlags.Reset();
+	ServerOverflowBusts.Reset();
 	ResetFieldCounters();
 	RockFlags.Reset();
 	for (FRockServerFlags& Flags : DebugFlags)
@@ -503,8 +520,24 @@ void UAsteroidFieldComponent::Wake(const FShipNavNetState& Sim, const TCHAR* Why
 	NetState.SpecSerial = ReplicatedSpecSerial;
 	++NetState.WakeSerial;
 
-	// A new field: its rocks' old hits go (debug rocks keep theirs)
-	NetState.Hits.RemoveAll([](const FAsteroidFieldHit& Hit) { return Hit.RockIndex < DebugRockIndexBase; });
+	// A new field: its rocks' old hits and busts go (debug rocks and their fragments keep theirs)
+	NetState.Hits.RemoveAll([](const FAsteroidFieldHit& Hit) { return !IsDebugFamily(Hit.RockIndex); });
+	NetState.Busts.RemoveAll([](const FAsteroidBust& Bust) { return !IsDebugFamily(Bust.RockIndex); });
+	for (auto It = ServerBoltHits.CreateIterator(); It; ++It)
+	{
+		if (!IsDebugFamily(It.Key()))
+		{
+			It.RemoveCurrent();
+		}
+	}
+	for (auto It = FragmentFlags.CreateIterator(); It; ++It)
+	{
+		if (!IsDebugFamily(It.Key()))
+		{
+			It.RemoveCurrent();
+		}
+	}
+	ServerOverflowBusts.Reset();
 	ResetFieldCounters();
 	++SessionFields;
 
@@ -598,8 +631,8 @@ void UAsteroidFieldComponent::ServerNavStep(const FShipNavNetState& Before, cons
 	if (NetState.State == EAsteroidFieldState::Active && After.Distance > NetState.FieldEndX + Spec.FieldPassedAfterM)
 	{
 		const int32 Hits = NetState.HitsLight + NetState.HitsHeavy;
-		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Field behind: %d hit(s) (L%d H%d), %d glancing, %d near miss(es)."),
-			Hits, NetState.HitsLight, NetState.HitsHeavy, NetState.Glancing, NetState.NearMisses);
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Field behind: %d hit(s) (L%d H%d), %d glancing, %d near miss(es); this run %d busted (%d saves)."),
+			Hits, NetState.HitsLight, NetState.HitsHeavy, NetState.Glancing, NetState.NearMisses, NetState.RocksBusted, NetState.RocksSaved);
 		if (Hits == 0 && Spec.ThrillMinNearMisses > 0 && NetState.NearMisses >= Spec.ThrillMinNearMisses)
 		{
 			UE_LOG(LogAsteroidField, Log, TEXT("[Field] What a ride! 0 hits, %d near misses (mood hook ThrillRide)."), NetState.NearMisses);
@@ -695,7 +728,7 @@ void UAsteroidFieldComponent::ServerNavStep(const FShipNavNetState& Before, cons
 		}
 		for (int32 Index = 0; Index < Rocks.Num(); ++Index)
 		{
-			if (RockFlags[Index].bSpent)
+			if (RockFlags[Index].bSpent || IsServerBusted(Index))
 			{
 				continue;
 			}
@@ -711,7 +744,7 @@ void UAsteroidFieldComponent::ServerNavStep(const FShipNavNetState& Before, cons
 
 	for (int32 Slot = 0; Slot < NetState.DebugRocks.Num() && Slot < MaxDebugRocks; ++Slot)
 	{
-		if (DebugFlags[Slot].bSpent)
+		if (DebugFlags[Slot].bSpent || IsServerBusted(DebugRockIndexBase + Slot))
 		{
 			continue;
 		}
@@ -722,6 +755,23 @@ void UAsteroidFieldComponent::ServerNavStep(const FShipNavNetState& Before, cons
 			continue;
 		}
 		TestRock(DebugRockIndexBase + Slot, Rock, Pose0, Pose1, T0, T1, Dt);
+	}
+
+	// Pillbox P2: split fragments are real rocks (hits, glancing blows, near misses), from their bust on
+	for (int32 Index = 0; Index < FragmentRocks.Num() && Index < FragmentIds.Num(); ++Index)
+	{
+		const int32 FragmentIndex = FragmentIds[Index];
+		const FAsteroidRock Rock = FragmentRocks[Index];
+		if (T0 < Rock.BaseServerTime || FlagsFor(FragmentIndex).bSpent || IsServerBusted(FragmentIndex))
+		{
+			continue;
+		}
+		const double AheadX = Rock.GetPositionAt(T1).X - Pose1.Position.X;
+		if (FMath::Abs(AheadX) > Window + Rock.RadiusM)
+		{
+			continue;
+		}
+		TestRock(FragmentIndex, Rock, Pose0, Pose1, T0, T1, Dt);
 	}
 
 	// NavRock final approach, in the ship frame: every server step of the last FieldNavRockSteerSeconds, re-aim the rock at
@@ -742,7 +792,7 @@ void UAsteroidFieldComponent::SteerDebugRocks(const FAsteroidShipPose& Pose1, do
 	{
 		FAsteroidRock& Rock = NetState.DebugRocks[Slot];
 		FRockServerFlags& Flags = DebugFlags[Slot];
-		if (Flags.bSpent || Flags.ArriveServerTime <= 0.0 || T1 > Flags.ArriveServerTime + FieldNavRockGiveUpSeconds)
+		if (Flags.bSpent || IsServerBusted(DebugRockIndexBase + Slot) || Flags.ArriveServerTime <= 0.0 || T1 > Flags.ArriveServerTime + FieldNavRockGiveUpSeconds)
 		{
 			continue;
 		}
@@ -816,7 +866,7 @@ void UAsteroidFieldComponent::TestRock(int32 RockIndex, const FAsteroidRock& Roc
 	const FAsteroidShipPose& Pose1, double T0, double T1, float Dt)
 {
 	const FAsteroidFieldSpec& Spec = ReplicatedSpec;
-	FRockServerFlags& Flags = RockIndex >= DebugRockIndexBase ? DebugFlags[RockIndex - DebugRockIndexBase] : RockFlags[RockIndex];
+	FRockServerFlags& Flags = FlagsFor(RockIndex);
 
 	// The rock's motion relative to the ship over the step, in the ship frame (a 200 m/s ship moves 6.7 m a step: a plain
 	// overlap test would tunnel)
@@ -885,7 +935,7 @@ void UAsteroidFieldComponent::ResolveContact(int32 RockIndex, const FAsteroidRoc
 	const FVector SurfaceShipCm = HullPoint.SurfaceM * 100.0;
 
 	FAsteroidFieldHit Hit;
-	Hit.RockIndex = static_cast<uint8>(RockIndex);
+	Hit.RockIndex = static_cast<uint16>(RockIndex);
 	Hit.TimeAfterBase = static_cast<float>(ContactTime - Rock.BaseServerTime);
 
 	// Junk: never damages, no kick; gameplay-coder puts it on the windshield (F4c)
@@ -1070,7 +1120,7 @@ void UAsteroidFieldComponent::ResolveNearMiss(int32 RockIndex, const FAsteroidRo
 		ClosestShip.Y >= 0.0 ? TEXT("right") : TEXT("left"));
 
 	FVector Direction = AsteroidField::QueryHull(Spec, ClosestShip).Normal;
-	MulticastNearMiss(static_cast<uint8>(RockIndex), Direction.IsNearlyZero() ? FVector::RightVector : Direction, Now);
+	MulticastNearMiss(static_cast<uint16>(RockIndex), Direction.IsNearlyZero() ? FVector::RightVector : Direction, Now);
 	MarkNetDirty();
 }
 
@@ -1168,6 +1218,12 @@ void UAsteroidFieldComponent::ExpireDebugRocks(const FShipNavNetState& Sim)
 			return;
 		}
 	}
+#if !UE_BUILD_SHIPPING
+	if (TTMAsteroidFieldLocal::CVarFieldKeepDebugRocks.GetValueOnGameThread() != 0)
+	{
+		return;
+	}
+#endif
 	ClearDebugRocks(TEXT("all behind the ship"));
 }
 
@@ -1178,13 +1234,29 @@ void UAsteroidFieldComponent::ClearDebugRocks(const TCHAR* Why)
 		return;
 	}
 	NetState.DebugRocks.Reset();
-	NetState.Hits.RemoveAll([](const FAsteroidFieldHit& Hit) { return Hit.RockIndex >= DebugRockIndexBase; });
+	NetState.Hits.RemoveAll([](const FAsteroidFieldHit& Hit) { return IsDebugFamily(Hit.RockIndex); });
+	NetState.Busts.RemoveAll([](const FAsteroidBust& Bust) { return IsDebugFamily(Bust.RockIndex); });
+	for (auto It = ServerBoltHits.CreateIterator(); It; ++It)
+	{
+		if (IsDebugFamily(It.Key()))
+		{
+			It.RemoveCurrent();
+		}
+	}
+	for (auto It = FragmentFlags.CreateIterator(); It; ++It)
+	{
+		if (IsDebugFamily(It.Key()))
+		{
+			It.RemoveCurrent();
+		}
+	}
 	for (FRockServerFlags& Flags : DebugFlags)
 	{
 		Flags = FRockServerFlags();
 	}
 	NextDebugSlot = 0;
 	RebuildHitLookup();
+	RefreshBusts();
 	MarkNetDirty();
 	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Debug rocks cleared (%s)."), Why);
 }
@@ -1252,6 +1324,7 @@ void UAsteroidFieldComponent::RefreshGenerated()
 			bGenerated = false;
 		}
 		RebuildHitLookup();
+		RefreshBusts();
 		return;
 	}
 
@@ -1259,6 +1332,7 @@ void UAsteroidFieldComponent::RefreshGenerated()
 	if (!HasServerAuthority() && ReplicatedSpecSerial != NetState.SpecSerial)
 	{
 		RebuildHitLookup();
+		RefreshBusts();
 		return;
 	}
 
@@ -1266,6 +1340,7 @@ void UAsteroidFieldComponent::RefreshGenerated()
 	{
 		ApplyNewAims();
 		RebuildHitLookup();
+		RefreshBusts();
 		return;
 	}
 
@@ -1277,6 +1352,8 @@ void UAsteroidFieldComponent::RefreshGenerated()
 	AppliedAimCount = 0;
 	ApplyNewAims();	// a late joiner re-aims from every snapshot so far
 	RebuildHitLookup();
+	FragmentsBuiltFrom = -1;	// the parents changed: build the fragments again
+	RefreshBusts();
 
 	UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s generated seed %d: %d rocks, %d decor%s."),
 		HasServerAuthority() ? TEXT("Server") : TEXT("Client"), NetState.Seed, Rocks.Num(), Decor.Num(),
@@ -1285,9 +1362,9 @@ void UAsteroidFieldComponent::RefreshGenerated()
 
 void UAsteroidFieldComponent::RebuildHitLookup()
 {
-	if (HitLookup.Num() != 256)
+	if (HitLookup.Num() != AsteroidField::MaxRockIndex)
 	{
-		HitLookup.Init(INDEX_NONE, 256);
+		HitLookup.Init(INDEX_NONE, AsteroidField::MaxRockIndex);
 	}
 	else
 	{
@@ -1298,12 +1375,20 @@ void UAsteroidFieldComponent::RebuildHitLookup()
 	}
 	for (int32 Index = 0; Index < NetState.Hits.Num(); ++Index)
 	{
-		HitLookup[NetState.Hits[Index].RockIndex] = static_cast<int16>(Index);
+		if (HitLookup.IsValidIndex(NetState.Hits[Index].RockIndex))
+		{
+			HitLookup[NetState.Hits[Index].RockIndex] = static_cast<int16>(Index);
+		}
 	}
 }
 
 const FAsteroidRock* UAsteroidFieldComponent::FindRock(int32 RockIndex) const
 {
+	if (AsteroidField::IsFragmentIndex(RockIndex))
+	{
+		const int32 At = FragmentIds.Find(RockIndex);
+		return FragmentRocks.IsValidIndex(At) ? &FragmentRocks[At] : nullptr;
+	}
 	if (RockIndex >= DebugRockIndexBase)
 	{
 		const int32 Slot = RockIndex - DebugRockIndexBase;
@@ -1347,6 +1432,17 @@ bool UAsteroidFieldComponent::EvaluateRock(int32 RockIndex, double ServerTime, F
 			}
 		}
 	}
+	// Pillbox P2: busted (shattered, or split into its fragments) from the bust on
+	const FAsteroidBust* Bust = FindBust(RockIndex);
+	if (Bust && ServerTime >= Bust->ServerTime)
+	{
+		OutPosition = Bust->GetPositionM();
+		bOutVisible = false;
+	}
+	if (ServerTime < Rock->BaseServerTime && AsteroidField::IsFragmentIndex(RockIndex))
+	{
+		bOutVisible = false;	// a fragment before its split
+	}
 	return true;
 }
 
@@ -1357,7 +1453,7 @@ bool UAsteroidFieldComponent::HasLiveRocks() const
 	{
 		return false;
 	}
-	return (NetState.State == EAsteroidFieldState::Active && bGenerated) || NetState.DebugRocks.Num() > 0;
+	return (NetState.State == EAsteroidFieldState::Active && bGenerated) || NetState.DebugRocks.Num() > 0 || FragmentRocks.Num() > 0;
 }
 
 double UAsteroidFieldComponent::GetRenderServerTime() const
@@ -1443,6 +1539,11 @@ int32 UAsteroidFieldComponent::GetRadarContacts(TArray<FAsteroidRadarContact>& O
 		{
 			return;
 		}
+		// Pillbox P2: busted rocks leave the radar at their bust, fragments join it at theirs
+		if (IsRockBustedAt(RockIndex, Now) || (AsteroidField::IsFragmentIndex(RockIndex) && Now < Rock.BaseServerTime))
+		{
+			return;
+		}
 		const FVector Position = Rock.GetPositionAt(Now);
 		const FVector Relative = Position - Ship.Position;
 		if (Relative.X > AheadM || Relative.X < -BehindM || FMath::Abs(Relative.Y) > SideM || FMath::Abs(Relative.Z) > SideM)
@@ -1475,6 +1576,10 @@ int32 UAsteroidFieldComponent::GetRadarContacts(TArray<FAsteroidRadarContact>& O
 	for (int32 Slot = 0; Slot < NetState.DebugRocks.Num(); ++Slot)
 	{
 		Consider(DebugRockIndexBase + Slot, NetState.DebugRocks[Slot]);
+	}
+	for (int32 Index = 0; Index < FragmentRocks.Num() && Index < FragmentIds.Num(); ++Index)
+	{
+		Consider(FragmentIds[Index], FragmentRocks[Index]);
 	}
 	return OutContacts.Num();
 }
@@ -1520,6 +1625,10 @@ void UAsteroidFieldComponent::TickComponent(float DeltaTime, ELevelTick TickType
 		{
 			RefreshGenerated();
 		}
+		else
+		{
+			RefreshBusts();	// cheap unless the bust list changed
+		}
 	}
 
 	UpdateDrawActor();
@@ -1548,7 +1657,7 @@ void UAsteroidFieldComponent::UpdateDrawActor()
 	}
 }
 
-void UAsteroidFieldComponent::MulticastRockHit_Implementation(uint8 RockIndex, EAsteroidContactKind Kind, EShipDamageZone Zone,
+void UAsteroidFieldComponent::MulticastRockHit_Implementation(uint16 RockIndex, EAsteroidContactKind Kind, EShipDamageZone Zone,
 	EShipHitSeverity Severity, FVector_NetQuantizeNormal ImpactDirectionShip, FVector_NetQuantize ContactShipCm, double ContactServerTime)
 {
 	using namespace TTMAsteroidFieldLocal;
@@ -1574,7 +1683,7 @@ void UAsteroidFieldComponent::MulticastRockHit_Implementation(uint8 RockIndex, E
 	}
 }
 
-void UAsteroidFieldComponent::MulticastNearMiss_Implementation(uint8 RockIndex, FVector_NetQuantizeNormal RockDirectionShip, double ServerTime)
+void UAsteroidFieldComponent::MulticastNearMiss_Implementation(uint16 RockIndex, FVector_NetQuantizeNormal RockDirectionShip, double ServerTime)
 {
 	using namespace TTMAsteroidFieldLocal;
 
@@ -1588,6 +1697,22 @@ void UAsteroidFieldComponent::MulticastNearMiss_Implementation(uint8 RockIndex, 
 	Pending.bNearMiss = true;
 	Pending.Contact.RockIndex = RockIndex;
 	Pending.NearMissDirection = RockDirectionShip;
+}
+
+void UAsteroidFieldComponent::MulticastRockChip_Implementation(uint16 RockIndex, uint8 Hits, double ContactServerTime)
+{
+	using namespace TTMAsteroidFieldLocal;
+
+	if (PendingCosmetics.Num() >= FieldMaxPendingCosmetics)
+	{
+		PendingCosmetics.RemoveAt(0);
+	}
+	FPendingCosmetic& Pending = PendingCosmetics.AddDefaulted_GetRef();
+	Pending.ServerTime = ContactServerTime;
+	Pending.QueuedRealTime = FPlatformTime::Seconds();
+	Pending.bChip = true;
+	Pending.ChipHits = Hits;
+	Pending.Contact.RockIndex = RockIndex;
 }
 
 void UAsteroidFieldComponent::FlushPendingCosmetics()
@@ -1625,6 +1750,66 @@ void UAsteroidFieldComponent::FlushPendingCosmetics()
 		if (Rock && bPose && DrawActor && EvaluateRock(Pending.Contact.RockIndex, Pending.ServerTime, RockNav, RockRot, bVisible))
 		{
 			bRockWorld = DrawActor->NavToWorld(Ship, RockNav, Rock->RadiusM, RockWorld, DrawScale);
+		}
+
+		// Pillbox P2: a chip, or a bust (its record by serial: shatter chunks, the gravel, the event)
+		if (Pending.bChip || Pending.bBust)
+		{
+			const FAsteroidBust* Bust = nullptr;
+			if (Pending.bBust)
+			{
+				for (const FAsteroidBust& Each : NetState.Busts)
+				{
+					if (Each.Serial == Pending.BustSerial)
+					{
+						Bust = &Each;
+						break;
+					}
+				}
+				if (!Bust)
+				{
+					continue;	// cleared since (a new field, a restart)
+				}
+			}
+			if (bRockWorld && DrawActor)
+			{
+				const FVector Outward = (RockWorld - DrawActor->GetActorLocation()).GetSafeNormal();
+				DrawActor->PlayShatter(RockWorld, DrawScale, Pending.bChip, Outward, FVector::ZeroVector);
+			}
+			if (bRockWorld)
+			{
+				PlayCosmeticSound(ShatterSound, RockWorld, Pending.bChip ? 0.5f : 1.0f);
+			}
+			if (Pending.bChip)
+			{
+				FAsteroidChipEvent Chip;
+				Chip.RockIndex = Pending.Contact.RockIndex;
+				Chip.Size = Rock ? Rock->Size : EAsteroidRockSize::Medium;
+				Chip.Hits = Pending.ChipHits;
+				Chip.WorldLocation = RockWorld;
+				OnRockChipped.Broadcast(Chip);
+				continue;
+			}
+			FAsteroidBustEvent Event;
+			Event.RockIndex = Bust->RockIndex;
+			Event.Kind = Bust->Kind;
+			Event.bSave = Bust->bSave;
+			Event.Size = Rock ? Rock->Size : EAsteroidRockSize::Small;
+			if (Bust->Kind == EAsteroidBustKind::Split)
+			{
+				Event.FragmentA = AsteroidField::FragmentIndex(Bust->RockIndex, 0);
+				Event.FragmentB = AsteroidField::FragmentIndex(Bust->RockIndex, 1);
+			}
+			Event.WorldLocation = RockWorld;
+			Event.DrawScale = DrawScale;
+			Event.RocksBusted = NetState.RocksBusted;
+			Event.RocksSaved = NetState.RocksSaved;
+			UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s: bust serial %d #%d (%s%s) shown at %.2f s (render %.2f)."),
+				HasServerAuthority() ? TEXT("Server") : TEXT("Client"), Bust->Serial, Event.RockIndex,
+				Bust->Kind == EAsteroidBustKind::Split ? TEXT("split") : TEXT("shatter"), Bust->bSave ? TEXT(", SAVE") : TEXT(""),
+				Pending.ServerTime, RenderTime);
+			OnRockBusted.Broadcast(Event);
+			continue;
 		}
 
 		if (Pending.bNearMiss)
@@ -1734,6 +1919,384 @@ void UAsteroidFieldComponent::PlayCosmeticSound(const TSoftObjectPtr<USoundBase>
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Pillbox P2: busts, splits, the shot test
+
+bool UAsteroidFieldComponent::IsDebugFamily(int32 RockIndex)
+{
+	const int32 Rock = AsteroidField::IsFragmentIndex(RockIndex) ? AsteroidField::FragmentParent(RockIndex) : RockIndex;
+	return Rock >= DebugRockIndexBase && Rock < DebugRockIndexBase + MaxDebugRocks;
+}
+
+bool UAsteroidFieldComponent::IsServerBusted(int32 RockIndex) const
+{
+	return FindBust(RockIndex) != nullptr || ServerOverflowBusts.Contains(RockIndex);
+}
+
+UAsteroidFieldComponent::FRockServerFlags& UAsteroidFieldComponent::FlagsFor(int32 RockIndex)
+{
+	if (AsteroidField::IsFragmentIndex(RockIndex))
+	{
+		return FragmentFlags.FindOrAdd(RockIndex);
+	}
+	if (RockIndex >= DebugRockIndexBase)
+	{
+		return DebugFlags[FMath::Clamp(RockIndex - DebugRockIndexBase, 0, MaxDebugRocks - 1)];
+	}
+	if (!RockFlags.IsValidIndex(RockIndex))
+	{
+		RockFlags.SetNum(FMath::Max(RockIndex + 1, Rocks.Num()));
+	}
+	return RockFlags[RockIndex];
+}
+
+const FAsteroidBust* UAsteroidFieldComponent::FindBust(int32 RockIndex) const
+{
+	const int32 At = BustLookup.IsValidIndex(RockIndex) ? BustLookup[RockIndex] : INDEX_NONE;
+	return NetState.Busts.IsValidIndex(At) && NetState.Busts[At].RockIndex == RockIndex ? &NetState.Busts[At] : nullptr;
+}
+
+bool UAsteroidFieldComponent::IsRockBustedAt(int32 RockIndex, double ServerTime) const
+{
+	const FAsteroidBust* Bust = FindBust(RockIndex);
+	return Bust && ServerTime >= Bust->ServerTime;
+}
+
+int32 UAsteroidFieldComponent::GetServerBoltHits(int32 RockIndex) const
+{
+	const uint8* Count = ServerBoltHits.Find(RockIndex);
+	return Count ? *Count : 0;
+}
+
+void UAsteroidFieldComponent::GetDrawCompression(float& OutTrueDistanceCm, float& OutMaxDrawDistanceCm, float& OutNavToWorldScale) const
+{
+	const AAsteroidFieldActor* Drawer = DrawActor ? DrawActor.Get() : GetDefault<AAsteroidFieldActor>();
+	OutTrueDistanceCm = Drawer->TrueDistanceCm;
+	OutMaxDrawDistanceCm = Drawer->MaxDrawDistanceCm;
+	const AShipExteriorRoot* Exterior = AShipExteriorRoot::Get(this);
+	OutNavToWorldScale = DrawActor ? DrawActor->GetNavToWorldScale() : (Exterior ? Exterior->GetNavToWorldScale() : 100.0f);
+}
+
+void UAsteroidFieldComponent::RefreshBusts()
+{
+	using namespace TTMAsteroidFieldLocal;
+
+	const TArray<FAsteroidBust>& Busts = NetState.Busts;
+	const uint16 LastSerial = Busts.Num() > 0 ? Busts.Last().Serial : 0;
+	if (FragmentsBuiltFrom != Busts.Num() || FragmentsBuiltSerial != LastSerial)
+	{
+		if (BustLookup.Num() != AsteroidField::MaxRockIndex)
+		{
+			BustLookup.Init(INDEX_NONE, AsteroidField::MaxRockIndex);
+		}
+		else
+		{
+			for (int16& Entry : BustLookup)
+			{
+				Entry = INDEX_NONE;
+			}
+		}
+		for (int32 Index = 0; Index < Busts.Num(); ++Index)
+		{
+			if (BustLookup.IsValidIndex(Busts[Index].RockIndex))
+			{
+				BustLookup[Busts[Index].RockIndex] = static_cast<int16>(Index);
+			}
+		}
+
+		// The fragments: from the records alone (quantized), seeded from the field and the parent
+		FragmentRocks.Reset();
+		FragmentIds.Reset();
+		bool bMissingParent = false;
+		for (const FAsteroidBust& Bust : Busts)
+		{
+			if (Bust.Kind != EAsteroidBustKind::Split)
+			{
+				continue;
+			}
+			const FAsteroidRock* Parent = FindRock(Bust.RockIndex);
+			if (!Parent)
+			{
+				bMissingParent = true;	// a client still generating the field: try again next tick
+				continue;
+			}
+			for (int32 K = 0; K < 2; ++K)
+			{
+				FragmentRocks.Add(AsteroidField::MakeFragment(ReplicatedSpec, NetState.Seed, Bust.RockIndex, *Parent, Bust, K,
+					PillboxSplitSpeedMs, PillboxFragmentOffsetM));
+				FragmentIds.Add(AsteroidField::FragmentIndex(Bust.RockIndex, K));
+			}
+		}
+		FragmentsBuiltFrom = bMissingParent ? -1 : Busts.Num();
+		FragmentsBuiltSerial = LastSerial;
+	}
+
+	// The events: once per serial per machine; a client's first copy of the list (a late joiner) is taken silently
+	if (NetState.LastBustSerial < BustSerialSeen)
+	{
+		BustSerialSeen = 0;	// a new run (MissionStart reset the serials)
+	}
+	const bool bQueue = HasServerAuthority() || bBustsSeeded;
+	for (const FAsteroidBust& Bust : Busts)
+	{
+		if (Bust.Serial <= BustSerialSeen)
+		{
+			continue;
+		}
+		BustSerialSeen = Bust.Serial;
+		if (!bQueue)
+		{
+			continue;
+		}
+		if (PendingCosmetics.Num() >= FieldMaxPendingCosmetics)
+		{
+			PendingCosmetics.RemoveAt(0);
+		}
+		FPendingCosmetic& Pending = PendingCosmetics.AddDefaulted_GetRef();
+		Pending.ServerTime = Bust.ServerTime;
+		Pending.QueuedRealTime = FPlatformTime::Seconds();
+		Pending.bBust = true;
+		Pending.BustSerial = Bust.Serial;
+		Pending.Contact.RockIndex = Bust.RockIndex;
+	}
+	BustSerialSeen = FMath::Max(BustSerialSeen, NetState.LastBustSerial);
+	// A client is seeded by its first copy of the net state (a late joiner's busts so far are history)
+	bBustsSeeded = bBustsSeeded || HasServerAuthority() || bHaveNetState;
+}
+
+bool UAsteroidFieldComponent::TraceShot(const FAsteroidShotQuery& Query, const FAsteroidShipPose& Pose, FAsteroidShotHit& OutHit) const
+{
+	OutHit = FAsteroidShotHit();
+	const FVector Dir = Query.AimDirLocal.GetSafeNormal();
+	if (Dir.IsNearlyZero() || Query.BoltSpeedMs <= 1.0f || Query.RangeM <= 0.0f)
+	{
+		return false;
+	}
+	const double T = Query.ShotServerTime;
+	const double Scale = Query.NavToWorldScale;
+	const double BoltCmS = Query.BoltSpeedMs * Scale;
+	const float MaxFlight = Query.RangeM / Query.BoltSpeedMs;
+	const FQuat Inverse = Pose.Rotation.Inverse();
+	const FVector Eye = Query.EyeLocalCm;
+
+	auto Consider = [&](int32 RockIndex, const FAsteroidRock& Rock)
+	{
+		if (Rock.Kind == EAsteroidRockKind::Junk || FindBust(RockIndex) || ServerOverflowBusts.Contains(RockIndex))
+		{
+			return;
+		}
+		const int32 HitIndex = HitLookup.IsValidIndex(RockIndex) ? HitLookup[RockIndex] : INDEX_NONE;
+		if (HitIndex != INDEX_NONE && NetState.Hits.IsValidIndex(HitIndex))
+		{
+			return;	// it touched the hull already (the server resolved it)
+		}
+		auto LocalAt = [&](double Flight)
+		{
+			const FVector ShipAt = Pose.Position + Pose.Velocity * Flight;
+			return FVector(Inverse.RotateVector(Rock.GetPositionAt(T + Flight) - ShipAt) * Scale);
+		};
+		// When the bolt's true travel reaches the rock's true distance from the eye (rocks close far slower than 600 m/s)
+		double Flight = (LocalAt(0.0) - Eye).Size() / BoltCmS;
+		for (int32 Iteration = 0; Iteration < 4 && Flight <= MaxFlight + 0.2; ++Iteration)
+		{
+			Flight = (LocalAt(Flight) - Eye).Size() / BoltCmS;
+		}
+		const double RadiusCm = Rock.RadiusM * Scale;
+		if (Flight > MaxFlight + Rock.RadiusM / Query.BoltSpeedMs || (OutHit.bHit && Flight >= OutHit.FlightSeconds))
+		{
+			return;
+		}
+		if (T + Flight < Rock.BaseServerTime && AsteroidField::IsFragmentIndex(RockIndex))
+		{
+			return;	// a fragment not split off yet
+		}
+		const FVector Local = LocalAt(Flight);
+		const float DrawScale = AsteroidField::DrawCompressionScale(Local, static_cast<float>(RadiusCm), Query.TrueDistanceCm, Query.MaxDrawDistanceCm);
+		const FVector Drawn = Local * DrawScale;
+		const FVector ToRock = Drawn - Eye;
+		const double Along = FVector::DotProduct(ToRock, Dir);
+		if (Along <= 0.0)
+		{
+			return;
+		}
+		const double Off = (ToRock - Dir * Along).Size();
+		if (Off > DrawScale * (Rock.RadiusM + Query.AimHelpM) * Scale)
+		{
+			return;
+		}
+		OutHit.bHit = true;
+		OutHit.RockIndex = RockIndex;
+		OutHit.FlightSeconds = static_cast<float>(Flight);
+		OutHit.ContactServerTime = T + Flight;
+		OutHit.TrueDistanceM = static_cast<float>((Local - Eye).Size() / Scale);
+		OutHit.DrawnLocalCm = Drawn;
+	};
+
+	if (NetState.State == EAsteroidFieldState::Active && bGenerated)
+	{
+		for (int32 Index = 0; Index < Rocks.Num(); ++Index)
+		{
+			Consider(Index, Rocks[Index]);
+		}
+	}
+	for (int32 Slot = 0; Slot < NetState.DebugRocks.Num() && Slot < MaxDebugRocks; ++Slot)
+	{
+		Consider(DebugRockIndexBase + Slot, NetState.DebugRocks[Slot]);
+	}
+	for (int32 Index = 0; Index < FragmentRocks.Num() && Index < FragmentIds.Num(); ++Index)
+	{
+		Consider(FragmentIds[Index], FragmentRocks[Index]);
+	}
+	OutHit.BoltDirNav = Pose.Rotation.RotateVector(Dir);
+	return OutHit.bHit;
+}
+
+bool UAsteroidFieldComponent::SolveLeadAim(int32 RockIndex, const FAsteroidShotQuery& Query, const FAsteroidShipPose& Pose, FVector& OutAimDirLocal,
+	float& OutFlightSeconds) const
+{
+	const FAsteroidRock* Rock = FindRock(RockIndex);
+	if (!Rock || Query.BoltSpeedMs <= 1.0f || IsRockBustedAt(RockIndex, Query.ShotServerTime))
+	{
+		return false;
+	}
+	const double Scale = Query.NavToWorldScale;
+	const double BoltCmS = Query.BoltSpeedMs * Scale;
+	const FQuat Inverse = Pose.Rotation.Inverse();
+	auto TrueLocalAt = [&](double Flight)
+	{
+		return FVector(Inverse.RotateVector(Rock->GetPositionAt(Query.ShotServerTime + Flight) - (Pose.Position + Pose.Velocity * Flight)) * Scale);
+	};
+	double Flight = (TrueLocalAt(0.0) - Query.EyeLocalCm).Size() / BoltCmS;
+	for (int32 Iteration = 0; Iteration < 5; ++Iteration)
+	{
+		Flight = (TrueLocalAt(Flight) - Query.EyeLocalCm).Size() / BoltCmS;
+	}
+	if (Flight * Query.BoltSpeedMs > Query.RangeM)
+	{
+		return false;
+	}
+	const FVector Local = TrueLocalAt(Flight);
+	const float DrawScale = AsteroidField::DrawCompressionScale(Local, Rock->RadiusM * static_cast<float>(Scale), Query.TrueDistanceCm, Query.MaxDrawDistanceCm);
+	OutAimDirLocal = (Local * DrawScale - Query.EyeLocalCm).GetSafeNormal();
+	OutFlightSeconds = static_cast<float>(Flight);
+	return !OutAimDirLocal.IsNearlyZero();
+}
+
+bool UAsteroidFieldComponent::WouldRockHitShip(const FAsteroidRock& Rock, double FromTime, const FAsteroidShipPose& Pose, float HorizonSeconds) const
+{
+	constexpr double SaveStepSeconds = 0.05;
+	const FAsteroidFieldSpec& Spec = ReplicatedSpec;
+	const FQuat Inverse = Pose.Rotation.Inverse();
+	FVector Prev = Inverse.RotateVector(Rock.GetPositionAt(FromTime) - Pose.Position);
+	for (double Flight = SaveStepSeconds; Flight <= HorizonSeconds; Flight += SaveStepSeconds)
+	{
+		const FVector Cur = Inverse.RotateVector(Rock.GetPositionAt(FromTime + Flight) - (Pose.Position + Pose.Velocity * Flight));
+		float MinGap = 0.0f;
+		float MinAlpha = 0.0f;
+		float ContactAlpha = -1.0f;
+		AsteroidField::SweepAgainstHull(Spec, Prev, Cur, Rock.RadiusM, MinGap, MinAlpha, ContactAlpha);
+		if (ContactAlpha >= 0.0f)
+		{
+			return true;
+		}
+		if (Cur.X < -100.0 && Cur.X < Prev.X)
+		{
+			return false;	// gone past the tail
+		}
+		Prev = Cur;
+	}
+	return false;
+}
+
+bool UAsteroidFieldComponent::ServerApplyBoltHit(const FAsteroidShotHit& Hit, const FAsteroidShipPose& ShotPose, double ShotServerTime, int32 MediumHits,
+	EAsteroidBustKind& OutKind, bool& bOutSave)
+{
+	OutKind = EAsteroidBustKind::Shatter;
+	bOutSave = false;
+	const FAsteroidRock* Rock = HasServerAuthority() && Hit.bHit ? FindRock(Hit.RockIndex) : nullptr;
+	if (!Rock || IsServerBusted(Hit.RockIndex))
+	{
+		return false;
+	}
+	uint8& Count = ServerBoltHits.FindOrAdd(Hit.RockIndex);
+	Count = static_cast<uint8>(FMath::Min(Count + 1, 255));
+	const double BustTime = Hit.ContactServerTime;
+
+	bool bBust = false;
+	if (Rock->Size == EAsteroidRockSize::Small)
+	{
+		bBust = true;
+		OutKind = EAsteroidBustKind::Shatter;
+	}
+	else if (Rock->Size == EAsteroidRockSize::Medium && Count >= FMath::Max(MediumHits, 1))
+	{
+		bBust = true;
+		OutKind = EAsteroidBustKind::Split;
+	}
+	if (!bBust)
+	{
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Bolt chips %s %s #%d (hit %d) at %.0f m, %.2f s after the shot."),
+			AsteroidField::SizeName(Rock->Size), AsteroidField::KindName(Rock->Kind), Hit.RockIndex, Count, Hit.TrueDistanceM, Hit.FlightSeconds);
+		MulticastRockChip(static_cast<uint16>(Hit.RockIndex), Count, BustTime);
+		return false;
+	}
+
+	// The SAVE: the rock's own path (re-aims included) against the ship flying straight on from the shot
+	FAsteroidShipPose PoseAtBust = ShotPose;
+	PoseAtBust.Position = ShotPose.Position + ShotPose.Velocity * (BustTime - ShotServerTime);
+	bOutSave = WouldRockHitShip(*Rock, BustTime, PoseAtBust);
+
+	FAsteroidBust Bust;
+	Bust.RockIndex = static_cast<uint16>(Hit.RockIndex);
+	Bust.Serial = ++NetState.LastBustSerial;
+	if (Bust.Serial == 0)
+	{
+		Bust.Serial = ++NetState.LastBustSerial;	// 0 means none
+	}
+	Bust.Kind = OutKind;
+	Bust.bSave = bOutSave;
+	Bust.ServerTime = BustTime;
+	Bust.SetPositionAndVelocity(Rock->GetPositionAt(BustTime), Rock->GetVelocityAt(BustTime));
+	if (OutKind == EAsteroidBustKind::Split)
+	{
+		// At right angles to the bolt, turned round it by an angle seeded from the field and the rock
+		const FVector BoltDir = Hit.BoltDirNav.GetSafeNormal();
+		FVector Base = FVector::CrossProduct(BoltDir, FVector::UpVector);
+		if (Base.SizeSquared() < 0.01)
+		{
+			Base = FVector::CrossProduct(BoltDir, FVector::RightVector);
+		}
+		FRandomStream SplitStream(static_cast<int32>(HashCombine(GetTypeHash(NetState.Seed), GetTypeHash(Hit.RockIndex + 0x5A17))));
+		const float Angle = SplitStream.FRandRange(0.0f, 2.0f * PI);
+		Bust.SetAxis(FQuat(BoltDir.IsNearlyZero() ? FVector::ForwardVector : BoltDir, Angle).RotateVector(Base.GetSafeNormal()));
+	}
+	NetState.RocksBusted = static_cast<uint8>(FMath::Min(NetState.RocksBusted + 1, 255));
+	if (bOutSave)
+	{
+		NetState.RocksSaved = static_cast<uint8>(FMath::Min(NetState.RocksSaved + 1, 255));
+	}
+	if (NetState.Busts.Num() >= MaxReplicatedBusts)
+	{
+		ServerOverflowBusts.Add(Hit.RockIndex);
+		UE_LOG(LogAsteroidField, Warning, TEXT("[Field] Bust list full (%d): #%d still counts and is gone here, but clients may still draw it."),
+			MaxReplicatedBusts, Hit.RockIndex);
+	}
+	else
+	{
+		NetState.Busts.Add(Bust);
+	}
+	RefreshBusts();
+	MarkNetDirty();
+
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] BUST: %s %s #%d %s at %.0f m, %.2f s after the shot (hit %d)%s; run %d busted, %d saved.%s"),
+		AsteroidField::SizeName(Rock->Size), AsteroidField::KindName(Rock->Kind), Hit.RockIndex,
+		OutKind == EAsteroidBustKind::Split ? TEXT("SPLITS") : TEXT("shatters"), Hit.TrueDistanceM, Hit.FlightSeconds, Count,
+		bOutSave ? TEXT(", a SAVE") : TEXT(""), NetState.RocksBusted, NetState.RocksSaved,
+		OutKind == EAsteroidBustKind::Split ? *FString::Printf(TEXT(" Fragments #%d #%d."), AsteroidField::FragmentIndex(Hit.RockIndex, 0),
+			AsteroidField::FragmentIndex(Hit.RockIndex, 1)) : TEXT(""));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // HUD and debug
 
 FString UAsteroidFieldComponent::BuildFieldLine(const UObject* WorldContextObject, FLinearColor& OutColor)
@@ -1758,6 +2321,10 @@ FString UAsteroidFieldComponent::BuildFieldLine(const UObject* WorldContextObjec
 	const FString Section = Field->GetFieldSectionName();
 	FString Line = FString::Printf(TEXT("Field %s | rocks %d (%d in range) | hits %d (L%d H%d) | near %d"),
 		Section.IsEmpty() ? TEXT("debug") : *Section, Total, InRange, S.HitsLight + S.HitsHeavy, S.HitsLight, S.HitsHeavy, S.NearMisses);
+	if (S.RocksBusted > 0)
+	{
+		Line += FString::Printf(TEXT(" | busted %d (%d saves)"), S.RocksBusted, S.RocksSaved);
+	}
 	if (S.Glancing > 0)
 	{
 		Line += FString::Printf(TEXT(" | glancing %d"), S.Glancing);
@@ -2033,7 +2600,23 @@ void UAsteroidFieldComponent::RunDebugCommand(APlayerController* From, const FSt
 		DebugFlags[Slot].ArriveServerTime = Sim.ServerTime + Seconds;
 		const int32 RockIndex = DebugRockIndexBase + Slot;
 		NetState.Hits.RemoveAll([RockIndex](const FAsteroidFieldHit& Hit) { return Hit.RockIndex == RockIndex; });
+		// Pillbox P2: a reused slot drops the old rock's bust, its fragments and their hits (the run's counters keep it)
+		auto OfSlot = [RockIndex](int32 Index)
+		{
+			return Index == RockIndex || (AsteroidField::IsFragmentIndex(Index) && AsteroidField::FragmentParent(Index) == RockIndex);
+		};
+		NetState.Hits.RemoveAll([&OfSlot](const FAsteroidFieldHit& Hit) { return OfSlot(Hit.RockIndex); });
+		NetState.Busts.RemoveAll([&OfSlot](const FAsteroidBust& Bust) { return OfSlot(Bust.RockIndex); });
+		ServerBoltHits.Remove(RockIndex);
+		ServerOverflowBusts.Remove(RockIndex);
+		for (int32 K = 0; K < 2; ++K)
+		{
+			FragmentFlags.Remove(AsteroidField::FragmentIndex(RockIndex, K));
+			ServerBoltHits.Remove(AsteroidField::FragmentIndex(RockIndex, K));
+			ServerOverflowBusts.Remove(AsteroidField::FragmentIndex(RockIndex, K));
+		}
 		RebuildHitLookup();
+		RefreshBusts();
 		MarkNetDirty();
 
 		// What should happen (straight flight)

@@ -20,6 +20,45 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAsteroidContactSignature, const FAs
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FAsteroidNearMissSignature, int32, RockIndex, FVector, RockDirectionShip);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FAsteroidMoodSignature, EAsteroidFieldMoodEvent, Event, int32, CountThisField);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FAsteroidJunkContactSignature, int32, RockIndex, uint8, JunkBit);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAsteroidBustSignature, const FAsteroidBustEvent&, Bust);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAsteroidChipSignature, const FAsteroidChipEvent&, Chip);
+
+/**
+ *  One Rock-Buster bolt for the shot test (Pillbox P2, Docs/Pillbox_Plan.md section 7, the drawn-space call of 30 Dec
+ *  2026). Everything in the still ship frame at the exterior pivot, world cm (as AAsteroidFieldActor draws the rocks).
+ */
+struct FAsteroidShotQuery
+{
+	/** The server time of the nav render state the gunner drew (the server: rewound to it, clamped). */
+	double ShotServerTime = 0.0;
+	/** GunnerEye and the aim (unit), pivot frame. */
+	FVector EyeLocalCm = FVector::ZeroVector;
+	FVector AimDirLocal = FVector::ForwardVector;
+	/** The bolt's speed in the ship's frame and its reach (true metres). */
+	float BoltSpeedMs = 600.0f;
+	float RangeM = 450.0f;
+	/** Added to the rock's radius (true metres, scaled with the rock where it is drawn compressed). */
+	float AimHelpM = 1.5f;
+	/** The draw compression in use on this machine (AAsteroidFieldActor) and world cm per nav metre. */
+	float TrueDistanceCm = 2500.0f;
+	float MaxDrawDistanceCm = 4500.0f;
+	float NavToWorldScale = 100.0f;
+};
+
+/** What a bolt met first (FAsteroidShotQuery). */
+struct FAsteroidShotHit
+{
+	bool bHit = false;
+	int32 RockIndex = INDEX_NONE;
+	/** Seconds after the shot, and the server time of the contact. */
+	float FlightSeconds = 0.0f;
+	double ContactServerTime = 0.0;
+	/** True distance from the eye (m) and where the drawn rock is (pivot frame, cm) at the contact. */
+	float TrueDistanceM = 0.0f;
+	FVector DrawnLocalCm = FVector::ZeroVector;
+	/** The bolt's direction in the route frame (nav), for the split axis. */
+	FVector BoltDirNav = FVector::ForwardVector;
+};
 
 /** Which field this run has (Docs/SwitchOn_Plan.md 4.1, "Gentler fields on a company's first runs"). */
 UENUM(BlueprintType)
@@ -61,6 +100,8 @@ public:
 	static constexpr int32 DebugRockIndexBase = 240;
 	static constexpr int32 MaxDebugRocks = 8;
 	static constexpr int32 MaxReplicatedHits = 16;
+	/** Pillbox P2: busts kept in the replicated list (the plan's 48 raised: a busy gunner on a full field busts more). */
+	static constexpr int32 MaxReplicatedBusts = 96;
 
 	/** The field component on the world's game state. Any side. */
 	UFUNCTION(BlueprintPure, Category = "Asteroids", meta = (WorldContext = "WorldContextObject"))
@@ -160,8 +201,59 @@ public:
 	 *  rocks are not; medium and large ones follow their bounce). False for an unknown index. */
 	bool EvaluateRock(int32 RockIndex, double ServerTime, FVector& OutPosition, FQuat& OutRotation, bool& bOutVisible) const;
 
-	/** Any side: the rock definition (field or debug index), or null. */
+	/** Any side: the rock definition (field, debug or fragment index), or null. */
 	const FAsteroidRock* FindRock(int32 RockIndex) const;
+
+	// ---- Pillbox P2: busts, splits and the shot test (physics-netcode) ----
+
+	/** Any side: the split fragments built on this machine from the bust records, and their rock indices (same order). */
+	const TArray<FAsteroidRock>& GetFragmentRocks() const { return FragmentRocks; }
+	const TArray<int32>& GetFragmentIndices() const { return FragmentIds; }
+
+	/** Any side: the bust record of a rock (null if none). */
+	const FAsteroidBust* FindBust(int32 RockIndex) const;
+
+	/** Any side: the rock is busted at ServerTime (its bust record's time has come). */
+	bool IsRockBustedAt(int32 RockIndex, double ServerTime) const;
+
+	/** Any side: the draw compression this machine uses (the drawing actor's, else its class defaults) and cm per nav m. */
+	void GetDrawCompression(float& OutTrueDistanceCm, float& OutMaxDrawDistanceCm, float& OutNavToWorldScale) const;
+
+	/**
+	 *  Any side, pure (the server's shot test; the gunner's client predicts its spark with it): the first live hazard
+	 *  rock (no decor, no junk, not spent or busted by then) the bolt meets. The ship is posed at the shot time (Pose:
+	 *  nav position, attitude, route velocity) and flies straight during the bolt's flight. The bolt meets a rock when its
+	 *  true travel reaches the rock's true distance from the eye; it hits if the DRAWN rock (compressed as this machine
+	 *  draws it) is within the drawn (radius + aim help) of the aim ray from the eye. The earliest contact wins.
+	 */
+	bool TraceShot(const FAsteroidShotQuery& Query, const FAsteroidShipPose& Pose, FAsteroidShotHit& OutHit) const;
+
+	/** Any side (PillboxBot, tests): the aim (pivot frame, unit) from the query's eye that meets the drawn rock, led for
+	 *  the bolt's flight, and that flight (s). False if the rock is gone or out of range. */
+	bool SolveLeadAim(int32 RockIndex, const FAsteroidShotQuery& Query, const FAsteroidShipPose& Pose, FVector& OutAimDirLocal, float& OutFlightSeconds) const;
+
+	/** Server: a bolt hit (from TraceShot on the rewound pose): counts it; a small rock or fragment shatters, a medium chips
+	 *  and splits on its MediumHits-th hit, a large one only chips. Writes the bust record (the SAVE bit from the rock's
+	 *  own path against the ship's straight course from ShotPose), the run's counters, and the chip cosmetic. Returns
+	 *  true on a bust. */
+	bool ServerApplyBoltHit(const FAsteroidShotHit& Hit, const FAsteroidShipPose& ShotPose, double ShotServerTime, int32 MediumHits,
+		EAsteroidBustKind& OutKind, bool& bOutSave);
+
+	/** Pillbox P2 (Data/Milestone5_Rewards.csv Pillbox.SplitSpeedMs, Pillbox.FragmentOffsetM): a split's two small rocks
+	 *  leave at the parent's velocity plus and minus this along the split axis (m/s), starting this far either side of
+	 *  its centre (m). Every machine builds the fragments with them: change them on the class, not per instance. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Asteroids|Pillbox", meta = (ClampMin = "0"))
+	float PillboxSplitSpeedMs = 10.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Asteroids|Pillbox", meta = (ClampMin = "0"))
+	float PillboxFragmentOffsetM = 2.0f;
+
+	/** Server: bolt hits counted on a rock so far (0 if none). */
+	int32 GetServerBoltHits(int32 RockIndex) const;
+
+	/** Server: the rock's own path (re-aims included) from FromTime against the ship flying straight from Pose (at
+	 *  FromTime): does it touch the hit shape within HorizonSeconds? The SAVE test. */
+	bool WouldRockHitShip(const FAsteroidRock& Rock, double FromTime, const FAsteroidShipPose& Pose, float HorizonSeconds = 20.0f) const;
 
 	/** Any side: the generated field rocks and decor on this machine (empty until generated). */
 	const TArray<FAsteroidRock>& GetFieldRocks() const { return Rocks; }
@@ -191,6 +283,17 @@ public:
 	/** Server only: junk reached the windshield. Bind it to UShipDamageComponent::SetNoseJunk (gameplay-coder, F4c). */
 	UPROPERTY(BlueprintAssignable, Category = "Asteroids")
 	FAsteroidJunkContactSignature OnJunkContact;
+
+	/** Every machine, cosmetic, Pillbox P2: a rock was busted (shattered or split), fired once per machine when its
+	 *  render clock reaches the bust. Never for busts already made when this machine joined, never on a replay of the
+	 *  replicated list. The shatter chunks and sound are played already; bind for the SAVE cue, the bark and the like. */
+	UPROPERTY(BlueprintAssignable, Category = "Asteroids")
+	FAsteroidBustSignature OnRockBusted;
+
+	/** Every machine, cosmetic, Pillbox P2: a bolt chipped a medium or large rock without busting it (the chip chunks
+	 *  are played already). Unreliable: a lost one is just a missing spark. */
+	UPROPERTY(BlueprintAssignable, Category = "Asteroids")
+	FAsteroidChipSignature OnRockChipped;
 
 	// ---- Cosmetic slots (optional: missing assets stay silent). Names from Docs/Art/AsteroidField_Brief.md section 6,
 	// under /Game/Audio/SFX/ like the rest of the kit's SFX. ----
@@ -374,11 +477,42 @@ private:
 	// ---- Multicasts (cosmetic) ----
 
 	UFUNCTION(NetMulticast, Reliable)
-	void MulticastRockHit(uint8 RockIndex, EAsteroidContactKind Kind, EShipDamageZone Zone, EShipHitSeverity Severity,
+	void MulticastRockHit(uint16 RockIndex, EAsteroidContactKind Kind, EShipDamageZone Zone, EShipHitSeverity Severity,
 		FVector_NetQuantizeNormal ImpactDirectionShip, FVector_NetQuantize ContactShipCm, double ContactServerTime);
 
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastNearMiss(uint8 RockIndex, FVector_NetQuantizeNormal RockDirectionShip, double ServerTime);
+	void MulticastNearMiss(uint16 RockIndex, FVector_NetQuantizeNormal RockDirectionShip, double ServerTime);
+
+	/** Pillbox P2: a non-final bolt hit (cosmetic chip; unreliable). */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastRockChip(uint16 RockIndex, uint8 Hits, double ContactServerTime);
+
+	// ---- Pillbox P2 (any side unless noted) ----
+
+	/** The fragments from the bust records (this machine). */
+	TArray<FAsteroidRock> FragmentRocks;
+	TArray<int32> FragmentIds;
+	/** Rock index -> index in NetState.Busts (or INDEX_NONE). */
+	TArray<int16> BustLookup;
+	/** Which bust records FragmentRocks was built from (count and the last serial). */
+	int32 FragmentsBuiltFrom = -1;
+	uint16 FragmentsBuiltSerial = 0;
+	/** The last bust serial whose event this machine queued, and whether the list was seen at all (a late joiner's first
+	 *  copy is taken silently). */
+	uint16 BustSerialSeen = 0;
+	bool bBustsSeeded = false;
+
+	/** Rebuilds BustLookup and the fragments when the bust list changed; queues new busts' events. */
+	void RefreshBusts();
+	/** True for the NavRock rocks and their fragments (they outlive a field's wake). */
+	static bool IsDebugFamily(int32 RockIndex);
+
+	/** Server: bolt hits per rock (this field / these debug rocks), per-fragment flags, busts past the replicated cap. */
+	TMap<int32, uint8> ServerBoltHits;
+	TMap<int32, FRockServerFlags> FragmentFlags;
+	TSet<int32> ServerOverflowBusts;
+	bool IsServerBusted(int32 RockIndex) const;
+	FRockServerFlags& FlagsFor(int32 RockIndex);
 
 	// ---- Any side ----
 
@@ -449,6 +583,11 @@ private:
 		double ServerTime = 0.0;
 		double QueuedRealTime = 0.0;
 		bool bNearMiss = false;
+		/** Pillbox P2: a bust (by serial) or a chip (Hits) instead of a contact. */
+		bool bBust = false;
+		bool bChip = false;
+		uint16 BustSerial = 0;
+		uint8 ChipHits = 0;
 		FAsteroidContactEvent Contact;
 		FVector NearMissDirection = FVector::RightVector;
 		/** Hits: the touching point on the hull capsule, ship frame (cm from the exterior root's pivot). */

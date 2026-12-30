@@ -626,9 +626,10 @@ struct FAsteroidFieldHit
 {
 	GENERATED_BODY()
 
-	/** Rock index (field rocks from 0, debug rocks from UAsteroidFieldComponent::DebugRockIndexBase). */
-	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
-	uint8 RockIndex = 0;
+	/** Rock index (field rocks from 0, debug rocks from UAsteroidFieldComponent::DebugRockIndexBase, split fragments from
+	 *  AsteroidField::FragmentIndexBase). uint16 since Pillbox P2 (not Blueprint-visible: Blueprints read OnRockContact). */
+	UPROPERTY()
+	uint16 RockIndex = 0;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
 	EAsteroidContactKind Kind = EAsteroidContactKind::Hit;
@@ -646,6 +647,66 @@ struct FAsteroidFieldHit
 	/** Medium and large rocks leave on this nav velocity (m/s, 0.1 steps) from the contact point; small ones shatter. */
 	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
 	FVector_NetQuantize10 BounceVelocity = FVector::ZeroVector;
+};
+
+/** What the Rock-Buster's last hit on a rock did (Pillbox P2). */
+UENUM(BlueprintType)
+enum class EAsteroidBustKind : uint8
+{
+	/** A small rock (or a split fragment) shattered: gone. */
+	Shatter,
+	/** A medium rock broke into two small fragments (AsteroidField::FragmentIndex(RockIndex, 0 / 1)). */
+	Split
+};
+
+/**
+ *  One bust (Pillbox P2, replicated in FAsteroidFieldNetState::Busts; Docs/Pillbox_Plan.md section 7). Written by the server
+ *  at the bolt's contact time. A split carries the parent's nav position and velocity at the bust, quantized here (cm,
+ *  cm/s), and the split axis: every machine builds the same two fragments from these numbers alone (the server too, from
+ *  the same quantized values), whatever the parent's path did before (NavRock steering refolds its history).
+ */
+USTRUCT(BlueprintType)
+struct FAsteroidBust
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	uint16 RockIndex = 0;
+
+	/** 1, 2, 3... per run (0 = none): each machine fires its bust event once per serial. */
+	UPROPERTY()
+	uint16 Serial = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	EAsteroidBustKind Kind = EAsteroidBustKind::Shatter;
+
+	/** The rock was on its way to touch the hit shape (its own path against the ship's straight course): a SAVE. */
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	bool bSave = false;
+
+	/** The bust's server time (the bolt's contact). */
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	double ServerTime = 0.0;
+
+	/** The rock's nav position at the bust (cm) and velocity (cm/s), quantized: the fragments start from these. */
+	UPROPERTY()
+	FIntVector PositionCm = FIntVector::ZeroValue;
+
+	UPROPERTY()
+	FIntVector VelocityCmS = FIntVector::ZeroValue;
+
+	/** Split axis (nav frame, unit, at right angles to the bolt) as yaw and pitch (65536 = 360 deg). */
+	UPROPERTY()
+	uint16 AxisYawQ = 0;
+
+	UPROPERTY()
+	uint16 AxisPitchQ = 0;
+
+	FVector GetPositionM() const { return FVector(PositionCm.X, PositionCm.Y, PositionCm.Z) * 0.01; }
+	FVector GetVelocityMs() const { return FVector(VelocityCmS.X, VelocityCmS.Y, VelocityCmS.Z) * 0.01; }
+	FVector GetAxis() const;
+	void SetAxis(const FVector& Axis);
+	void SetPositionAndVelocity(const FVector& PositionM, const FVector& VelocityMs);
 };
 
 /** A re-aim snapshot (replicated, bit-exact): the ship's nav position and route velocity at a server time. */
@@ -755,6 +816,83 @@ struct FAsteroidFieldNetState
 	/** Re-aim snapshots taken so far this field (in order; every machine re-aims the same crossers from them). */
 	UPROPERTY()
 	TArray<FAsteroidAimSnapshot> Aims;
+
+	/** Pillbox P2: the Rock-Buster's busts so far (field rocks: this field; NavRock rocks: until they clear), up to
+	 *  UAsteroidFieldComponent::MaxReplicatedBusts. Busted rocks hide from their bust time on; splits make fragments. */
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	TArray<FAsteroidBust> Busts;
+
+	/** Pillbox P2, this run (reset at MissionStart, not per field): every bust (drifters and fragments included) and the
+	 *  busts that were saves. The results line and the company record read these at the run's end. */
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	uint8 RocksBusted = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	uint8 RocksSaved = 0;
+
+	/** The last bust serial written this run (the server's counter; Busts may have been cleared since). */
+	UPROPERTY()
+	uint16 LastBustSerial = 0;
+};
+
+/** A bust as every machine's events report it (UAsteroidFieldComponent::OnRockBusted, Pillbox P2). */
+USTRUCT(BlueprintType)
+struct FAsteroidBustEvent
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	int32 RockIndex = INDEX_NONE;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	EAsteroidBustKind Kind = EAsteroidBustKind::Shatter;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	bool bSave = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	EAsteroidRockSize Size = EAsteroidRockSize::Small;
+
+	/** A split's two fragments (INDEX_NONE for a shatter). */
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	int32 FragmentA = INDEX_NONE;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	int32 FragmentB = INDEX_NONE;
+
+	/** Where the rock is drawn on this machine at the bust (world), and its draw scale there (1 = true size). */
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	FVector WorldLocation = FVector::ZeroVector;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	float DrawScale = 1.0f;
+
+	/** This run's totals after this bust (as replicated). */
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	int32 RocksBusted = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	int32 RocksSaved = 0;
+};
+
+/** A non-final bolt hit (a chip on a medium, or any hit on a large rock), Pillbox P2: cosmetic, every machine. */
+USTRUCT(BlueprintType)
+struct FAsteroidChipEvent
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	int32 RockIndex = INDEX_NONE;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	EAsteroidRockSize Size = EAsteroidRockSize::Medium;
+
+	/** Hits on it so far (a medium busts on its MediumHits-th). */
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	int32 Hits = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	FVector WorldLocation = FVector::ZeroVector;
 };
 
 /** One hazard rock as the radar sees it (UAsteroidFieldComponent::GetRadarContacts). Any side, from the render state. */
@@ -866,6 +1004,29 @@ namespace AsteroidField
 	 */
 	TOTHEMOON_API int32 GenerateAsteroidField(const FAsteroidFieldSpec& Spec, const FAsteroidFieldNetState& Wake,
 		TArray<FAsteroidRock>& OutRocks, TArray<FAsteroidDecorRock>& OutDecor);
+
+	/** Pillbox P2: split fragments have rock indices FragmentIndexBase + 2 x parent + k (k 0 or 1). Parents are field
+	 *  rocks (below 240) or NavRock rocks (240-247), so fragments are 256-751: clear of both, and never parents
+	 *  themselves (they are small). */
+	constexpr int32 FragmentIndexBase = 256;
+	constexpr int32 MaxRockIndex = FragmentIndexBase + 2 * 248;
+
+	inline int32 FragmentIndex(int32 ParentIndex, int32 K) { return FragmentIndexBase + 2 * ParentIndex + (K & 1); }
+	inline bool IsFragmentIndex(int32 RockIndex) { return RockIndex >= FragmentIndexBase && RockIndex < MaxRockIndex; }
+	inline int32 FragmentParent(int32 RockIndex) { return (RockIndex - FragmentIndexBase) / 2; }
+
+	/** Pillbox P2: fragment K of a split (deterministic from the bust record and the parent rock's spin and seed only):
+	 *  a small rock at the bust position +- FragmentOffsetM along the axis, leaving at the parent's velocity +-
+	 *  SplitSpeedMs along it, spin and variant seeded from the field seed and the parent. */
+	TOTHEMOON_API FAsteroidRock MakeFragment(const FAsteroidFieldSpec& Spec, int32 FieldSeed, int32 ParentIndex, const FAsteroidRock& Parent,
+		const FAsteroidBust& Bust, int32 K, float SplitSpeedMs, float FragmentOffsetM);
+
+	/**
+	 *  The draw compression (AAsteroidFieldActor, any side; the Pillbox shot test reads it too): a point LocalCm from the
+	 *  ship pivot (cm, the still ship frame) with radius RadiusCm. Its far side beyond TrueCm is pulled in toward the
+	 *  pivot onto TrueCm..MaxCm (an exponential approach), the rock shrunk by the same ratio. Returns the ratio (1 = true).
+	 */
+	TOTHEMOON_API float DrawCompressionScale(const FVector& LocalCm, float RadiusCm, float TrueCm, float MaxCm);
 
 	/** Seed for a leg: hash of the mission seed and the leg index. */
 	TOTHEMOON_API int32 MakeFieldSeed(int32 MissionSeed, int32 LegIndex);

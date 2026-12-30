@@ -196,6 +196,8 @@ private:
 	TArray<FRockInstanceRef> RockRefs;
 	TArray<FRockInstanceRef> DecorRefs;
 	TArray<FRockInstanceRef> DebugRefs;
+	/** Pillbox P2: split fragments (UAsteroidFieldComponent::GetFragmentRocks order). */
+	TArray<FRockInstanceRef> FragmentRefs;
 	TArray<TArray<FTransform>> Scratch;
 	uint32 LayoutKey = 0;
 	bool bBuilt = false;

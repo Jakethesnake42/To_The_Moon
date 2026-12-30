@@ -179,6 +179,12 @@ uint32 AAsteroidFieldActor::ComputeLayoutKey() const
 	{
 		Key = HashCombine(Key, GetTypeHash(static_cast<int32>(Rock.Size) | (static_cast<int32>(Rock.Variant) << 8) | (static_cast<int32>(Rock.JunkBit) << 16)));
 	}
+	// Pillbox P2: the split fragments (each a small rock of its own variant)
+	for (const FAsteroidRock& Rock : FieldComponent->GetFragmentRocks())
+	{
+		Key = HashCombine(Key, GetTypeHash(static_cast<int32>(Rock.Variant) | 0x10000));
+	}
+	Key = HashCombine(Key, GetTypeHash(FieldComponent->GetFragmentRocks().Num()));
 	return HashCombine(Key, GetTypeHash(Net.DebugRocks.Num()));
 }
 
@@ -313,6 +319,7 @@ void AAsteroidFieldActor::Rebuild()
 	RockRefs.Reset();
 	DecorRefs.Reset();
 	DebugRefs.Reset();
+	FragmentRefs.Reset();
 
 	FResolvedAssets Assets;
 	ResolveAssets(Assets);
@@ -329,6 +336,10 @@ void AAsteroidFieldActor::Rebuild()
 	for (const FAsteroidRock& Rock : FieldComponent->GetNetState().DebugRocks)
 	{
 		DebugRefs.Add(MakeRockRef(Assets, Rock.Size, Rock.Variant, false));
+	}
+	for (const FAsteroidRock& Rock : FieldComponent->GetFragmentRocks())
+	{
+		FragmentRefs.Add(MakeRockRef(Assets, Rock.Size, Rock.Variant, false));
 	}
 
 	for (int32 Index = 0; Index < Isms.Num(); ++Index)
@@ -348,18 +359,10 @@ bool AAsteroidFieldActor::ComputeDrawPlacement(const FAsteroidShipPose& Pose, co
 	OutScale = 1.0f;
 
 	// Pull far rocks in along the line of sight and shrink them by the same ratio: same apparent size, same depth order,
-	// inside the starfield sphere. The far side maps monotonically onto TrueDistance..MaxDrawDistance.
-	const float RadiusCm = RadiusM * NavToWorldScale;
-	const float Distance = static_cast<float>(OutLocalCm.Size());
-	const float Far = Distance + RadiusCm;
-	const float TrueCm = FMath::Min(TrueDistanceCm, MaxDrawDistanceCm - 1.0f);
-	if (Far > TrueCm)
-	{
-		const float Span = FMath::Max(MaxDrawDistanceCm - TrueCm, 1.0f);
-		const float Mapped = TrueCm + Span * (1.0f - FMath::Exp(-(Far - TrueCm) / Span));
-		OutScale = Mapped / Far;
-		OutLocalCm *= OutScale;
-	}
+	// inside the starfield sphere. The far side maps monotonically onto TrueDistance..MaxDrawDistance (one function for
+	// the drawing and the Pillbox shot test, AsteroidField::DrawCompressionScale).
+	OutScale = AsteroidField::DrawCompressionScale(OutLocalCm, RadiusM * NavToWorldScale, TrueDistanceCm, MaxDrawDistanceCm);
+	OutLocalCm *= OutScale;
 	return true;
 }
 
@@ -456,6 +459,22 @@ void AAsteroidFieldActor::UpdatePlacement()
 		const FAsteroidRock& Rock = Net.DebugRocks[Slot];
 		const float Fade = FadeInSeconds > 0.0f ? static_cast<float>((Now - Rock.BaseServerTime) / FadeInSeconds) : 1.0f;
 		Put(DebugRefs[Slot], MakeInstanceTransform(Pose, DrawInverse, Position, Rotation, Rock.RadiusM, DebugRefs[Slot], Fade, bVisible));
+	}
+
+	// Pillbox P2: split fragments appear at their bust (no fade: they fly out of the parent)
+	const TArray<FAsteroidRock>& Fragments = FieldComponent->GetFragmentRocks();
+	const TArray<int32>& FragmentIds = FieldComponent->GetFragmentIndices();
+	for (int32 Index = 0; Index < Fragments.Num() && Index < FragmentRefs.Num() && Index < FragmentIds.Num(); ++Index)
+	{
+		FVector Position;
+		FQuat Rotation;
+		bool bVisible = false;
+		if (!FieldComponent->EvaluateRock(FragmentIds[Index], Now, Position, Rotation, bVisible))
+		{
+			continue;
+		}
+		Put(FragmentRefs[Index], MakeInstanceTransform(Pose, DrawInverse, Position, Rotation, Fragments[Index].RadiusM, FragmentRefs[Index], 1.0f,
+			bVisible && Now >= Fragments[Index].BaseServerTime));
 	}
 
 	for (int32 Index = 0; Index < Isms.Num(); ++Index)
