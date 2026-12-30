@@ -15,6 +15,7 @@
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Preflight/GibbyGroundComponent.h"
+#include "Flight/PillboxGunnerSeat.h"
 #include "Flight/ShipNavComponent.h"
 #include "Docking/DockingControlComponent.h"
 #include "Damage/ShipDamageComponent.h"
@@ -881,11 +882,17 @@ void AToTheMoonHUD::DrawHUD()
 				TTMHudDrawLocal::HudDrawVitalsRow(Canvas, GEngine->GetMediumFont(), GetTextScale(), VitalsSections, VitalsColour,
 					Canvas->ClipX * 0.5f, Canvas->ClipY * (bWristShown ? 0.755f : 0.80f));
 			}
-			// Debug (AirShow): the spaces drawn in the world, and the owner's vitals line above the row
-			TTMShipAir::DrawAirShow(GetWorld());
+			// Debug (AirShow): the spaces drawn in the world, and the owner's vitals line above the row. Not for the seated
+			// Rock-Buster gunner: both cross the middle of the lookout's view, where rocks come in (Docs/Art/Pillbox_Brief.md
+			// "Review 1"); the vitals row and its alarms above still show
+			const bool bPillboxGunner = APillboxGunnerSeat::FindGunnerSeatOccupiedBy(GetOwningPawn()) != nullptr;
+			if (!bPillboxGunner)
+			{
+				TTMShipAir::DrawAirShow(GetWorld());
+			}
 #if !UE_BUILD_SHIPPING
 			const UCrewVitalsComponent* OwnVitals = UCrewVitalsComponent::Get(GetOwningPawn());
-			if (TTMShipAir::AirShowEnabled() && OwnVitals)
+			if (TTMShipAir::AirShowEnabled() && OwnVitals && !bPillboxGunner)
 			{
 				TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { OwnVitals->DescribeForDebug() },
 					{ TTMHudDrawLocal::HudCream() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.71f, -1.0f, false, false);
