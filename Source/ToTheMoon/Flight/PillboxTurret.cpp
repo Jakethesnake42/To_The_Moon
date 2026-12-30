@@ -2,6 +2,7 @@
 
 #include "Flight/PillboxTurret.h"
 #include "Flight/PillboxGunnerSeat.h"
+#include "Flight/PillboxGun.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/Character.h"
@@ -309,6 +310,7 @@ APillboxTurret::APillboxTurret()
 	NeedleMesh = MakeMesh(TEXT("NeedleMesh"), BubbleMesh);
 	SafeLamp = MakeMesh(TEXT("SafeLamp"), BubbleMesh);
 	HotLamp = MakeMesh(TEXT("HotLamp"), BubbleMesh);
+	Gun = CreateDefaultSubobject<UPillboxGunComponent>(TEXT("Gun"));
 	LadderMesh = MakeMesh(TEXT("LadderMesh"), CollarMesh);
 	RepeaterBar = MakeMesh(TEXT("RepeaterBar"), BubbleMesh);
 	RepeaterRock = MakeMesh(TEXT("RepeaterRock"), RepeaterBar);
@@ -735,6 +737,26 @@ void APillboxTurret::UpdateAimPlayback()
 	}
 	PlaybackYawDeg = FMath::Fmod(FMath::Fmod(Yaw, 360.0f) + 360.0f, 360.0f);
 	PlaybackPitchDeg = Pitch;
+}
+
+FVector APillboxTurret::GetGunnerEyeWorld() const
+{
+	return GetActorTransform().TransformPosition(TTMPillboxLocal::PillboxEyeLocal(CollarMesh, BubbleMesh));
+}
+
+FVector APillboxTurret::GetMuzzleWorld(bool bRight) const
+{
+	static const FName MuzzleSocket(TEXT("Muzzle"));
+	const UStaticMeshComponent* Barrel = bRight ? BarrelRight.Get() : BarrelLeft.Get();
+	if (!Barrel)
+	{
+		return GetGunnerEyeWorld();
+	}
+	if (Barrel->DoesSocketExist(MuzzleSocket))
+	{
+		return Barrel->GetSocketLocation(MuzzleSocket);
+	}
+	return Barrel->GetComponentTransform().TransformPosition(FVector(100.0f, 0.0f, 0.0f));
 }
 
 float APillboxTurret::GetBarrelPitchFloorDeg(float YawDeg) const
@@ -1217,6 +1239,39 @@ void APillboxTurret::SetLocalAim(APlayerController* PC, const FRotator& ControlR
 	}
 }
 
+void APillboxTurret::SendLocalAimNow(APlayerController* PC, float YawDeg, float PitchDeg)
+{
+	if (!PC)
+	{
+		return;
+	}
+	const double Now = TTMPillboxLocal::PillboxRealNow(GetWorld());
+	const uint16 YawQ = FPillboxAimNet::QuantizeYaw(FMath::Fmod(YawDeg + 360.0f, 360.0f));
+	const uint16 PitchQ = FPillboxAimNet::QuantizePitch(PitchDeg);
+	// A new stamp (the server drops a stamp that is not newer than the last it took)
+	const uint16 StampMs = static_cast<uint16>(static_cast<int64>(Now * 1000.0) & 0xFFFF);
+	if (YawQ == LastSentYawQ && PitchQ == LastSentPitchQ && StampMs == LastForcedStampMs)
+	{
+		return;
+	}
+	LastForcedStampMs = StampMs;
+	if (YawQ != LastSentYawQ || PitchQ != LastSentPitchQ)
+	{
+		LastAimMoveSendTime = Now;
+	}
+	LastSentYawQ = YawQ;
+	LastSentPitchQ = PitchQ;
+	LastAimSendTime = Now;
+	if (HasAuthority())
+	{
+		ServerReceiveAim(PC, YawQ, PitchQ, StampMs);
+	}
+	else if (AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC))
+	{
+		TTMPC->ServerPillboxAim(YawQ, PitchQ, StampMs);
+	}
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // IUseInteractable (the pull cord)
 
@@ -1473,6 +1528,45 @@ void APillboxTurret::RunServerCommand(APlayerController* PC, const FString& Args
 		FText Refusal;
 		const bool bOk = Turret->ServerMan(PC, Refusal);
 		OutLines.Add(bOk ? TEXT("man: the ladder drops.") : FString::Printf(TEXT("man refused: %s"), *Refusal.ToString()));
+	}
+	else if (First == TEXT("bot") || First == TEXT("gun") || First == TEXT("fire"))
+	{
+		// Pillbox P2 (physics-netcode): bot on|off, gun (state and counters), fire [yaw pitch] (one shot as the seated
+		// gunner, through the server's checks, at the server's render time)
+		UPillboxGunComponent* GunComponent = Turret->Gun;
+		if (!GunComponent)
+		{
+			OutLines.Add(TEXT("no gun."));
+			return;
+		}
+		if (First == TEXT("bot"))
+		{
+			const bool bOn = Words.Num() > 1 ? (Words[1].Equals(TEXT("on"), ESearchCase::IgnoreCase) || Words[1] == TEXT("1")) : !GunComponent->IsBotOn();
+			GunComponent->SetBot(bOn);
+			OutLines.Add(FString::Printf(TEXT("bot %s."), bOn ? TEXT("ON") : TEXT("off")));
+		}
+		else if (First == TEXT("fire"))
+		{
+			float Yaw = 0.0f;
+			float Pitch = 0.0f;
+			Turret->GetLatestAimDeg(Yaw, Pitch);
+			if (Words.Num() > 2)
+			{
+				Yaw = FCString::Atof(*Words[1]);
+				Pitch = FCString::Atof(*Words[2]);
+			}
+			const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(PC);
+			const double ShotTime = Field ? Field->GetRenderServerTime() : 0.0;
+			static uint16 DebugSeq = 30000;
+			const EPillboxShotRefusal Refusal = GunComponent->ServerHandleShot(PC, ++DebugSeq, ShotTime,
+				FPillboxAimNet::QuantizeYaw(Yaw), FPillboxAimNet::QuantizePitch(Pitch));
+			OutLines.Add(FString::Printf(TEXT("fire %.1f/%.1f: %s"), Yaw, Pitch,
+				Refusal == EPillboxShotRefusal::None ? TEXT("taken") : *StaticEnum<EPillboxShotRefusal>()->GetNameStringByValue(static_cast<int64>(Refusal))));
+		}
+		if (First == TEXT("gun") || Words.Num() > 0)
+		{
+			OutLines.Add(GunComponent->DescribeState());
+		}
 	}
 	else if (First == TEXT("drop"))
 	{

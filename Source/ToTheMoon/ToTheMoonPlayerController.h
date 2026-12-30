@@ -788,6 +788,13 @@ public:
 	UFUNCTION(Server, Unreliable)
 	void ServerPillboxAim(uint16 YawQ, uint16 PitchQ, uint16 StampMs);
 
+	/** Pillbox P2: one Rock-Buster bolt from the seated gunner (UPillboxGunComponent::LocalTryFire): its sequence, the nav
+	 *  render time it drew (the server rewinds to it, clamped) and the aim (turret frame, FPillboxAimNet quantization).
+	 *  Unreliable: a lost bolt is a missed bolt. The server checks everything (UPillboxGunComponent::ServerHandleShot) and
+	 *  drops what fails; no kick. Ships in Shipping. */
+	UFUNCTION(Server, Unreliable)
+	void ServerPillboxFire(uint16 Seq, double ShotServerTime, uint16 YawQ, uint16 PitchQ);
+
 	/** EVA debug (F6a, EVA/EvaDebug.h): EvaSuit [on|off], EvaCycle [open|close] [force], EvaOut, EvaIn, EvaTether <m>,
 	 *  EvaLock [on|off], EvaShake [cm/s], EvaUnclip, EvaStatus [server]. Run on the server except EvaStatus. */
 	UFUNCTION(Exec)

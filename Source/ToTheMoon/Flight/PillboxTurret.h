@@ -14,6 +14,7 @@ class APawn;
 class APillboxGunnerSeat;
 class APlayerController;
 class UBoxComponent;
+class UPillboxGunComponent;
 class URadarScopeComponent;
 class USceneComponent;
 class USoundBase;
@@ -153,6 +154,15 @@ public:
 	/** The barrels' lowest pitch at a yaw (turret frame): the collar stop aft, else the seat's -5. */
 	float GetBarrelPitchFloorDeg(float YawDeg) const;
 
+	/** Pillbox P2: the gun (heat, SAFE, the shot test, bolts; Flight/PillboxGun.h). */
+	UPillboxGunComponent* GetGun() const { return Gun; }
+
+	/** Any side: GunnerEye in the world (the seated gunner's camera; the bolts' eye line). */
+	FVector GetGunnerEyeWorld() const;
+
+	/** Any side: a barrel's muzzle in the world (its Muzzle socket, else its tip). */
+	FVector GetMuzzleWorld(bool bRight) const;
+
 	/** One line: "fitted yes | gunner Jake | ladder down | aim 123/10 | bubble 120 | barrels 10 | collar no | SAFE". */
 	FString DescribeState() const;
 
@@ -166,6 +176,10 @@ public:
 
 	/** The gunner's camera as an aim (world control rotation): turns this machine's bubble and sends the aim at 20 Hz. */
 	void SetLocalAim(APlayerController* PC, const FRotator& ControlRotation);
+
+	/** Pillbox P2: the gunner's machine sends this aim (turret frame) at once, ahead of a shot (UPillboxGunComponent::
+	 *  LocalTryFire), so the server checks the shot against where the gunner looks now, not up to one send gap ago. */
+	void SendLocalAimNow(APlayerController* PC, float YawDeg, float PitchDeg);
 
 	/** The trigger on SAFE: the dry click (this machine only). */
 	void PlayDryClick() const;
@@ -318,6 +332,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> BarrelLeft;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> BarrelRight;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> NeedleMesh;
+	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UPillboxGunComponent> Gun;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> SafeLamp;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> HotLamp;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> LadderMesh;
@@ -402,6 +417,8 @@ private:
 	double LastAimSendTime = -1.0e9;
 	uint16 LastSentYawQ = 0;
 	uint16 LastSentPitchQ = 0;
+	/** SendLocalAimNow's last stamp (one forced send per ms). */
+	uint16 LastForcedStampMs = 0;
 	/** The last send that carried a change: AimStopTailSeconds after it the 20 Hz slots still send (the stop, repeated). */
 	double LastAimMoveSendTime = -1.0e9;
 

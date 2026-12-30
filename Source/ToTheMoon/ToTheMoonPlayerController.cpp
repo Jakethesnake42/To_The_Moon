@@ -42,6 +42,7 @@
 #include "Flight/CrewJumpSeat.h"
 #include "Flight/PillboxGunnerSeat.h"
 #include "Flight/PillboxTurret.h"
+#include "Flight/PillboxGun.h"
 #include "Components/BoxComponent.h"
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Flight/RadarScopeComponent.h"
@@ -3545,6 +3546,14 @@ void AToTheMoonPlayerController::ServerPillboxAim_Implementation(uint16 YawQ, ui
 	if (APillboxTurret* Turret = APillboxTurret::Get(this))
 	{
 		Turret->ServerReceiveAim(this, YawQ, PitchQ, StampMs);
+	}
+}
+
+void AToTheMoonPlayerController::ServerPillboxFire_Implementation(uint16 Seq, double ShotServerTime, uint16 YawQ, uint16 PitchQ)
+{
+	if (UPillboxGunComponent* Gun = UPillboxGunComponent::Get(this))
+	{
+		Gun->ServerHandleShot(this, Seq, ShotServerTime, YawQ, PitchQ);
 	}
 }
 
