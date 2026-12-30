@@ -2944,6 +2944,100 @@ def s_dispatch_buzz(rng, n):
     add_into(y, click(rng, ns(0.02), 1600.0, 0.35, 0.004), 0.27)
     return y
 
+# --- Pillbox P2: the Rock-Buster gun (Docs/Pillbox_Plan.md, Docs/Art/Pillbox_Brief.md "Effects and sounds") ---------
+
+def _pillbox_zap(pitch):
+    """A cartoon ray-gun "zee-OW": a bright buzzy rise ("zee", 70 ms), then a falling saw through an 'ow' formant."""
+    def gen(rng, n):
+        out = zeros(n)
+        m1 = ns(0.075)
+        f1 = [pitch * (1500.0 + 1300.0 * (i / m1)) for i in range(m1)]
+        zee = lp(osc(f1, m1, "square", max_harm=10), 7000.0)
+        add_into(out, mul(zee, env_gate(m1, 0.002, 0.055, 0.018)), 0.0, 0.45)
+        t0 = 0.055
+        m2 = n - ns(t0)
+        f2 = [pitch * (260.0 + 760.0 * math.exp(-(i / SR) / 0.07)) for i in range(m2)]
+        ow = osc(f2, m2, "saw", max_harm=30)
+        ow = [0.7 * a + 0.5 * b for a, b in zip(bp(ow, 750.0 * pitch, 1.4), bp(ow, 1150.0 * pitch, 2.0))]
+        add_into(out, mul(ow, env_perc(m2, 0.004, 0.09)), t0, 1.0)
+        add_into(out, hp(burst(rng, ns(0.03), 0.006), 5000.0), 0.0, 0.25)
+        return sat(out, 1.4)
+    return gen
+
+
+s_pillbox_zap_l = _pillbox_zap(1.0)
+s_pillbox_zap_r = _pillbox_zap(0.84)
+
+
+def s_pillbox_dry_click(rng, n):
+    # the trigger on SAFE: a light trigger tick, a dull catch "clack" 40 ms later, a tiny spring after it
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.04), 3400.0, 0.9, 0.005), 0.0, 0.8)
+    add_into(out, click(rng, ns(0.05), 1500.0, 1.0, 0.01, nf=2200.0), 0.04, 1.0)
+    add_into(out, thump(ns(0.08), 220.0, 150.0, 0.01, 0.02), 0.04, 0.5)
+    add_into(out, mul(osc(2600.0, ns(0.08), "sine"), env_perc(ns(0.08), 0.002, 0.02)), 0.05, 0.12)
+    return out
+
+
+def s_pillbox_ding(rng, n):
+    # the heat dial's overheat ding: a small alarm-clock bell (A6), brighter and shorter than FullDing
+    out = zeros(n)
+    f = 1760.0
+    add_into(out, modes(n, [f, 2.0 * f, 2.76 * f, 4.07 * f], [0.32, 0.22, 0.16, 0.09], [1.0, 0.25, 0.35, 0.12]), 0.0, 1.0)
+    add_into(out, hp(burst(rng, ns(0.015), 0.002), 6000.0), 0.0, 0.25)
+    return out
+
+
+def s_pillbox_hiss(rng, n):
+    # overheat: a few spits, then a kettle "tssss" with a wavering whistle on top, falling away by the end
+    out = zeros(n)
+    t = 0.0
+    while t < 0.25:
+        add_into(out, hp(burst(rng, ns(0.01), 0.001), 3000.0), t, rng.uniform(0.3, 0.8))
+        t += rng.expovariate(60.0)
+    env = [min(1.0, i / ns(0.12)) * (1.0 if i < ns(0.9) else math.exp(-(i / SR - 0.9) / 0.5)) for i in range(n)]
+    hiss = lp(hp(noise(rng, n), 3000.0), 11000.0)
+    add_into(out, mul(hiss, env), 0.0, 0.8)
+    f = [2150.0 + 250.0 * min(1.0, i / ns(0.4)) + 35.0 * math.sin(TAU * 5.5 * i / SR) for i in range(n)]
+    add_into(out, mul(osc(f, n, "sine"), env), 0.0, 0.22)
+    return out
+
+
+def s_pillbox_chip(rng, n):
+    # a bolt chips a rock that doesn't break: a zap tick falling 2.4 -> 0.9 kHz, a stony "tak", a few grit ticks
+    out = zeros(n)
+    m = ns(0.04)
+    add_into(out, mul(osc(sweep(2400.0, 900.0, m, 0.012), m, "tri"), env_perc(m, 0.001, 0.012)), 0.0, 0.5)
+    add_into(out, hp(burst(rng, ns(0.03), 0.004), 1500.0), 0.01, 0.9)
+    add_into(out, thump(ns(0.1), 220.0, 140.0, 0.01, 0.025), 0.01, 0.6)
+    for k in range(7):
+        add_into(out, click(rng, ns(0.02), rng.uniform(2200.0, 5500.0), rng.uniform(0.15, 0.35), 0.004),
+                 0.02 + 0.18 * rng.random() ** 1.5)
+    return out
+
+
+def s_pillbox_bust(rng, n):
+    # a rock busted: a cartoon "ka-POW" (crack and a deep pop), a gravel burst, and a falling sparkle "pew" over it
+    out = zeros(n)
+    add_into(out, hp(burst(rng, ns(0.04), 0.005), 2000.0), 0.0, 1.0)
+    add_into(out, thump(ns(0.3), 170.0, 55.0, 0.025, 0.08), 0.01, 1.2)
+    add_into(out, bp(burst(rng, ns(0.12), 0.025), 900.0, 0.7), 0.01, 0.8)
+    for k in range(30):
+        add_into(out, click(rng, ns(0.03), rng.uniform(1600.0, 6000.0), rng.uniform(0.12, 0.4), 0.005),
+                 0.02 + 0.45 * rng.random() ** 1.6)
+    m = ns(0.3)
+    add_into(out, mul(osc(sweep(2200.0, 700.0, m, 0.12), m, "tri"), env_perc(m, 0.005, 0.12)), 0.04, 0.3)
+    return sat(out, 1.3)
+
+
+def s_pillbox_save(rng, n):
+    # SAVE!: a quick rising vibraphone arpeggio (C6 E6 G6) landing on a held C7, a game-show "you did it"
+    out = zeros(n)
+    for k, (t, f) in enumerate(((0.0, 1046.5), (0.08, 1318.5), (0.16, 1568.0), (0.26, 2093.0))):
+        add_into(out, vibe_note(n - ns(t), f), t, 0.75 if k < 3 else 1.0)
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -3552,6 +3646,31 @@ SOUNDS = [
     ("DispatchBuzz", s_dispatch_buzz, 0.3, False, 0.02,
      "A short dry bzzt: a 110 Hz square low-passed at 1.2 kHz, 0.25 s, a click at each end",
      "S3: a press on a locked key, or after the gate opens (the code plays it at -6 dB then). 3D ATT_SFX_Small"),
+    # Pillbox P2 (Docs/Pillbox_Plan.md section 6, Docs/Art/Pillbox_Brief.md "Effects and sounds")
+    ("PillboxZap_L", s_pillbox_zap_l, 0.35, False, 0.06,
+     "Ray-gun 'zee-OW', the higher pitch: a buzzy rise then a falling 'ow'",
+     "Pillbox P2: each bolt from the port barrel (Bubble socket Barrel_L, at its Muzzle), every machine that draws the bolt. 3D ATT_SFX_Medium"),
+    ("PillboxZap_R", s_pillbox_zap_r, 0.4, False, 0.06,
+     "Ray-gun 'zee-OW', the lower pitch (x0.84): the two barrels take turns, so the fire reads 'zee-OW zee-ow'",
+     "Pillbox P2: each bolt from the starboard barrel (Barrel_R, at its Muzzle). 3D ATT_SFX_Medium"),
+    ("PillboxDryClick", s_pillbox_dry_click, 0.2, False, 0.03,
+     "A trigger tick and a dull catch clack: the gun won't fire",
+     "Pillbox P1/P2: the trigger on SAFE or while locked by overheat, on the gunner's machine, at the grip box. 3D ATT_SFX_Small"),
+    ("PillboxDing", s_pillbox_ding, 0.9, False, 0.2,
+     "The heat dial's small alarm-clock ding (A6)",
+     "Pillbox P2: once as the gun overheats, at the grip box (HeatNeedle). 3D ATT_SFX_Small"),
+    ("PillboxHiss", s_pillbox_hiss, 2.0, False, 0.4,
+     "Overheat: spits, then a kettle hiss with a wavering whistle, falling away",
+     "Pillbox P2: once as the gun overheats, at the Collar's SteamVent with NS_PillboxSteam (the cabin hears it). 3D ATT_SFX_Medium"),
+    ("PillboxChip", s_pillbox_chip, 0.35, False, 0.06,
+     "A bolt chips a rock: a zap tick, a stony 'tak', grit",
+     "Pillbox P2: a non-final hit on a medium or large rock (with NS_RockShatter's chip), every machine; 2D (rocks are tens of metres out), quieter than the bust"),
+    ("PillboxBust", s_pillbox_bust, 0.8, False, 0.12,
+     "A rock busted: a cartoon 'ka-POW', a gravel burst and a falling sparkle",
+     "Pillbox P2: a bust or a split (with NS_RockShatter), every machine; 2D"),
+    ("PillboxSave", s_pillbox_save, 1.3, False, 0.3,
+     "SAVE!: a rising vibraphone arpeggio C6 E6 G6 landing on C7",
+     "Pillbox P2: with the SAVE! flash on the gunsight, every machine, under the cockpit bark; PlaySound2D"),
 ]
 
 

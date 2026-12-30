@@ -1,0 +1,3 @@
+T_Stars_Sky: 8192 x 4096, sRGB True, <TextureCompressionSettings.TC_GRAYSCALE: 3>, <TextureGroup.TEXTUREGROUP_SKYBOX: 15>
+/Game/Preflight/M_Starfield: texture swapped 1, tiling 8x4 -> 1x1 1, already T_Stars_Sky 0
+/Game/Art/FirstPlayable/Materials/M_SkyGradient: texture swapped 1, tiling 8x4 -> 1x1 1, already T_Stars_Sky 0

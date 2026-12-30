@@ -113,6 +113,16 @@ SETTINGS = {
     'DispatchKeyClunk': ('S', 0.8, False),
     'DispatchBell': ('M', 0.6, False),
     'DispatchBuzz': ('S', 0.5, False),
+    # Pillbox P2, the Rock-Buster gun (Docs/Art/Pillbox_Brief.md "Effects and sounds"): 5 zaps a second, so the zaps sit
+    # low; the bust over the chip; the SAVE sting is the loudest, 2D on every machine under the cockpit bark
+    'PillboxZap_L': ('M', 0.45, False),
+    'PillboxZap_R': ('M', 0.45, False),
+    'PillboxDryClick': ('S', 0.7, False),
+    'PillboxDing': ('S', 0.6, False),
+    'PillboxHiss': ('M', 0.6, False),
+    'PillboxChip': (None, 0.35, False),
+    'PillboxBust': (None, 0.6, False),
+    'PillboxSave': (None, 0.8, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large',
        'H': '/Game/Audio/ATT_SFX_Heartbeat'}
