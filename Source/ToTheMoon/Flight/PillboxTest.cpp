@@ -25,6 +25,16 @@
 //           into the dome (blocked), the pawn's own sweeps through a barrel and into the dome (EVA moves the same way).
 //   wrap    the tether's lines to spacewalkers passing the pillbox: none cut the collar or dome, no length jumps, the
 //           bubble turning changes nothing; with the pillbox off, the cap as before.
+// gameplay-coder's review-fix roles:
+//   use     (solo) E through the real Use path: man at the cord, drop out with E; a blackout with no Air while seated (the
+//           server's order: the seat lets go, then the body lies down: the released, crouched capsule); 40 s with every aim
+//           send dropped, then the next aim is taken at once; a spacewalker at the dome gets no prompt, E and "Pillbox man"
+//           do nothing, the turret and the seat refuse a forged Use; inside but clipped on, refused; 4.5 m from the cord,
+//           the reach refusal.
+//   usehost / useclient  the client mans and drops out with E (the host puts it under the cord); the host mans with E,
+//           goes 40 s with no aim, then aims at 250 (the client's bubble follows at once); the client lays its copy of the
+//           seated host down (order A), then the host blacks out seated; the client mans again with E, destroys its own
+//           copy of the seat (its capsule comes back) and quits seated.
 // One "PILLBOXTEST PASS|FAIL" line at the end of each process; PILLBOXTEST ok / BAD lines per check.
 
 #if !UE_BUILD_SHIPPING
@@ -44,6 +54,10 @@
 #include "Flight/ShipExteriorRoot.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaTetherReel.h"
+#include "EVA/EvaPhysicsBridge.h"
+#include "Components/BoxComponent.h"
+#include "Cargo/UseInteractable.h"
+#include "ToTheMoonPlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
@@ -293,6 +307,18 @@ namespace TTMPillboxTestLocal
 			if (Role == TEXT("collide"))
 			{
 				return TickCollide(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("use"))
+			{
+				return TickUse(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("usehost"))
+			{
+				return TickUseHost(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("useclient"))
+			{
+				return TickUseClient(*W, *PC, Me, *Turret, Now);
 			}
 			if (Role == TEXT("wrap"))
 			{
@@ -560,6 +586,597 @@ namespace TTMPillboxTestLocal
 					Next(Now, 0.5);
 				}
 				return true;
+			default:
+				return Finish();
+			}
+		}
+
+		// ---- use / usehost / useclient (gameplay-coder, the P1 review fixes) ----
+
+		double UseMark = 0.0;
+
+		/** Server: Pawn on the cabin floor under the cord, OffsetCm along the turret's X (fore +, aft -). */
+		static void PutUnderCord(APillboxTurret& Turret, APawn* Pawn, float OffsetCm)
+		{
+			const UBoxComponent* Cord = Turret.GetCordUseZone();
+			if (!Cord || !Pawn)
+			{
+				return;
+			}
+			const FTransform Frame = Turret.GetActorTransform();
+			FVector Local = Frame.InverseTransformPosition(Cord->GetComponentLocation());
+			Local.X += OffsetCm;
+			Local.Z = -370.0f + CapsuleHalf(Pawn) + 2.0f;
+			Pawn->TeleportTo(Frame.TransformPosition(Local), FRotator(0.0f, Turret.GetActorRotation().Yaw, 0.0f), false, true);
+		}
+
+		static void LookAtPoint(APlayerController& PC, const APawn* Me, const FVector& Point)
+		{
+			PC.SetControlRotation((Point - Me->GetPawnViewLocation()).Rotation());
+		}
+
+		static bool NearCord(const APillboxTurret& Turret, const APawn* Pawn)
+		{
+			const UBoxComponent* Cord = Turret.GetCordUseZone();
+			return Cord && Pawn && FVector::Dist2D(Cord->GetComponentLocation(), Pawn->GetActorLocation()) < 120.0f
+				&& FMath::Abs(FloorGapCm(Turret, Pawn)) < 20.0f;
+		}
+
+		/** The capsule a released (not seated) body should have now: crouched while it lies down, else its class's own. */
+		static float ReleasedHalf(const APawn* Pawn)
+		{
+			const ACharacter* Character = Cast<ACharacter>(Pawn);
+			const ACharacter* Defaults = Character ? Character->GetClass()->GetDefaultObject<ACharacter>() : nullptr;
+			if (!Character || !Defaults || !Defaults->GetCapsuleComponent())
+			{
+				return -1.0f;
+			}
+			return (Character->bIsCrouched && Character->GetCharacterMovement()) ? Character->GetCharacterMovement()->GetCrouchedHalfHeight()
+				: Defaults->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+		}
+
+		static float CapsuleRadius(const APawn* Pawn)
+		{
+			const ACharacter* Character = Cast<ACharacter>(Pawn);
+			return Character && Character->GetCapsuleComponent() ? Character->GetCapsuleComponent()->GetUnscaledCapsuleRadius() : -1.0f;
+		}
+
+		/** The seated capsule (the radius tells it from a crouch: the crouched half height is the seated one, 40). */
+		static bool IsSeatedCapsule(const APillboxGunnerSeat& Seat, const APawn* Pawn)
+		{
+			return FMath::IsNearlyEqual(CapsuleRadius(Pawn), Seat.SeatedCapsuleRadius, 0.5f) && FMath::IsNearlyEqual(CapsuleHalf(Pawn), Seat.SeatedCapsuleHalfHeight, 0.5f);
+		}
+
+		/** The released capsule for the body's state now (the class radius; crouched or full half height). */
+		static bool IsReleasedCapsule(const APawn* Pawn)
+		{
+			const ACharacter* Character = Cast<ACharacter>(Pawn);
+			const ACharacter* Defaults = Character ? Character->GetClass()->GetDefaultObject<ACharacter>() : nullptr;
+			return Defaults && Defaults->GetCapsuleComponent() && FMath::IsNearlyEqual(CapsuleRadius(Pawn), Defaults->GetCapsuleComponent()->GetUnscaledCapsuleRadius(), 0.5f)
+				&& FMath::IsNearlyEqual(CapsuleHalf(Pawn), ReleasedHalf(Pawn), 0.5f);
+		}
+
+		static FString PillboxNameOf(const APawn* Pawn)
+		{
+			const APlayerState* State = Pawn ? Pawn->GetPlayerState() : nullptr;
+			return State ? State->GetPlayerName() : (Pawn ? Pawn->GetName() : FString(TEXT("none")));
+		}
+
+		static APawn* OtherCrewPawn(const UWorld& W, const APawn* Me)
+		{
+			if (const AGameStateBase* GameState = W.GetGameState())
+			{
+				for (const APlayerState* State : GameState->PlayerArray)
+				{
+					if (State && State->GetPawn() && State->GetPawn() != Me)
+					{
+						return State->GetPawn();
+					}
+				}
+			}
+			return nullptr;
+		}
+
+		static FString PromptOf(const AActor* Actor, const APlayerController* PC)
+		{
+			const IUseInteractable* Usable = Cast<IUseInteractable>(Actor);
+			return Usable ? Usable->GetUsePromptFor(PC).ToString() : FString();
+		}
+
+		bool TickUse(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(&PC);
+			APillboxGunnerSeat* Seat = Turret.GetGunnerSeat();
+			ACharacter* MeChar = Cast<ACharacter>(Me);
+			UCharacterMovementComponent* Movement = MeChar ? MeChar->GetCharacterMovement() : nullptr;
+			UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Me);
+			if (!TTMPC || !Seat || !Movement || !Vitals)
+			{
+				Check(false, TEXT("use: no TTM controller, seat, movement or vitals"));
+				return Finish();
+			}
+			const FVector CordAt = Turret.GetCordUseZone()->GetComponentLocation();
+			switch (Step)
+			{
+			case 0:
+				if (Turret.IsFittedHere())
+				{
+					PutUnderCord(Turret, Me, -70.0f);
+					Next(Now, 0.3);
+				}
+				return true;
+			case 1:
+				LookAtPoint(PC, Me, CordAt);
+				Next(Now, 0.3);
+				return true;
+			case 2:
+				// The real Use path: the focus trace and prompt, the press (ServerBeginUse) and the release
+				Check(TTMPC->GetUseFocusActor() == &Turret && PromptOf(TTMPC->GetUseFocusActor(), &PC) == TEXT("Man the Rock-Buster"),
+					FString::Printf(TEXT("use: looking at the cord from the floor: focus %s, prompt \"%s\""), *GetNameSafe(TTMPC->GetUseFocusActor()),
+						*PromptOf(TTMPC->GetUseFocusActor(), &PC)));
+				TTMPC->TestPressUse();
+				Next(Now, 0.2);
+				return true;
+			case 3:
+				TTMPC->TestReleaseUse();
+				Next(Now, 1.2);
+				return true;
+			case 4:
+				Check(Turret.GetGunner() == Me && Seat->IsLocalPilot() && FMath::IsNearlyEqual(CapsuleHalf(Me), Seat->SeatedCapsuleHalfHeight, 0.5f),
+					FString::Printf(TEXT("use: E on the cord manned it: %s, capsule %.0f"), *Turret.DescribeState(), CapsuleHalf(Me)));
+				Check(TTMPC->GetUseFocusActor() == Seat && PromptOf(Seat, &PC) == TEXT("Drop out of the Rock-Buster"),
+					FString::Printf(TEXT("use: seated, the focus is the own seat (%s), prompt \"%s\""), *GetNameSafe(TTMPC->GetUseFocusActor()),
+						*PromptOf(TTMPC->GetUseFocusActor(), &PC)));
+				TTMPC->TestPressUse();
+				Next(Now, 0.2);
+				return true;
+			case 5:
+				TTMPC->TestReleaseUse();
+				Next(Now, 1.0);
+				return true;
+			case 6:
+				Check(Turret.GetGunner() == nullptr && !Seat->IsLocalPilot() && FMath::Abs(FloorGapCm(Turret, Me)) < 15.0f && IsReleasedCapsule(Me),
+					FString::Printf(TEXT("use: E seated dropped out: gunner %s, %.0f cm off the floor, capsule %.0f"), *PillboxNameOf(Turret.GetGunner()),
+						FloorGapCm(Turret, Me), CapsuleHalf(Me)));
+				Exec(W, TEXT("Pillbox man"));
+				Next(Now, 1.2);
+				return true;
+			case 7:
+				// The server's order (B): a real blackout with no Air lets the seat go, then the body lies down
+				Check(Turret.GetGunner() == Me, TEXT("use: manned for the blackout"));
+				// (The cabin's air wakes a debug blackout within a few frames: read it in the same frame)
+				Vitals->ServerSetVital(TEXT("Air"), 0.0f);
+				Vitals->ServerBlackOut(ECrewDeathCause::Air, TEXT("PillboxTest use"));
+				Check(Turret.GetGunner() == nullptr && Vitals->IsDown() && IsReleasedCapsule(Me),
+					FString::Printf(TEXT("use: blacked out seated: down %s, crouched %s, capsule r%.0f hh%.0f (want the released r, hh %.0f; crouched hh %.0f)"),
+						Vitals->IsDown() ? TEXT("yes") : TEXT("no"), MeChar->bIsCrouched ? TEXT("yes") : TEXT("no"), CapsuleRadius(Me), CapsuleHalf(Me), ReleasedHalf(Me),
+						Movement->GetCrouchedHalfHeight()));
+				Next(Now, 0.6);
+				return true;
+			case 8:
+				Vitals->ServerSetVital(TEXT("Air"), 100.0f);
+				Vitals->ServerRevive(TEXT("PillboxTest use"));
+				Next(Now, 4.0);
+				return true;
+			case 9:
+				Check(!Vitals->IsDown() && IsReleasedCapsule(Me),
+					FString::Printf(TEXT("use: revived: crouched %s, capsule %.0f"), MeChar->bIsCrouched ? TEXT("yes") : TEXT("no"), CapsuleHalf(Me)));
+				// The aim after a 40 s quiet: every send dropped for 40 s, then the next aim must be taken at once
+				Exec(W, TEXT("Pillbox man"));
+				Next(Now, 1.2);
+				return true;
+			case 10:
+				Check(Turret.GetGunner() == Me, TEXT("use: manned for the aim gap"));
+				LookTurret(PC, Turret, 90.0f, 20.0f);
+				Next(Now, 1.5);
+				return true;
+			case 11:
+			{
+				float Yaw = 0.0f, Pitch = 0.0f;
+				Turret.GetLatestAimDeg(Yaw, Pitch);
+				Check(FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, 90.0f)) < 0.5f, FString::Printf(TEXT("use: gap: the server has the aim at 90: %.1f"), Yaw));
+				Exec(W, TEXT("ttm.Pillbox.TestDropAimSends 1000000"));
+				LookTurret(PC, Turret, 150.0f, 20.0f);
+				UseMark = Now;
+				Next(Now, 40.0);
+				return true;
+			}
+			case 12:
+				Exec(W, TEXT("ttm.Pillbox.TestDropAimSends 0"));
+				LookTurret(PC, Turret, 250.0f, 30.0f);
+				Next(Now, 1.0);
+				return true;
+			case 13:
+			{
+				float Yaw = 0.0f, Pitch = 0.0f;
+				Turret.GetLatestAimDeg(Yaw, Pitch);
+				Check(FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, 250.0f)) < 0.5f && FMath::IsNearlyEqual(Pitch, 30.0f, 0.5f),
+					FString::Printf(TEXT("use: gap: %.0f s with no aim, then the next aim is taken within 1 s: %.1f/%.1f (want 250/30)"), Now - UseMark - 1.0, Yaw, Pitch));
+				Exec(W, TEXT("Pillbox drop"));
+				Next(Now, 1.0);
+				return true;
+			}
+			case 14:
+				// A spacewalker at the dome: no prompt, E does nothing, and the server refuses even a forged Use
+				Exec(W, TEXT("EvaOut"));
+				Next(Now, 1.0);
+				return true;
+			case 15:
+			{
+				const FTransform Frame = Turret.GetActorTransform();
+				Me->TeleportTo(Frame.TransformPosition(FVector(130.0f, 0.0f, 90.0f)), FRotator(0.0f, Turret.GetActorRotation().Yaw + 180.0f, 0.0f), false, true);
+				LookAtPoint(PC, Me, Frame.TransformPosition(FVector(0.0f, 0.0f, 50.0f)));
+				Next(Now, 0.2);
+				return true;
+			}
+			case 16:
+			{
+				const FTransform Frame = Turret.GetActorTransform();
+				LookAtPoint(PC, Me, Frame.TransformPosition(FVector(0.0f, 0.0f, 50.0f)));
+				Next(Now, 0.1);
+				return true;
+			}
+			case 17:
+			{
+				AActor* Focus = TTMPC->GetUseFocusActor();
+				FHitResult Hit;
+				FVector ViewAt;
+				FRotator ViewRot;
+				PC.GetPlayerViewPoint(ViewAt, ViewRot);
+				FCollisionQueryParams Params(SCENE_QUERY_STAT(PillboxTestDome), false, Me);
+				const bool bHit = W.LineTraceSingleByChannel(Hit, ViewAt, ViewAt + ViewRot.Vector() * 250.0f, ECC_Visibility, Params);
+				Check(bHit && Hit.GetActor() == &Turret, FString::Printf(TEXT("use: the spacewalker's view hits the turret: %s (%s)"),
+					*GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent())));
+				Check(TTMEvaPhysicsBridge::IsOutside(MeChar) && Focus != &Turret && Focus != Seat,
+					FString::Printf(TEXT("use: a spacewalker looking at the dome: outside %s, clipped %s, focus %s, prompt \"%s\" (want not the turret)"),
+						TTMEvaPhysicsBridge::IsOutside(MeChar) ? TEXT("yes") : TEXT("no"), TTMEvaPhysicsBridge::IsClipped(MeChar) ? TEXT("yes") : TEXT("no"),
+						*GetNameSafe(Focus), *PromptOf(Focus, &PC)));
+				FText TurretRefusal;
+				FText SeatRefusal;
+				FText ManRefusal;
+				const bool bTurret = Turret.CanStartUse(&PC, TurretRefusal);
+				const bool bSeat = Seat->CanStartUse(&PC, SeatRefusal);
+				const bool bMan = Seat->CanMan(&PC, ManRefusal);
+				Check(!bTurret && !bSeat && !bMan, FString::Printf(TEXT("use: the server refuses the spacewalker a forged Use: turret \"%s\", seat \"%s\", man \"%s\""),
+					*TurretRefusal.ToString(), *SeatRefusal.ToString(), *ManRefusal.ToString()));
+				TTMPC->TestPressUse();
+				Exec(W, TEXT("Pillbox man"));
+				Next(Now, 0.2);
+				return true;
+			}
+			case 18:
+				TTMPC->TestReleaseUse();
+				Next(Now, 1.0);
+				return true;
+			case 19:
+				Check(Turret.GetGunner() == nullptr && TTMEvaPhysicsBridge::IsOutside(MeChar),
+					FString::Printf(TEXT("use: E and \"Pillbox man\" at the dome put nobody in the seat: gunner %s"), *PillboxNameOf(Turret.GetGunner())));
+				Exec(W, TEXT("EvaIn"));
+				Next(Now, 1.5);
+				return true;
+			case 20:
+			{
+				// Back inside, still clipped on: refused (the line would run up the ladder)
+				if (!TTMEvaPhysicsBridge::IsClipped(MeChar))
+				{
+					TTMEvaPhysicsBridge::ClipOn(MeChar, nullptr);
+				}
+				FText Refusal;
+				const bool bClipped = TTMEvaPhysicsBridge::IsClipped(MeChar);
+				const bool bMan = Seat->CanMan(&PC, Refusal);
+				Check(bClipped && !TTMEvaPhysicsBridge::IsOutside(MeChar) && !bMan,
+					FString::Printf(TEXT("use: inside, clipped %s, outside %s: man %s \"%s\""), bClipped ? TEXT("yes") : TEXT("no"),
+						TTMEvaPhysicsBridge::IsOutside(MeChar) ? TEXT("yes") : TEXT("no"), bMan ? TEXT("allowed") : TEXT("refused"), *Refusal.ToString()));
+				// Too far from the cord (and inside, unclipped): the reach refusal has its own line
+				Exec(W, TEXT("EvaUnclip"));
+				Next(Now, 1.0);
+				return true;
+			}
+			case 21:
+			{
+				const FTransform Frame = Turret.GetActorTransform();
+				Me->TeleportTo(Frame.TransformPosition(FVector(-450.0f, 0.0f, -370.0f + CapsuleHalf(Me) + 2.0f)), Me->GetActorRotation(), false, true);
+				Next(Now, 0.3);
+				return true;
+			}
+			case 22:
+			{
+				FText Refusal;
+				const bool bCan = Turret.CanStartUse(&PC, Refusal);
+				Check(!TTMEvaPhysicsBridge::IsClipped(MeChar) && !bCan && Refusal.ToString().Contains(TEXT("reach the cord")),
+					FString::Printf(TEXT("use: 4.5 m from the cord, unclipped %s: refused \"%s\""), TTMEvaPhysicsBridge::IsClipped(MeChar) ? TEXT("no") : TEXT("yes"), *Refusal.ToString()));
+				Next(Now);
+				return true;
+			}
+			default:
+				return Finish();
+			}
+		}
+
+		bool TickUseHost(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(&PC);
+			APillboxGunnerSeat* Seat = Turret.GetGunnerSeat();
+			const AGameStateBase* GameState = W.GetGameState();
+			const int32 Players = GameState ? GameState->PlayerArray.Num() : 0;
+			APawn* Gunner = Turret.GetGunner();
+			APawn* ClientPawn = OtherCrewPawn(W, Me);
+			if (!TTMPC || !Seat)
+			{
+				Check(false, TEXT("usehost: no TTM controller or seat"));
+				return Finish();
+			}
+			switch (Step)
+			{
+			case 0:
+				// The server puts the client under the cord (its own teleport would be corrected away)
+				if (Players >= 2 && ClientPawn && Turret.IsFittedHere() && W.GetTimeSeconds() > 6.0)
+				{
+					PutUnderCord(Turret, ClientPawn, 70.0f);
+					Next(Now);
+				}
+				else if (Now - StartReal > 200.0)
+				{
+					Check(false, TEXT("usehost: the client never joined"));
+					return Finish();
+				}
+				return true;
+			case 1:
+				if (Gunner && Gunner == ClientPawn)
+				{
+					Check(FMath::IsNearlyEqual(CapsuleHalf(Gunner), Seat->SeatedCapsuleHalfHeight, 0.5f),
+						FString::Printf(TEXT("usehost: the client's E manned it: capsule %.0f on the host"), CapsuleHalf(Gunner)));
+					Next(Now);
+				}
+				else if (Now - StepStart > 40.0)
+				{
+					Check(false, TEXT("usehost: the client's E never manned it"));
+					return Finish();
+				}
+				return true;
+			case 2:
+				if (!Gunner)
+				{
+					Check(ClientPawn && IsReleasedCapsule(ClientPawn),
+						FString::Printf(TEXT("usehost: the client's E dropped it out: capsule %.0f on the host"), ClientPawn ? CapsuleHalf(ClientPawn) : -1.0f));
+					PutUnderCord(Turret, Me, -70.0f);
+					Next(Now, 0.3);
+				}
+				else if (Now - StepStart > 40.0)
+				{
+					Check(false, TEXT("usehost: the client's E never dropped it out"));
+					return Finish();
+				}
+				return true;
+			case 3:
+				LookAtPoint(PC, Me, Turret.GetCordUseZone()->GetComponentLocation());
+				Next(Now, 0.3);
+				return true;
+			case 4:
+				Check(TTMPC->GetUseFocusActor() == &Turret, FString::Printf(TEXT("usehost: the host looks at the cord: focus %s"), *GetNameSafe(TTMPC->GetUseFocusActor())));
+				TTMPC->TestPressUse();
+				Next(Now, 0.2);
+				return true;
+			case 5:
+				TTMPC->TestReleaseUse();
+				Next(Now, 1.2);
+				return true;
+			case 6:
+				Check(Turret.GetGunner() == Me, FString::Printf(TEXT("usehost: the host's E manned it: %s"), *Turret.DescribeState()));
+				LookTurret(PC, Turret, 90.0f, 20.0f);
+				Next(Now, 3.0);
+				return true;
+			case 7:
+				// 40 s with no aim leaving the host, then a new aim: the client must see it straight away
+				Exec(W, TEXT("ttm.Pillbox.TestDropAimSends 1000000"));
+				LookTurret(PC, Turret, 150.0f, 20.0f);
+				Next(Now, 40.0);
+				return true;
+			case 8:
+				Exec(W, TEXT("ttm.Pillbox.TestDropAimSends 0"));
+				LookTurret(PC, Turret, 250.0f, 30.0f);
+				Next(Now, 5.0);
+				return true;
+			case 9:
+				// The host blacks out seated (the client lay its copy of the host down first: order A there)
+				if (UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Me))
+				{
+					Vitals->ServerSetVital(TEXT("Air"), 0.0f);
+					Vitals->ServerBlackOut(ECrewDeathCause::Air, TEXT("PillboxTest usehost"));
+				}
+				Check(Turret.GetGunner() == nullptr, TEXT("usehost: the host blacked out seated: the seat is free"));
+				Next(Now, 3.0);
+				return true;
+			case 10:
+				if (UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Me))
+				{
+					Vitals->ServerSetVital(TEXT("Air"), 100.0f);
+					Vitals->ServerRevive(TEXT("PillboxTest usehost"));
+				}
+				Next(Now, 1.0);
+				return true;
+			case 11:
+				if (Gunner && Gunner == ClientPawn)
+				{
+					Check(true, TEXT("usehost: the client mans it again (it destroys its own copy of the seat next, then quits)"));
+					Next(Now);
+				}
+				else if (Now - StepStart > 40.0)
+				{
+					Check(false, TEXT("usehost: the client never manned it again"));
+					return Finish();
+				}
+				return true;
+			case 12:
+				if (Players < 2 || !Gunner)
+				{
+					Check(!Gunner, TEXT("usehost: the client quit seated: the seat is free"));
+					return Finish();
+				}
+				else if (Now - StepStart > 60.0)
+				{
+					Check(false, TEXT("usehost: the client never left"));
+					return Finish();
+				}
+				return true;
+			default:
+				return Finish();
+			}
+		}
+
+		bool TickUseClient(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(&PC);
+			APillboxGunnerSeat* Seat = Turret.GetGunnerSeat();
+			if (!TTMPC || !Seat)
+			{
+				return true;
+			}
+			APawn* Gunner = Turret.GetGunner();
+			APawn* Host = OtherCrewPawn(W, Me);
+			ACharacter* HostChar = Cast<ACharacter>(Host);
+			switch (Step)
+			{
+			case 0:
+				if (Turret.IsFittedHere() && NearCord(Turret, Me))
+				{
+					Next(Now, 0.5);
+				}
+				return true;
+			case 1:
+				LookAtPoint(PC, Me, Turret.GetCordUseZone()->GetComponentLocation());
+				Next(Now, 0.3);
+				return true;
+			case 2:
+				LookAtPoint(PC, Me, Turret.GetCordUseZone()->GetComponentLocation());
+				Check(TTMPC->GetUseFocusActor() == &Turret && PromptOf(&Turret, &PC) == TEXT("Man the Rock-Buster"),
+					FString::Printf(TEXT("useclient: looking at the cord: focus %s"), *GetNameSafe(TTMPC->GetUseFocusActor())));
+				TTMPC->TestPressUse();
+				Next(Now, 0.3);
+				return true;
+			case 3:
+				TTMPC->TestReleaseUse();
+				Next(Now, 2.0);
+				return true;
+			case 4:
+				Check(Seat->IsLocalPilot() && FMath::IsNearlyEqual(CapsuleHalf(Me), Seat->SeatedCapsuleHalfHeight, 0.5f),
+					FString::Printf(TEXT("useclient: E on the cord manned it: seated %s, capsule %.0f"), Seat->IsLocalPilot() ? TEXT("yes") : TEXT("no"), CapsuleHalf(Me)));
+				Check(TTMPC->GetUseFocusActor() == Seat && PromptOf(Seat, &PC) == TEXT("Drop out of the Rock-Buster"),
+					FString::Printf(TEXT("useclient: seated, the focus is the own seat: %s"), *GetNameSafe(TTMPC->GetUseFocusActor())));
+				TTMPC->TestPressUse();
+				Next(Now, 0.3);
+				return true;
+			case 5:
+				TTMPC->TestReleaseUse();
+				Next(Now, 2.0);
+				return true;
+			case 6:
+				Check(!Seat->IsLocalPilot() && FMath::Abs(FloorGapCm(Turret, Me)) < 20.0f && IsReleasedCapsule(Me),
+					FString::Printf(TEXT("useclient: E seated dropped out: %.0f cm off the floor, capsule %.0f"), FloorGapCm(Turret, Me), CapsuleHalf(Me)));
+				Next(Now);
+				return true;
+			case 7:
+				// The host mans it and aims at 90
+				if (Gunner && Gunner != Me && BubbleAt(Turret, 90.0f, 1.0f))
+				{
+					UseMark = Now;
+					Next(Now);
+				}
+				else if (Now - StepStart > 60.0)
+				{
+					Check(false, FString::Printf(TEXT("useclient: never saw the host's aim at 90: %s"), *Turret.DescribeState()));
+					Next(Now);
+				}
+				return true;
+			case 8:
+				// The host goes quiet for 40 s, then aims at 250: seen at once (the old stamp rule lost up to 25 s more here)
+				if (BubbleAt(Turret, 250.0f, 2.0f))
+				{
+					const double Took = Now - UseMark;
+					Check(Took < 47.0, FString::Printf(TEXT("useclient: after the host's 40 s quiet the bubble reached 250 %.1f s after it settled at 90 (want under 47)"), Took));
+					Next(Now);
+				}
+				else if (Now - UseMark > 80.0)
+				{
+					Check(false, FString::Printf(TEXT("useclient: the bubble never reached 250 after the quiet: %s"), *Turret.DescribeState()));
+					Next(Now);
+				}
+				return true;
+			case 9:
+				// Order A, forced here: the host's copy lies down while this machine still has it seated
+				if (HostChar && Gunner == Host && HostChar->GetCharacterMovement())
+				{
+					// What OnRep_IsCrouched does on a proxy (the engine's Crouch(true) skips the flag when the half height
+					// already matches the crouched one, and the seated half height is the crouched one, 40)
+					HostChar->GetCharacterMovement()->Crouch(true);
+					HostChar->bIsCrouched = true;
+					Next(Now, 0.3);
+				}
+				else
+				{
+					Check(false, TEXT("useclient: order A: the host was no longer seated here"));
+					Next(Now);
+				}
+				return true;
+			case 10:
+				if (HostChar && Gunner == Host)
+				{
+					Check(IsSeatedCapsule(*Seat, Host),
+						FString::Printf(TEXT("useclient: order A: the host's copy lies down while seated: capsule r%.0f hh%.0f (want the seated r%.0f hh%.0f), crouched %s"),
+							CapsuleRadius(Host), CapsuleHalf(Host), Seat->SeatedCapsuleRadius, Seat->SeatedCapsuleHalfHeight, HostChar->bIsCrouched ? TEXT("yes") : TEXT("no")));
+				}
+				Next(Now);
+				return true;
+			case 11:
+				// The host's real blackout: the seat lets go here after the copy already lay down
+				if (!Gunner)
+				{
+					Next(Now, 1.0);
+				}
+				return true;
+			case 12:
+				Check(Host && IsReleasedCapsule(Host),
+					FString::Printf(TEXT("useclient: order A: the host's copy 1 s after the seat let go: capsule r%.0f hh%.0f (want hh %.0f, crouched %s)"), CapsuleRadius(Host), Host ? CapsuleHalf(Host) : -1.0f,
+						Host ? ReleasedHalf(Host) : -1.0f, (HostChar && HostChar->bIsCrouched) ? TEXT("yes") : TEXT("no")));
+				// The forced lie-down is this machine's alone (the host never lay down): stand the copy up again
+				if (HostChar && HostChar->bIsCrouched && HostChar->GetCharacterMovement())
+				{
+					HostChar->GetCharacterMovement()->UnCrouch(true);
+					HostChar->bIsCrouched = false;
+				}
+				Next(Now, 5.0);
+				return true;
+			case 13:
+				// Man again with E, then this machine's copy of the seat goes away: the body is given back here
+				if (!Gunner && NearCord(Turret, Me))
+				{
+					LookAtPoint(PC, Me, Turret.GetCordUseZone()->GetComponentLocation());
+					Next(Now, 0.3);
+				}
+				else if (Now - StepStart > 20.0)
+				{
+					Check(false, FString::Printf(TEXT("useclient: not under the cord for the second man: %.0f cm off the floor"), FloorGapCm(Turret, Me)));
+					return Finish();
+				}
+				return true;
+			case 14:
+				LookAtPoint(PC, Me, Turret.GetCordUseZone()->GetComponentLocation());
+				TTMPC->TestPressUse();
+				Next(Now, 0.3);
+				return true;
+			case 15:
+				TTMPC->TestReleaseUse();
+				Next(Now, 2.0);
+				return true;
+			case 16:
+				Check(Seat->IsLocalPilot() && FMath::IsNearlyEqual(CapsuleHalf(Me), Seat->SeatedCapsuleHalfHeight, 0.5f), TEXT("useclient: manned again with E"));
+				Seat->Destroy(true);
+				Next(Now, 0.5);
+				return true;
+			case 17:
+				Check(IsReleasedCapsule(Me),
+					FString::Printf(TEXT("useclient: this machine's copy of the seat went away: capsule %.0f (want %.0f)"), CapsuleHalf(Me), ReleasedHalf(Me)));
+				return Finish();
 			default:
 				return Finish();
 			}
