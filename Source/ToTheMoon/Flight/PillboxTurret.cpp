@@ -430,6 +430,8 @@ void APillboxTurret::ApplyMeshes()
 		if (Loaded && Mesh->GetStaticMesh() != Loaded)
 		{
 			Mesh->SetStaticMesh(Loaded);
+			// SetStaticMesh moves the sockets but not what hangs on them (Docs/Gotchas.md): refresh the children now
+			Mesh->UpdateChildTransforms(EUpdateTransformFlags::None, ETeleportType::TeleportPhysics);
 		}
 	};
 	auto On = [](UStaticMeshComponent* Child, UStaticMeshComponent* Parent, const FName Socket, const FVector& Fallback)
@@ -448,6 +450,9 @@ void APillboxTurret::ApplyMeshes()
 			Child->AttachToComponent(Parent, FAttachmentTransformRules::KeepRelativeTransform, NAME_None);
 			Child->SetRelativeLocationAndRotation(Fallback, FRotator::ZeroRotator);
 		}
+		// Re-attaching to the same parent and socket and setting the same relative transform both do nothing, so a
+		// parent whose mesh changed since (ThreatBar to the band strip) would leave the child where the old socket was
+		Child->UpdateComponentToWorld(EUpdateTransformFlags::None, ETeleportType::TeleportPhysics);
 	};
 
 	Put(CollarMesh, CollarMeshAsset);
@@ -461,6 +466,11 @@ void APillboxTurret::ApplyMeshes()
 	Put(LadderMesh, bLadderShownDown ? LadderDownMeshAsset : LadderRolledMeshAsset);
 	// The repeater: the dome band's strip once it is imported, else the cockpit's threat bar (same socket and lens names)
 	UStaticMesh* BandStrip = RepeaterBar ? TTMFlightDeckAssets::LoadMeshIfPresent(RepeaterBandMeshAsset) : nullptr;
+	if (RepeaterBar && (BandStrip != nullptr) != bRepeaterOnBand)
+	{
+		UE_LOG(LogPillbox, Log, TEXT("[Pillbox] %s: the repeater goes on %s (it was on %s; begun play %s)."), *GetName(),
+			BandStrip ? TEXT("the band strip") : TEXT("the cockpit threat bar"), *GetNameSafe(RepeaterBar->GetStaticMesh()), HasActorBegunPlay() ? TEXT("yes") : TEXT("no"));
+	}
 	bRepeaterOnBand = BandStrip != nullptr;
 	Put(RepeaterBar, BandStrip ? RepeaterBandMeshAsset : RepeaterBarMeshAsset);
 	// The lenses as last shown (dark until UpdateLook lights them), in the strip's own set on the band
@@ -785,6 +795,70 @@ FString APillboxTurret::DescribeState() const
 		RepeaterLamps.bRock ? (RepeaterLamps.bCollision ? TEXT("ROCK COLLISION") : TEXT("ROCK")) : TEXT("dark"));
 }
 
+bool APillboxTurret::CheckAttachments(TArray<FString>& OutLines, float MaxCm, float MaxDeg, float& OutWorstCm, float& OutWorstDeg) const
+{
+	using namespace TTMPillboxLocal;
+	OutWorstCm = 0.0f;
+	OutWorstDeg = 0.0f;
+	bool bAllOk = true;
+	const FBox StripBox = (RepeaterBar && RepeaterBar->GetStaticMesh()) ? RepeaterBar->GetStaticMesh()->GetBoundingBox() : FBox(ForceInit);
+	auto One = [&](const TCHAR* What, const UStaticMeshComponent* Child, const UStaticMeshComponent* Parent, const FName Socket, bool bLens)
+	{
+		if (!Child || !Parent)
+		{
+			return;
+		}
+		const bool bSocket = Parent->DoesSocketExist(Socket);
+		const bool bParentOk = Child->GetAttachParent() == Parent && Child->GetAttachSocketName() == (bSocket ? Socket : NAME_None);
+		FString Line = FString::Printf(TEXT("%s (%s) on %s.%s"), What, *GetNameSafe(Child->GetStaticMesh()), *GetNameSafe(Parent->GetStaticMesh()),
+			bSocket ? *Socket.ToString() : TEXT("(no socket)"));
+		bool bOk = bParentOk;
+		if (bSocket)
+		{
+			// Where the socket and the part's own relative turn put it (the barrels pitch and the needle swings on their
+			// sockets by design; everything else sits square on its socket), against where it is drawn
+			const FTransform Socketed = Parent->GetSocketTransform(Socket, RTS_World);
+			const FTransform Want = FTransform(Child->GetRelativeRotation()) * Socketed;
+			const FTransform Have = Child->GetComponentTransform();
+			const bool bDesignedTurn = Child == BarrelLeft || Child == BarrelRight || Child == NeedleMesh;
+			bOk = bOk && Child->GetRelativeLocation().IsNearlyZero(0.01) && (bDesignedTurn || Child->GetRelativeRotation().IsNearlyZero(0.01f));
+			const float GapCm = static_cast<float>(FVector::Dist(Socketed.GetLocation(), Have.GetLocation()));
+			const float GapDeg = FMath::RadiansToDegrees(static_cast<float>(Want.GetRotation().AngularDistance(Have.GetRotation())));
+			OutWorstCm = FMath::Max(OutWorstCm, GapCm);
+			OutWorstDeg = FMath::Max(OutWorstDeg, GapDeg);
+			bOk = bOk && GapCm <= MaxCm && GapDeg <= MaxDeg;
+			Line += FString::Printf(TEXT(": %.2f cm, %.2f deg off the socket"), GapCm, GapDeg);
+		}
+		if (bLens && StripBox.IsValid && RepeaterBar)
+		{
+			const FVector Local = RepeaterBar->GetComponentTransform().InverseTransformPosition(Child->GetComponentLocation());
+			const bool bOnStrip = StripBox.ExpandBy(1.0f).IsInsideOrOn(Local);
+			bOk = bOk && bOnStrip;
+			Line += FString::Printf(TEXT(", strip-local %s (strip %s .. %s) %s"), *Local.ToCompactString(), *StripBox.Min.ToCompactString(),
+				*StripBox.Max.ToCompactString(), bOnStrip ? TEXT("on the strip") : TEXT("OFF THE STRIP"));
+		}
+		if (!bParentOk)
+		{
+			Line += FString::Printf(TEXT(", attached to %s.%s"), *GetNameSafe(Child->GetAttachParent()), *Child->GetAttachSocketName().ToString());
+		}
+		OutLines.Add(FString::Printf(TEXT("%s %s"), bOk ? TEXT("ok") : TEXT("BAD"), *Line));
+		bAllOk = bAllOk && bOk;
+	};
+	One(TEXT("barrel L"), BarrelLeft, BubbleMesh, PillboxSocketBarrelL, false);
+	One(TEXT("barrel R"), BarrelRight, BubbleMesh, PillboxSocketBarrelR, false);
+	One(TEXT("needle"), NeedleMesh, BubbleMesh, PillboxSocketNeedle, false);
+	One(TEXT("SAFE"), SafeLamp, BubbleMesh, PillboxSocketSafe, false);
+	One(TEXT("HOT"), HotLamp, BubbleMesh, PillboxSocketHot, false);
+	One(TEXT("strip"), RepeaterBar, BubbleMesh, PillboxSocketRepeater, false);
+	One(TEXT("ROCK"), RepeaterRock, RepeaterBar, PillboxSocketRock, true);
+	One(TEXT("COLLISION"), RepeaterCollision, RepeaterBar, PillboxSocketCollision, true);
+	One(TEXT("left"), RepeaterLeft, RepeaterBar, PillboxSocketLeft, true);
+	One(TEXT("right"), RepeaterRight, RepeaterBar, PillboxSocketRight, true);
+	One(TEXT("high"), RepeaterHigh, RepeaterBar, PillboxSocketHigh, true);
+	One(TEXT("low"), RepeaterLow, RepeaterBar, PillboxSocketLow, true);
+	return bAllOk;
+}
+
 void APillboxTurret::OnRep_Aim()
 {
 	PushAimSample(Aim);
@@ -1034,6 +1108,7 @@ void APillboxTurret::UpdateLook(float DeltaSeconds, bool bSnap)
 			if (UStaticMesh* Mesh = TTMFlightDeckAssets::LoadMeshIfPresent(bLadderDown ? LadderDownMeshAsset : LadderRolledMeshAsset))
 			{
 				LadderMesh->SetStaticMesh(Mesh);
+				LadderMesh->UpdateChildTransforms(EUpdateTransformFlags::None, ETeleportType::TeleportPhysics);
 			}
 		}
 		if (!bSnap && bShownFitted)

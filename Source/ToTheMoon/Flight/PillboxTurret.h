@@ -156,6 +156,12 @@ public:
 	/** One line: "fitted yes | gunner Jake | ladder down | aim 123/10 | bubble 120 | barrels 10 | collar no | SAFE". */
 	FString DescribeState() const;
 
+	/** Tests: every socket-attached part (barrels, needle, SAFE / HOT, the repeater strip on the bubble and its six
+	 *  lenses) against where its socket says it should be, in world space; a lens also has to sit on the strip (inside
+	 *  its bounds, 1 cm slack). One line per part; returns the worst gap (cm, deg) and whether all are within MaxCm /
+	 *  MaxDeg and on the strip. */
+	bool CheckAttachments(TArray<FString>& OutLines, float MaxCm, float MaxDeg, float& OutWorstCm, float& OutWorstDeg) const;
+
 	// ---- Local (the seated gunner's machine) ----
 
 	/** The gunner's camera as an aim (world control rotation): turns this machine's bubble and sends the aim at 20 Hz. */

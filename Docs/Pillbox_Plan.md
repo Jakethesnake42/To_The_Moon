@@ -254,6 +254,11 @@ Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "d
   Shipping). Local only. [Claude, 30 Dec] It is a camera modifier (`UPillboxExposureModifier`) on the gunner's own camera
   manager, a post-process layer of its own: the camera component's settings and weight are never touched, so a camera
   with overrides of its own no longer blinks them off during the blend.
+- [Claude, 30 Dec] The repeater lenses floated about 7 cm off the strip in `-game` runs. The placed turret loads with
+  the cockpit ThreatBar on its strip and swaps to the band, and the lenses kept the old socket spots (Docs/Gotchas.md).
+  `ApplyMeshes` now refreshes children after every mesh swap and after every attach; the ladder swap does the same for
+  the cord's Use zone. `pillbox_headless.sh parts` checks every socket part (0.5 cm, 1 deg) and that the lenses are on the
+  strip, through live fit, aims, Force off and on, a spawned turret and owned at load. The late joiner is checked in `late`.
 - `ttm.Pillbox.TestRepeaterLamps <bits>` (not in Shipping) forces the repeater lamps for shots: 1 ROCK, 2 COLLISION,
   4 left, 8 right, 16 high, 32 low, 0 = the scope's own.
 - Seated gunner HUD: the panel stays in the bottom-left corner within the left 26 % of the width (`GunnerCornerWidthShare`),

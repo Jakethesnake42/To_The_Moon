@@ -15,6 +15,8 @@
 #   gameplay-coder's review-fix parts:
 #   use:     E through the real Use path, the blackout capsule, a 40 s aim gap, a spacewalker and a clipped crew member
 #            refused, the reach refusal (host alone)
+#   parts:   every socket-attached part on its socket and the lenses on the strip: live fit, aims, Force off / on, a
+#            spawned turret, after a servertravel (owned at load) (host alone)
 #   usep:    usehost + useclient, LAG on both ends: E to man and drop out on the client, the host's 40 s aim gap seen by
 #            the client, the client's copy of the seated host lying down first (order A), the client's seat copy destroyed
 #   measure: SEEDS="1 2 3 4 5" runs one full field per seed (pillbox_measure_seed<n>.log); then
@@ -43,7 +45,7 @@ result() {
 }
 
 for part in "${PARTS[@]}"; do
-  if [ "$part" = "solo" ] || [ "$part" = "use" ] || [ "$part" = "phases" ] || [ "$part" = "collide" ] || [ "$part" = "wrap" ]; then
+  if [ "$part" = "solo" ] || [ "$part" = "parts" ] || [ "$part" = "use" ] || [ "$part" = "phases" ] || [ "$part" = "collide" ] || [ "$part" = "wrap" ]; then
     log="$OUT/pillbox_$part.log"; rm -f "$log"
     timeout 900 "$EXE" "$ROOT/ToTheMoon.uproject" "$MAP?listen" "${ARGS[@]}" -log -abslog="$(win "$log")" \
       -ExecCmds="t.MaxFPS $FPS,ttm.PillboxTest $part quit" >/dev/null 2>&1

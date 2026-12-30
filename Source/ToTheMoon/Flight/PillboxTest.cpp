@@ -35,6 +35,10 @@
 //           goes 40 s with no aim, then aims at 250 (the client's bubble follows at once); the client lays its copy of the
 //           seated host down (order A), then the host blacks out seated; the client mans again with E, destroys its own
 //           copy of the seat (its capsule comes back) and quits seated.
+//   parts   (solo) every socket-attached part (barrels, needle, SAFE / HOT, the repeater strip and its six lenses) on its
+//           socket within 0.5 cm / 1 deg and the lenses on the strip: live fit, aims level and 10 up, Force off and on,
+//           a turret spawned while owned, and after a servertravel (owned at load). late checks the late joiner's too.
+//   hudshots (-RenderOffscreen, pillbox_hudshots.sh) the gunner's HUD corners and the parts, shot to Saved/Shots/P1.
 // One "PILLBOXTEST PASS|FAIL" line at the end of each process; PILLBOXTEST ok / BAD lines per check.
 
 #if !UE_BUILD_SHIPPING
@@ -144,6 +148,22 @@ namespace TTMPillboxTestLocal
 				FPlatformMisc::RequestExitWithStatus(false, bPass ? 0 : 1);
 			}
 			return false;
+		}
+
+		/** Every socket-attached part of the turret on its socket (0.5 cm, 1 deg) and every lens on the strip; the parts
+		 *  logged one per line, one check for the lot. */
+		void CheckParts(const APillboxTurret& Turret, const FString& When)
+		{
+			TArray<FString> Lines;
+			float WorstCm = 0.0f;
+			float WorstDeg = 0.0f;
+			const bool bOk = Turret.CheckAttachments(Lines, 0.5f, 1.0f, WorstCm, WorstDeg);
+			for (const FString& Line : Lines)
+			{
+				UE_LOG(LogPillbox, Display, TEXT("PILLBOXTEST part %s: %s: %s"), *Role, *When, *Line);
+			}
+			Check(bOk && Lines.Num() > 0, FString::Printf(TEXT("parts %s: %d parts on their sockets and the lenses on the strip (worst %.2f cm, %.2f deg)"),
+				*When, Lines.Num(), WorstCm, WorstDeg));
 		}
 
 		void Exec(UWorld& W, const TCHAR* Command)
@@ -330,6 +350,10 @@ namespace TTMPillboxTestLocal
 			if (Role == TEXT("wrap"))
 			{
 				return TickWrap(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("parts"))
+			{
+				return TickParts(*W, *PC, Me, *Turret, Now);
 			}
 			if (Role == TEXT("hudshots"))
 			{
@@ -1926,6 +1950,90 @@ namespace TTMPillboxTestLocal
 		// ---- hudshots (-RenderOffscreen, Tools/Tests/flight/pillbox_hudshots.sh): the seated gunner's HUD clear of the band
 		// repeater (the panel in the left GunnerCornerWidthShare, the vitals row in the right one), shot to Saved/Shots/P1 ----
 
+		// ---- parts (solo): every socket-attached part on its socket (0.5 cm, 1 deg) and every lens on the strip, through a
+		// live fit, level and 10 deg aims, Force off and on, a test-spawned turret, and after a servertravel (owned when the
+		// level loads). The repeater strip swaps from the cockpit's ThreatBar to the band once the band mesh loads ----
+
+		TWeakObjectPtr<APillboxTurret> PartsSpawned;
+		TWeakObjectPtr<UWorld> PartsFirstWorld;
+
+		static FString PartsWhichTurret(const APillboxTurret& Turret)
+		{
+			return Turret.IsNetStartupActor() ? FString(TEXT("placed turret")) : FString(TEXT("test-spawned turret"));
+		}
+
+		bool TickParts(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			switch (Step)
+			{
+			case 0:
+				if (Turret.IsFittedHere())
+				{
+					PartsFirstWorld = &W;
+					CheckParts(Turret, FString::Printf(TEXT("live fit (Force on after load), %s, level"), *PartsWhichTurret(Turret)));
+					Turret.DebugTakeAim(0.0f, 10.0f);
+					Next(Now, 1.5);
+				}
+				return true;
+			case 1:
+				CheckParts(Turret, TEXT("aim 0 / 10"));
+				Turret.DebugTakeAim(90.0f, 10.0f);
+				Next(Now, 2.0);
+				return true;
+			case 2:
+				CheckParts(Turret, TEXT("aim 90 / 10"));
+				Turret.DebugTakeAim(0.0f, 0.0f);
+				Exec(W, TEXT("ttm.Upgrade.Force pillbox off"));
+				Next(Now, 2.0);
+				return true;
+			case 3:
+				CheckParts(Turret, FString::Printf(TEXT("Force off (fitted %s)"), Turret.IsFittedHere() ? TEXT("yes") : TEXT("no")));
+				Exec(W, TEXT("ttm.Upgrade.Force pillbox on"));
+				Next(Now, 2.0);
+				return true;
+			case 4:
+			{
+				CheckParts(Turret, FString::Printf(TEXT("Force on again (fitted %s)"), Turret.IsFittedHere() ? TEXT("yes") : TEXT("no")));
+				// A second turret spawned now, on the first one's transform moved 5 m up, owned from its first frame
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				FTransform At = Turret.GetActorTransform();
+				At.AddToTranslation(FVector(0.0f, 0.0f, 500.0f));
+				PartsSpawned = W.SpawnActor<APillboxTurret>(APillboxTurret::StaticClass(), At, Params);
+				Next(Now, 1.5);
+				return true;
+			}
+			case 5:
+				if (APillboxTurret* Spawned = PartsSpawned.Get())
+				{
+					CheckParts(*Spawned, FString::Printf(TEXT("a turret spawned while owned (fitted %s)"), Spawned->IsFittedHere() ? TEXT("yes") : TEXT("no")));
+					Spawned->Destroy();
+				}
+				else
+				{
+					Check(false, TEXT("parts: the second turret did not spawn"));
+				}
+				Exec(W, *FString::Printf(TEXT("servertravel %s"), *UWorld::RemovePIEPrefix(W.GetOutermost()->GetName())));
+				Next(Now);
+				return true;
+			case 6:
+				// After the travel: the upgrade is still forced (per process), so the turret is fitted as the level loads
+				if (&W != PartsFirstWorld.Get() && W.GetTimeSeconds() > 6.0 && Turret.IsFittedHere())
+				{
+					CheckParts(Turret, FString::Printf(TEXT("after a servertravel (owned at load), %s"), *PartsWhichTurret(Turret)));
+					return Finish();
+				}
+				if (Now - StepStart > 120.0)
+				{
+					Check(false, FString::Printf(TEXT("parts: the travel never came back fitted: %s"), *Turret.DescribeState()));
+					return Finish();
+				}
+				return true;
+			default:
+				return Finish();
+			}
+		}
+
 		bool TickHudShots(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
 		{
 			const AToTheMoonHUD* Hud = Cast<AToTheMoonHUD>(PC.GetHUD());
@@ -1956,6 +2064,7 @@ namespace TTMPillboxTestLocal
 				return true;
 			case 3:
 			{
+				CheckParts(Turret, TEXT("hudshots, manned, aim 0/-2.5"));
 				// The keys are still listed (12 s after sitting): the panel at its tallest
 				const FVector2D Size = Hud ? Hud->GetLastCanvasSize() : FVector2D::ZeroVector;
 				const FBox2D Panel = Hud ? Hud->GetLastGunnerPanelRect() : FBox2D(ForceInit);
@@ -2321,6 +2430,7 @@ namespace TTMPillboxTestLocal
 					FString::Printf(TEXT("late joiner: the bubble at once where the host aims: %s (want %.1f / %.1f)"), *Turret.DescribeState(), PillboxLateYaw, PillboxLatePitch));
 				Check(Gunner && FMath::IsNearlyEqual(CapsuleHalf(Gunner), 40.0f, 0.5f) && Turret.IsLadderDown(),
 					FString::Printf(TEXT("late joiner: the host gunner's capsule %.0f here, ladder %s"), CapsuleHalf(Gunner), Turret.IsLadderDown() ? TEXT("down") : TEXT("ROLLED")));
+				CheckParts(Turret, TEXT("late joiner"));
 				Next(Now);
 				return true;
 			case 2:
@@ -2340,6 +2450,7 @@ namespace TTMPillboxTestLocal
 					FirstWorld = &W;
 					Check(Gunner == nullptr || (Gunner != Me && FMath::IsNearlyEqual(CapsuleHalf(Gunner), 40.0f, 0.5f) && Turret.IsLadderDown()),
 						FString::Printf(TEXT("late: followed the travel: %s"), *Turret.DescribeState()));
+					CheckParts(Turret, TEXT("late joiner after the travel"));
 					Next(Now);
 				}
 				return true;
@@ -2642,7 +2753,7 @@ namespace TTMPillboxTestLocal
 
 	FAutoConsoleCommandWithWorldAndArgs PillboxTestCommand(
 		TEXT("ttm.PillboxTest"),
-		TEXT("Headless Pillbox P1 test: ttm.PillboxTest <solo|host|client|measure [seed <n>]|aimhost|aimclient|latehost|lateclient|phases|collide|wrap> [quit]."),
+		TEXT("Headless Pillbox P1 test: ttm.PillboxTest <solo|host|client|measure [seed <n>]|aimhost|aimclient|latehost|lateclient|phases|collide|wrap|use|usehost|useclient|parts|hudshots> [quit]."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			const FString Role = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("solo"));
