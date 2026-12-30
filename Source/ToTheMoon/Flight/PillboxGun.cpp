@@ -568,6 +568,9 @@ void UPillboxGunComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	{
 		bLocalActive = false;
 		LocalUnackedShots = 0;
+		// Back to the replicated state: a lock only predicted here, or one a restart cut short, must not stay shown (the
+		// next real overheat would then bring no steam, hiss or bark)
+		ShowOverheat(bOverheatedRep);
 	}
 	if (bLocalActive)
 	{

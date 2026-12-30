@@ -179,6 +179,8 @@ public:
 	int32 GetOverheatEventCount() const { return OverheatEvents; }
 	int32 GetShotFiredEventCount() const { return ShotFiredEvents; }
 	int32 GetSkippedSparkCount() const { return SkippedSparks; }
+	/** Tests: what this machine shows (the steam): the last OnOverheat it fired. */
+	bool IsOverheatShown() const { return bShownOverheated; }
 
 	/** The trigger's rate, the same token bucket on both sides (TTMPillboxGunLocal::PillboxGunRateRefill): the gunner's
 	 *  machine at BoltsPerSecond, at most this many bolts deep (a held trigger keeps an even 5/s whatever the frame rate;
