@@ -18,7 +18,8 @@ ship, Blender +Y is PORT (the FBX import flips Y, so the meshes come out as the 
 
 PB = {}                                       # preview objects shared by pillbox_previews / pillbox_renders
 PB_BUDGET = {'SM_Pillbox_Collar': 1400, 'SM_Pillbox_Bubble': 4200, 'SM_Pillbox_Barrel': 1200,
-             'SM_Pillbox_RopeLadder_Down': 1400, 'SM_Pillbox_RopeLadder_Rolled': 600, 'SM_Pillbox_Bolt': 420}
+             'SM_Pillbox_RopeLadder_Down': 1400, 'SM_Pillbox_RopeLadder_Rolled': 600, 'SM_Pillbox_Bolt': 420,
+             'SM_Pillbox_BandRepeater': 400}
 PB_EYE = Vector((0.0, 0.0, 0.48))             # GunnerEye in the Bubble frame (HF Z 430)
 PB_BARREL_Y, PB_BARREL_Z = 0.86, 0.34          # trunnion centres in the Bubble frame (HF Z 416)
 PB_DOME_Z, PB_DOME_R = 0.16, 0.66              # dome centre (Bubble frame) and radius: top at HF 464
@@ -28,7 +29,18 @@ PB_PLACARD = Vector((0.0421, 0.78, -0.5354))     # the placard plate's centre (T
 #   from the aisle; the bay ribs are at X +-1.0. Beside the hatch the cabin arc (r 200 round HF Z 150) is lower, so the
 #   two rods differ in length (the plate stays level).
 PB_PLACARD_TILT = 40.0                           # its face 40 deg from straight down, toward aft (Review 1)
-PB_TR_Y = 0.0217                               # the threat repeater bar's centre Y in the Bubble frame (Review 1)
+# Review 2: the threat repeater moves off the grip box onto the dome band (SM_Pillbox_BandRepeater). Its face centre in
+# the Bubble frame (= SOCKET_ThreatRepeater, Bubble axes) and the face's tilt up toward the eye. 6 cm above the band's
+# top rim on a slate post, so the legends stay on screen from -5 to +5 deg of look (on the rim itself they leave the
+# bottom of a 16:9, 90 deg view at about +2 deg).
+PB_BR_C = Vector((0.56, 0.0, 0.254))
+PB_BR_TILT = 25.0
+PB_BR_W, PB_BR_H = 0.48, 0.06                  # the strip (producer call: at most 50 wide)
+# lens sockets on the strip (u = cm to the gunner's right, v = cm up the face, the turn about the face normal as the
+# cockpit bar's TB_SOCK: +X of an arrow = where it points, all four point inward). The sight's struts cross the strip
+# at u +-5.9: ROCK ends at -7.25, COLLISION spans +-2.6, HIGH/LOW starts at +10.5.
+PB_BR_SOCK = {'Arrow_Left': (-0.21, 0.0, -90), 'Lamp_Rock': (-0.125, 0.0, 0), 'Lamp_Collision': (0.0, -0.0055, 0),
+              'Arrow_High': (0.125, 0.0135, 180), 'Arrow_Low': (0.125, -0.0135, 0), 'Arrow_Right': (0.21, 0.0, 90)}
 PB_HEAT = lambda h: 210.0 - 240.0 * h         # heat 0..1 -> dial angle (deg, dial frame: x right, y up)
 
 
@@ -100,7 +112,7 @@ def _pb_glass_strip(a, r, az0, az1, el0, el1, n=6):
 
 
 def _pb_bubble():
-    a = Asset('SM_Pillbox_Bubble', 'Pillbox bubble (P1): everything that turns with the gunner. A Shuttle Orange turntable band r 78 x 14 with ROCK-BUSTER (Hull Cream, cap 7) at the front and AIM AWAY FROM FACE (Ink on a cream sticker) at the back, chrome top rim r 66-78; a glass hemisphere r 66 on MATERIAL SLOT 1 (M_Windshield_Glass, both faces, two glint strips upper port) with four chrome ribs at 50/130/230/310 deg (the front and sides stay clear) and a chrome finial; two Shuttle Orange ball mounts r 13 on slate struts at Y +-86, Z 34 (the barrels pitch in them); inside: a Cabin Teal tractor seat (pan HF 350, at the bottom of the hatch well, so the gunner\'s legs hang into the cabin), slate hangers to the band, a footrest bar at HF 290 on two chrome rods; a slate grip box on an arm in front of the chest with two Hi-Vis grips (Ink thumb triggers), the heat dial (Hull Cream face, Go Green 0-60 %, Shuttle Orange 60-85, Hazard Red 85-100 bands, Ink ticks) and a reflector gunsight (chrome ring r 5 on a post, glass on slot 1, a Starlight glow ring-and-dot reticle) on the eye line. Pivot: the bearing top, TF (0, 0, 12) = HF (1500, 0, 382); yaws about +Z; +X = the guns\' forward. Sockets Barrel_L, Barrel_R (+X forward), GunnerEye (HF Z 430), SeatPose (pelvis), HeatNeedle (+Z out of the dial), Lamp_Safe, Lamp_Hot (+Z out). UCX: one hull of the band and dome (the seat and footrest below the ceiling have none).')
+    a = Asset('SM_Pillbox_Bubble', 'Pillbox bubble (P1): everything that turns with the gunner. A Shuttle Orange turntable band r 78 x 14 with ROCK-BUSTER (Hull Cream, cap 7) at the front and AIM AWAY FROM FACE (Ink on a cream sticker) at the back, chrome top rim r 66-78; a glass hemisphere r 66 on MATERIAL SLOT 1 (M_Windshield_Glass, both faces, two glint strips upper port and one low on the starboard side) with four chrome ribs at 50/130/230/310 deg (the front and sides stay clear) and a chrome finial; two Shuttle Orange ball mounts r 13 on slate struts at Y +-86, Z 34 (the barrels pitch in them); inside: a Cabin Teal tractor seat (pan HF 350, at the bottom of the hatch well, so the gunner\'s legs hang into the cabin), slate hangers to the band, a footrest bar at HF 290 on two chrome rods; a slate grip box on an arm in front of the chest with two Hi-Vis grips (Ink thumb triggers), the heat dial (Hull Cream face, Go Green 0-60 %, Shuttle Orange 60-85, Hazard Red 85-100 bands, Ink ticks) and a reflector gunsight (chrome ring r 6 x 0.25 on two side struts, glass on slot 1, a Starlight glow ring-and-dot reticle) on the eye line. Pivot: the bearing top, TF (0, 0, 12) = HF (1500, 0, 382); yaws about +Z; +X = the guns\' forward. Sockets Barrel_L, Barrel_R (+X forward), GunnerEye (HF Z 430), SeatPose (pelvis), HeatNeedle (+Z out of the dial), Lamp_Safe, Lamp_Hot (+Z out), ThreatRepeater (the band repeater\'s face centre, Bubble axes). UCX: one hull of the band and dome (the seat and footrest below the ceiling have none).')
     a.mats = [MAT, MAT_GLASS]
     # turntable band
     a.add(lathe_wind([(0.78, -0.005), (0.78, 0.14)], 32), 'ShuttleOrange', smooth_angle=50)
@@ -120,8 +132,11 @@ def _pb_bubble():
         if flip:
             bmesh.ops.reverse_faces(g, faces=g.faces)
         a.add(g, None, mat=T(0, 0, PB_DOME_Z), mat_index=1)
-    _pb_glass_strip(a, PB_DOME_R + 0.003, 105, 150, 35, 41)
-    _pb_glass_strip(a, PB_DOME_R + 0.003, 112, 140, 46, 49)
+    # Review 2 section 4: both strips half as wide again (about their middle) and a third low on the starboard side
+    # (between the ribs at 230 and 310), so the dome's curve shows from every side
+    _pb_glass_strip(a, PB_DOME_R + 0.003, 105, 150, 33.5, 42.5)
+    _pb_glass_strip(a, PB_DOME_R + 0.003, 112, 140, 45.25, 49.75)
+    _pb_glass_strip(a, PB_DOME_R + 0.003, 242, 292, 14, 22)
     for az in (50, 130, 230, 310):
         pts = [(0.672 * math.cos(math.radians(e)) * math.cos(math.radians(az)),
                 0.672 * math.cos(math.radians(e)) * math.sin(math.radians(az)),
@@ -172,17 +187,9 @@ def _pb_bubble():
     a.socket('Lamp_Hot', mat=GB @ T(0, -0.10, 0.066))
     for sy in (-1, 1):                                  # lamp bezels
         a.add(lathe_wind([(0.022, 0.0), (0.022, 0.006), (0.018, 0.007)], 12), 'ChromeTrim', mat=GB @ T(0, sy * 0.10, 0.065), smooth_angle=50)
-    # P1 threat repeater (RewardLoop_Plan "Threats in the dome", Must): the cockpit's own SM_FlightDeck_ThreatBar, full
-    # size, stands on a slate bracket on the grip arm just past the grip box, facing the gunner (its face leans back
-    # 40 deg toward -X, as it faces the pilot in the cockpit). Socket ThreatRepeater = the bar's pivot (its front bottom
-    # edge centre), deck axes; the bar's own Lamp_Rock / Lamp_Collision / Arrow_* sockets then take the cockpit lenses
-    # 1:1. Clear of the Hi-Vis grips (bar X 44.5-50.5 here, grips end by X 43), under the gunsight's eye line.
-    # Review 1: the sight's two struts (Y +-4.24 at X 40) project onto the bar at Y +-5.0; with the bar 2.5 cm to the
-    # gunner's LEFT (2.17: the margins balanced, about 0.4 deg each side) they fall in the gaps ROCK | COLLISION and
-    # COLLISION | HIGH/LOW.
-    # pillbox_post_build checks it (PILLBOX REPEATER lines).
-    a.add(bm_box(0.06, 0.30, 0.03), 'PanelSlate', (0.475, PB_TR_Y, 0.185))
-    a.socket('ThreatRepeater', (0.445, PB_TR_Y, 0.20))
+    # the threat repeater (Review 2): SM_Pillbox_BandRepeater on the band, its face centre here (Bubble axes); the grip
+    # box keeps the grips, the dial and the two lamps
+    a.socket('ThreatRepeater', PB_BR_C)
     # reflector gunsight on the eye line (Review 1 must-fix: thin ring r 6 x 0.25, no centre post, two side struts r 0.3
     # from the grip arm to the ring's 4:30 and 7:30 points, reticle circle r 2.2 and dashes 2.9-4.3; opaque chrome;
     # the sight glass on slot 1 has no glint strips). The ring stays centred on the eye line: its centre is the aim point.
@@ -287,11 +294,54 @@ def _pb_ladder():
     d.add(bm_cyl(0.018, 0.44, 8), 'WalnutVeneer', mat=T(-0.60, 0, -3.40) @ R(90, 0, 0))
 
 
+def _pb_band_repeater():
+    """Review 2 section 1 and the producer call: the gunner's threat repeater on the dome band, all six cockpit signals."""
+    t = math.radians(PB_BR_TILT)
+    # strip frame SF (pivot = the face centre): x = the gunner's right (-Y), y = up the face, z = out toward the eye
+    SF = Matrix(((0, math.sin(t), -math.cos(t), 0), (-1, 0, 0, 0), (0, math.cos(t), math.sin(t), 0), (0, 0, 0, 1)))
+    LF = SF @ R(0, 0, 90)                               # lens frame (the cockpit's): +X up the face, +Y the gunner's left
+    a = Asset('SM_Pillbox_BandRepeater', f'Pillbox threat repeater (Review 2): a Panel Slate strip {PB_BR_W * 100:.0f} x {PB_BR_H * 100:.0f} x 1.5 with a chrome edge, its face tilted {PB_BR_TILT:.0f} deg up toward the gunner, on a slate post on the grip arm just inside the dome band\'s top rim (face centre 56 ahead of the bearing and 23 under the eye, about 62 from it). Lens sockets as the cockpit SM_FlightDeck_ThreatBar\'s (+Z out of the face; +X up for the lamps, the pointing direction for the arrows; u = cm to the gunner\'s right): Arrow_Left (u -21, points right), Lamp_Rock (u -12.5), Lamp_Collision (u 0, v -0.55), Arrow_High (u +12.5, v +1.35, points down), Arrow_Low (u +12.5, v -1.35, points up), Arrow_Right (u +21, points left). They take SM_Pillbox_RockLamp_*, SM_Pillbox_CollisionLamp_*, SM_Pillbox_ThreatArrow_* at scale 1. Pivot = the face centre (Bubble SOCKET_ThreatRepeater), Bubble axes. No collision.', nocol=True)
+    a.add(bm_extrude(rrect(PB_BR_W, PB_BR_H, 0.008, 2), -0.015, 0.0), 'PanelSlate', mat=SF)
+    _o = rrect(PB_BR_W + 0.004, PB_BR_H + 0.004, 0.009, 2)
+    _i = rrect(PB_BR_W - 0.006, PB_BR_H - 0.006, 0.006, 2)
+    a.add(bm_band(_o + _o[:1], _i + _i[:1], 0.0, 0.003), 'ChromeTrim', mat=SF)
+    # the post: from the grip arm's top (Bubble Z 0.16) up into the strip's back
+    a.add(bm_box(0.03, 0.04, 0.072, 0.005, 1), 'PanelSlate', (0.014, 0, 0.196 - PB_BR_C.z))   # behind the face, 4 wide
+    for sn, (u, v, rz) in PB_BR_SOCK.items():
+        a.socket(sn, mat=LF @ T(v, -u, 0.0) @ R(0, 0, rz))
+    # the lenses (pivot = the seat centre on the strip face, +Z out, +X up), the cockpit's three shapes at cap 3.0:
+    # lit Hazard Red glow (MI_Palette_Lamp) with Ink legends, off Ink (a dead bulb) with Regolith legends; the arrows
+    # are legends themselves: off Regolith, lit Hazard Red
+    rock = rrect(0.105, 0.046, 0.008, 2)
+    tri = rtri(0.052, 0.004, 3)
+    arrow = [(0.012, 0.0), (-0.012, 0.020), (-0.0055, 0.0), (-0.012, -0.020)]       # 4.0 W x 2.4 L, notched, points +X
+    for st in ('Off', 'On'):
+        on = st == 'On'
+        body, legend = ('HazardRed_Glow', 'Ink') if on else ('Ink', 'Regolith')
+        l = Asset('SM_Pillbox_RockLamp_' + st, f'Band repeater ROCK lens, {"lit: Hazard Red glow with an Ink legend (MI_Palette_Lamp), steady" if on else "off: Ink with a Regolith legend"}. Rounded rectangle 10.5 W x 4.6 H, 1.2 thick (0.9 sunk, 0.3 proud), ROCK cap 3.0. Pivot = SM_Pillbox_BandRepeater SOCKET_Lamp_Rock, +Z out, +X up. No collision.', nocol=True)
+        l.add(bm_extrude(rock, -0.009, 0.003, cham=0.003, back=False), body, mat=HB_F)
+        text(l, 'ROCK', 0.03, legend, HB_F, 0, 0, 0.0035, max_w=0.092, res=1)
+        l = Asset('SM_Pillbox_CollisionLamp_' + st, f'Band repeater COLLISION lens, {"lit: Hazard Red glow with an Ink ! (MI_Palette_Lamp), blinks 1 Hz" if on else "off: Ink with a Regolith !"}. Rounded triangle side 5.2 pointing up the face, 1.2 thick, ! cap 2.4, 2 mm proud. Pivot = SOCKET_Lamp_Collision, +Z out, +X up. No collision.', nocol=True)
+        l.add(bm_extrude(tri, -0.009, 0.003, cham=0.003, back=False), body)
+        for pp in EXCL_CM:
+            l.add(bm_extrude([(x * 0.0092, y * 0.0092 - 0.002) for x, y in pp], 0.0025, 0.005), legend, mat=HB_F)
+        l = Asset('SM_Pillbox_ThreatArrow_' + st, f'Band repeater arrow lens, {"lit: Hazard Red glow (MI_Palette_Lamp), steady" if on else "off: Regolith"}. A notched arrowhead 4.0 W x 2.4 L pointing local +X, 1.0 thick (0.7 sunk, 0.3 proud), chamfer 0.3. One pair for the four arrow sockets (Arrow_Left, Arrow_Right, Arrow_High, Arrow_Low; their +X points inward). No collision.', nocol=True)
+        l.add(bm_extrude(arrow, -0.007, 0.003, cham=0.003, back=False), 'HazardRed_Glow' if on else 'Regolith')
+    # Review 2 section 3: the pillbox fit puff's particle meshes (NS_PillboxFitPuff, fx_pillbox_puff_build.py)
+    f = Asset('SM_FX_Puff_Regolith', 'Dust puff: the SM_FX_Puff icosahedron r 0.10, flat-shaded (Regolith #BFC0C9, MI_Palette, lit, never emissive), about 40 grey under the Hull Cream ceiling. NS_PillboxFitPuff.' + FX_NOTE, nocol=True)
+    _ib = bmesh.new()
+    bmesh.ops.create_icosphere(_ib, subdivisions=1, radius=0.10)
+    f.add(_ib, 'Regolith', **FLAT)
+    f = Asset('SM_FX_Shard_Chrome', 'Clatter chip, chrome: SM_FX_Shard\'s shape (a thin triangle 4 cm a side, 0.5 cm thick, ChromeTrim, MI_Palette). NS_PillboxFitPuff Chips (3 cm: scale 0.75).' + FX_NOTE, nocol=True)
+    f.add(bm_prism(ngon(0.023, 3), -0.0025, 0.0025), 'ChromeTrim', **FLAT)
+
+
 def pillbox_meshes():
     global SECTION
     SECTION = 'Pillbox'
     _pb_collar()
     _pb_bubble()
+    _pb_band_repeater()
     _pb_barrel()
     _pb_small_parts()
     _pb_ladder()
@@ -367,6 +417,59 @@ def _pb_sight_disc_test(w=1280, h=720, fov=90.0, disc=20, step=2):
           f'under the aim point is hidden only in rows {runs} (the reticle lines, the ring band)')
 
 
+def _pb_repeater_check(w=1280, h=720, fov=90.0):
+    """Review 2: from GunnerEye at 0, -5 and +5 deg of look (90 deg, 1280 x 720), how much of each band repeater lens
+    is on screen and not hidden by the bubble's own parts (struts, grip box, grips, dial, lamps; the glass is clear),
+    its size in px, and the strip's top row (the column under the aim point stays clear down to it). Also the strip's
+    clearance inside the glass dome."""
+    from mathutils.bvhtree import BVHTree
+    me = ASSETS['SM_Pillbox_Bubble'].obj.data
+    me.calc_loop_triangles()
+    vs = [v.co.copy() for v in me.vertices]
+    tree = BVHTree.FromPolygons(vs, [t.vertices[:] for t in me.loop_triangles
+                                     if me.polygons[t.polygon_index].material_index != 1])
+    eye = PB_EYE
+    TR = dict(ASSETS['SM_Pillbox_Bubble'].sockets)['ThreatRepeater']
+    BR = dict(ASSETS['SM_Pillbox_BandRepeater'].sockets)
+    kind = {'Lamp_Rock': 'RockLamp', 'Lamp_Collision': 'CollisionLamp'}
+    fpx = (w / 2) / math.tan(math.radians(fov / 2))
+    strip = [TR @ v.co for v in ASSETS['SM_Pillbox_BandRepeater'].obj.data.vertices]
+    clear = min(math.sqrt(max(PB_DOME_R ** 2 - (v.z - PB_DOME_Z) ** 2, 0.0)) - math.hypot(v.x, v.y) for v in strip if v.z > PB_DOME_Z)
+    c = TR.translation
+    print(f'PILLBOX REPEATER strip: face centre {math.hypot(c.x, c.z - eye.z) * 100:.0f} cm from the eye, '
+          f'{math.degrees(math.atan2(eye.z - c.z, c.x - eye.x)):.1f} deg below level; {clear * 100:.1f} cm inside the dome glass at its tightest')
+    fails = 0
+    for pitch in (0.0, -5.0, 5.0):
+        p_ = math.radians(pitch)
+        f_ = Vector((math.cos(p_), 0, math.sin(p_))); u_ = Vector((-math.sin(p_), 0, math.cos(p_))); r_ = Vector((0, -1, 0))
+
+        def scr(q):
+            d = q - eye
+            z = d.dot(f_)
+            return (w / 2 + d.dot(r_) / z * fpx, h / 2 - d.dot(u_) / z * fpx)
+        top = min(scr(v)[1] for v in strip)
+        out = []
+        for sn in ('Arrow_Left', 'Lamp_Rock', 'Lamp_Collision', 'Arrow_High', 'Arrow_Low', 'Arrow_Right'):
+            lm = ASSETS[f'SM_Pillbox_{kind.get(sn, "ThreatArrow")}_Off'].obj.data
+            M = TR @ BR[sn]
+            pts = [M @ v.co for v in lm.vertices if v.co.z > 0.0025]
+            ok = 0
+            for q in pts:
+                x_, y_ = scr(q)
+                if not (0 <= x_ <= w and 0 <= y_ <= h):
+                    continue
+                d = q - eye
+                hit = tree.ray_cast(eye, d.normalized(), d.length - 0.002)
+                if hit[0] is None:
+                    ok += 1
+            ys = [scr(q)[1] for q in pts]
+            frac = ok / max(len(pts), 1)
+            fails += frac < 0.999
+            out.append(f'{sn} {frac * 100:.0f} % ({max(ys) - min(ys):.0f} px tall)')
+        print(f'PILLBOX REPEATER look {pitch:+.0f} deg: strip top at row {top:.0f} of {h}; ' + ', '.join(out))
+    print(f'PILLBOX REPEATER: {"all six lenses whole on screen and unhidden at 0, -5 and +5 deg" if not fails else f"{fails} lens views short"}')
+
+
 def pillbox_post_build():
     for nm, a in ASSETS.items():
         if a.section == 'Pillbox':
@@ -400,30 +503,7 @@ def pillbox_post_build():
           f'{(r_in - 0.53) * 100:.1f} cm clear of the hatch ring (r 53), {(abs(PB_PLACARD.y) - 0.20 - 0.20) * 100:.0f} cm '
           f'clear of the dome lights (crown, r 20) sideways; its top edge {(ceil_out - pl_top) * 100:.1f} cm under the ceiling '
           f'at the outboard corner')
-    # Review 1: no sight strut over a repeater legend, seen from GunnerEye (angles from the eye, Bubble frame)
-    eye_b = PB_EYE
-    bub = dict(ASSETS['SM_Pillbox_Bubble'].sockets)
-    bar = dict(ASSETS['SM_FlightDeck_ThreatBar'].sockets)
-    hw = {'Lamp_Rock': 0.040, 'Lamp_Collision': 0.030}
-    st_y, st_hw, st_z0 = 0.06 * math.sqrt(0.5), 0.0025, 0.25
-    strut_bottom = math.degrees(math.atan2(eye_b.z - st_z0, 0.40 - eye_b.x))
-    bad = 0
-    for sn in ('Arrow_Left', 'Lamp_Rock', 'Lamp_Collision', 'Arrow_High', 'Arrow_Low', 'Arrow_Right'):
-        c = (bub['ThreatRepeater'] @ bar[sn]).translation
-        h = hw.get(sn, 0.015)
-        a0 = math.degrees(math.atan2(c.y - h, c.x)); a1 = math.degrees(math.atan2(c.y + h, c.x))
-        dep = math.degrees(math.atan2(eye_b.z - c.z, c.x))
-        hits = []
-        for sy in (-1, 1):
-            s0 = math.degrees(math.atan2(sy * st_y - st_hw, 0.40)); s1 = math.degrees(math.atan2(sy * st_y + st_hw, 0.40))
-            if s1 > a0 and s0 < a1 and dep < strut_bottom:
-                hits.append('port' if sy > 0 else 'starboard')
-            gap = min(abs(s0 - a1), abs(a0 - s1))
-        bad += bool(hits)
-        print(f'PILLBOX REPEATER {sn}: {a0:+.1f}..{a1:+.1f} deg across, {dep:.1f} deg down; struts at +-'
-              f'{math.degrees(math.atan2(st_y, 0.40)):.1f} deg down to {strut_bottom:.1f} deg: '
-              + ('COVERED by the ' + ' and '.join(hits) + ' strut' if hits else 'clear'))
-    print(f'PILLBOX REPEATER: {"all legends clear of the struts" if not bad else f"{bad} legend(s) covered"}')
+    _pb_repeater_check()
     _pb_sight_disc_test()
     for p in (-5.0, 0.0):
         tip = Vector((0, 0, 0.12 + PB_BARREL_Z)) + Vector((math.cos(math.radians(p)), 0, math.sin(math.radians(p)))) * 1.0
@@ -446,9 +526,9 @@ def pillbox_previews():
     PB['safe'] = inst('SM_Pillbox_Lamp_Safe_Off', Matrix.Identity(4))
     PB['hot'] = inst('SM_Pillbox_Lamp_Hot_Off', Matrix.Identity(4))
     PB['ladder'] = inst('SM_Pillbox_RopeLadder_Down', TFm @ T(0, 0, -0.28))
-    # the P1 threat repeater: the cockpit threat bar and its lenses (ROCK and LEFT lit) on the bubble's ThreatRepeater
-    PB['tbar'] = inst('SM_FlightDeck_ThreatBar', Matrix.Identity(4))
-    PB['tlens'] = [(sn, inst(f'SM_FlightDeck_{kind}_' + ('On' if sn in ('Lamp_Rock', 'Arrow_Left') else 'Off'),
+    # the threat repeater (Review 2): the band strip and its lenses (ROCK and LEFT lit) on the bubble's ThreatRepeater
+    PB['tbar'] = inst('SM_Pillbox_BandRepeater', Matrix.Identity(4))
+    PB['tlens'] = [(sn, inst(f'SM_Pillbox_{kind}_' + ('On' if sn in ('Lamp_Rock', 'Arrow_Left') else 'Off'),
                              Matrix.Identity(4))) for sn, kind in TB_LENS]
     # the gunner stand-in: orange suit legs hanging into the cabin, Ink boots on the footrest (preview only)
     PB['legs'] = pv_mesh('pv_pb_legs', [(bm_box(0.42, 0.13, 0.14, 0.03, 1), 'ShuttleOrange', T(0.12, sy * 0.09, -0.27)) for sy in (-1, 1)]
@@ -490,7 +570,7 @@ def pb_pose(yaw, pitch, heat=0.3, hot=False, safe=False, bolts=None, rock=None):
     TB_ = BB @ sk('SM_Pillbox_Bubble', 'ThreatRepeater')
     PB['tbar'].matrix_world = TB_
     for sn, o in PB['tlens']:
-        o.matrix_world = TB_ @ sk('SM_FlightDeck_ThreatBar', sn)
+        o.matrix_world = TB_ @ sk('SM_Pillbox_BandRepeater', sn)
     mz = PB['barrels'][0].matrix_world @ sk('SM_Pillbox_Barrel', 'Muzzle')
     d = mz.to_3x3() @ Vector((1, 0, 0))
     for o, dist in zip(PB['bolts'], bolts or []):
@@ -563,24 +643,26 @@ def pillbox_renders():
          tuple((LX @ T(-0.2, 0, 0.75)).translation), 28)          # 6. parts: rolled ladder and cord, barrel, bolt, lamps
     BB = pb_pose(0, 0, heat=0.3, safe=True)
     eye = (BB @ sk('SM_Pillbox_Bubble', 'GunnerEye')).translation
-    tv(eye, (1, 0, -0.75), 70.0)                                  # 7. P1: the gunner looks down: grip box, SAFE, repeater
+    tv(eye, (1, 0, -0.75), 70.0)                                  # 7. the gunner looks down: grip box, SAFE, band repeater
     PB['ladder'].data = ASSETS['SM_Pillbox_RopeLadder_Rolled'].obj.data
     ts((12.6, -0.7, 1.55), (15.0, 0.0, 2.7), 18)                 # 8. P1: the cabin, nobody up: rolled ladder, cord, placard
     PB['ladder'].data = ASSETS['SM_Pillbox_RopeLadder_Down'].obj.data
     pb_pose(0, 0)
     contact_sheet(tiles, 3, '34_Pillbox.png', '34_Pillbox_Gray.png')
     tiles.clear()
-    # Review 1 checks at game resolution: the gunner's view forward (90 deg, 1280 x 720, the repeater lit) and the
-    # placard from the aisle 2.5 m aft of the hatch at standing eye height (HF 160)
+    # Review 1 / 2 checks at game resolution: the gunner's view at 0, -5 and +5 deg (90 deg, 1280 x 720; on the band
+    # repeater ROCK, COLLISION, LEFT and HIGH lit, RIGHT and LOW off) and the placard from the aisle 2.5 m aft of the
+    # hatch at standing eye height (HF 160)
     scene.render.resolution_x, scene.render.resolution_y = 1280, 720
+    kinds = dict(TB_LENS)
+    lit = {'Lamp_Rock', 'Lamp_Collision', 'Arrow_Left', 'Arrow_High'}
     for sn, o in PB['tlens']:
-        if sn == 'Lamp_Collision':
-            o.data = ASSETS['SM_FlightDeck_CollisionLamp_On'].obj.data
+        o.data = ASSETS[f'SM_Pillbox_{kinds[sn]}_' + ('On' if sn in lit else 'Off')].obj.data
     BB = pb_pose(0, 0, heat=0.3, safe=True)
     eye = (BB @ sk('SM_Pillbox_Bubble', 'GunnerEye')).translation
-    for fn_, fwd_ in (('34_Pillbox_GunnerSight_1280.png', (1, 0, 0)),
-                      ('34_Pillbox_GunnerSight_Down_1280.png', (math.cos(math.radians(5)), 0, -math.sin(math.radians(5))))):
-        tv(eye, fwd_, 90.0)                                       # renders to the next _pbNN tile name
+    for fn_, p_ in (('34_Pillbox_GunnerSight_1280.png', 0.0), ('34_Pillbox_GunnerSight_Down_1280.png', -5.0),
+                    ('34_Pillbox_GunnerSight_Up_1280.png', 5.0)):
+        tv(eye, (math.cos(math.radians(p_)), 0, math.sin(math.radians(p_))), 90.0)   # renders to the next _pbNN tile name
         os.replace(os.path.join(OUT, 'Renders', tiles[-1]), os.path.join(OUT, 'Renders', fn_))
     tiles.clear()
     pl = (PB['TF'] @ PB_PLACARD.to_4d()).to_3d()
@@ -589,8 +671,7 @@ def pillbox_renders():
     shot('34_Pillbox_Placard_Aisle_Close.png', W((15.0 - 2.5, 0.0, 1.60)), tuple(pl), 85)   # the same eye, zoomed   # the same eye, zoomed
     PB['ladder'].data = ASSETS['SM_Pillbox_RopeLadder_Down'].obj.data
     for sn, o in PB['tlens']:
-        if sn == 'Lamp_Collision':
-            o.data = ASSETS['SM_FlightDeck_CollisionLamp_Off'].obj.data
+        o.data = ASSETS[f'SM_Pillbox_{kinds[sn]}_' + ('On' if sn in ('Lamp_Rock', 'Arrow_Left') else 'Off')].obj.data
     scene.render.resolution_x, scene.render.resolution_y = 800, 450
     for o in hidden:
         o.hide_render = False
