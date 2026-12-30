@@ -9,18 +9,23 @@
 #                     (ring r 6 at 40 cm, 8.5 deg) or a rock in it; no sparks or puffs in the line of fire.
 #   NS_PillboxSpark   the hit spark (the gunner's predicted spark on OnPredictedSpark, and every hit that does not
 #                     bust): a camera-facing SM_FX_Spark flash 60 -> 24 cm over 0.1 s and 4 SM_FX_Spark_Orange bits
-#                     flying 3-6 m/s for 0.25 s. LOCAL space, so the component scale sizes it: spawn it at the hit
+#                     flying 3-6 m/s for 0.25 s (Review 3: colour 0.45, and with SPARK_ORANGE_MI their renderer uses
+#                     MI_Palette_Lamp_SparkOrange, EmissiveStrength 0.45, from make_spark_orange_mi.py, because
+#                     M_Toon_Master ignores particle colour; F3 sparks keep MI_Palette_Lamp). LOCAL space, so the component scale sizes it: spawn it at the hit
 #                     point with scale FMath::Clamp(DistanceM / 60, 1, 8) so a hit at 450 m still shows (4.5 m flash,
 #                     about 0.6 deg). 5 particles.
 #   NS_PillboxJunkPop galley junk busting in foil confetti: 14 foil shards (70 % SM_FX_Shard_Regolith, 30 %
 #                     SM_FX_Shard_Chrome, 6 cm) flying out 2.5-5 m/s with drag 1.5 and a tumble, 0.9-1.3 s, shrinking
 #                     away over the last 0.3 s, plus one SM_FX_Spark flash. LOCAL space, spawned at the junk with the
 #                     field's DrawScale like NS_RockShatter. 15 particles.
-#   NS_PillboxSteam   overheat steam into the cabin: 3 puffs of 4 (at 0, 0.2, 0.4 s) of white SM_FX_Puff_Foam (80 %) and
-#                     SM_FX_Puff_Light (20 %) leaving the vent along +X (down into the cabin) at 1.6-2.4 m/s with a
-#                     40 cm/s spread, drag 2.5, a 30 cm/s^2 rise (local -X is world up), growing 6 -> 32 cm, shrinking
-#                     over the last 0.3 s, life 1.0-1.4 s. LOCAL space: SpawnSystemAttached to the collar's SOCKET
-#                     SteamVent, with SFX_PillboxHiss. 12 particles.
+#   NS_PillboxSteam   overheat steam into the cabin, a plume not lumps (Pillbox_Brief Review 3 section 5): 4 bursts of 4
+#                     (0, 0.15, 0.30, 0.45 s) of SM_FX_Puff_Foam (Starlight, 60 %) and SM_FX_Puff_Light (Station
+#                     Panel, 40 %) leaving the vent along +X (down into the cabin) at 1.6-2.4 m/s with a 40 cm/s
+#                     spread, drag 2.5, a 30 cm/s^2 rise (local -X is world up), blooming 6 -> 40 cm in the first
+#                     0.3 s, holding, shrinking over the last 0.3 s, spinning 180-360 deg/s, life 0.8-1.0 s; plus 4
+#                     whoosh streaks in the first burst (2 SM_FX_Streak, 2 SM_FX_Streak_Ink, 25-40 cm along the jet,
+#                     0.3 s), the two-tone jet mark no rock carries. LOCAL space: SpawnSystemAttached to the collar's
+#                     SOCKET SteamVent, with SFX_PillboxHiss. 20 particles.
 #
 # Rock busts and splits reuse NS_RockShatter (AAsteroidFieldActor::PlayShatter): User.Chunks 12 for a bust, 4 for a chip
 # (the existing BounceChunks), and 6 is a fair choice for a medium splitting into two smalls (the two new rocks carry
@@ -53,6 +58,10 @@ PS, PU, EU = 'ParticleSpawnScript', 'ParticleUpdateScript', 'EmitterUpdateScript
 NA = 'Particles.NormalizedAge'
 SYS = {'refPath': ''}
 RQUAT = 'normalize(float4(rand(2.0) - 1.0, rand(2.0) - 1.0, rand(2.0) - 1.0, rand(2.0) - 1.0))'
+# Review 3 section 4: True once make_spark_orange_mi.py has made MI_Palette_Lamp_SparkOrange (else the Bits keep
+# MI_Palette_Lamp and only the unused particle colour is set)
+SPARK_ORANGE_MI = True
+MAT = '/Game/Art/FirstPlayable/Materials/'
 RDIR = 'normalize(float3(rand(2.0) - 1.0, rand(2.0) - 1.0, rand(2.0) - 1.0) + 0.001)'
 
 
@@ -107,8 +116,12 @@ def module(em, script, path):
     return T('AddModule', {'moduleLocationRef': ref(em, script), 'moduleAsset': {'refPath': path + '.' + n}})['moduleName']
 
 
-def emitter(name, meshes, bursts, life, loop_s, bounds, facing='Default'):
-    """A CPU, local-space, one-shot mesh emitter. bursts = [(count, time s)]; life = an HLSL lifetime expression."""
+def emitter(name, meshes, bursts, life, loop_s, bounds, facing='Default', override_mat=None):
+    """A CPU, local-space, one-shot mesh emitter. bursts = [(count, time s)]; life = an HLSL lifetime expression.
+    override_mat: a material instance name for the renderer's Override Materials (element 0 = the meshes' slot 0).
+    The JSON names follow FNiagaraMeshMaterialOverride (ExplicitMat) in the toolsets' camelCase, as 'mesh' does for
+    FNiagaraMeshRendererMeshProperties; not tried yet. If SetRendererData rejects it, set it by hand: the emitter's Mesh
+    Renderer > Override Materials (ticked) > element 0 = the instance."""
     T('AddEmitter', {'system': SYS, 'templateEmitter': {'refPath': '/Niagara/DefaultAssets/Templates/Emitters/Minimal.Minimal'},
                      'emitterName': name})
     T('RemoveRenderer', {'rendererToRemove': ref(name, ri=0)})
@@ -116,6 +129,9 @@ def emitter(name, meshes, bursts, life, loop_s, bounds, facing='Default'):
                           'rendererClass': {'refPath': '/Script/Niagara.NiagaraMeshRendererProperties'}})
     rd = {'Meshes': [{'mesh': mesh(m)} for m in meshes], 'FacingMode': facing, 'bOverrideMaterials': False,
           'bCastShadows': False}
+    if override_mat:
+        rd['bOverrideMaterials'] = True
+        rd['OverrideMaterials'] = [{'explicitMat': MAT + override_mat + '.' + override_mat}]
     T('SetRendererData', {'renderer': ref(name, ri=r['rendererIndex']), 'rendererData': {'propertyValues': json.dumps(rd)}})
     b = bounds
     cap = sum(c for c, _t in bursts)
@@ -149,6 +165,7 @@ def setp(em, script, entries):
              {'struct': {'refPath': INT}, 'value': {'value': 0}} if t == INT else \
              {'struct': {'refPath': POS}, 'value': {'x': 0, 'y': 0, 'z': 0}} if t == POS else \
              {'struct': {'refPath': V3}, 'value': {'x': 0, 'y': 0, 'z': 0}} if t == V3 else \
+             {'struct': {'refPath': t}, 'value': {'r': 1, 'g': 1, 'b': 1, 'a': 1}} if t.endswith('LinearColor') else \
              {'struct': {'refPath': QUAT}, 'value': {'x': 0, 'y': 0, 'z': 0, 'w': 1}}
         params.append({'variable': {'name': n, 'type': {'classStructOrEnum': {'refPath': t}}}, 'defaultValue': dv})
     mn = T('AddSetParametersModule', {'moduleLocationRef': ref(em, script), 'parameters': params})['moduleName']
@@ -208,9 +225,11 @@ def build_spark():
     em = 'Flash'    # SM_FX_Spark is 3 cm across: 60 cm -> 24 cm, facing the camera
     emitter(em, ['SM_FX_Spark'], [(1, 0.0)], '0.1', 0.4, bb, facing='CameraPosition')
     setp(em, PU, [('Particles.Scale', V3, '(lerp(20.0, 8.0, %s)).xxx' % NA)])
-    em = 'Bits'     # 4 orange bits, 9 cm, flying out 3-6 m/s
-    emitter(em, ['SM_FX_Spark_Orange'], [(4, 0.0)], 'lerp(0.2, 0.3, rand(1.0))', 0.4, bb, facing='CameraPosition')
-    setp(em, PS, [('Particles.Velocity', V3, RDIR + ' * lerp(300.0, 600.0, rand(1.0))')])
+    em = 'Bits'     # 4 orange bits, 9 cm, flying out 3-6 m/s; at full glow they tonemap to Hi-Vis Yellow (Review 3)
+    emitter(em, ['SM_FX_Spark_Orange'], [(4, 0.0)], 'lerp(0.2, 0.3, rand(1.0))', 0.4, bb, facing='CameraPosition',
+            override_mat='MI_Palette_Lamp_SparkOrange' if SPARK_ORANGE_MI else None)
+    setp(em, PS, [('Particles.Velocity', V3, RDIR + ' * lerp(300.0, 600.0, rand(1.0))'),
+                  ('Particles.Color', '/Script/CoreUObject.LinearColor', 'float4(0.45, 0.45, 0.45, 1.0)')])
     solve(em)
     setp(em, PU, [('Particles.Scale', V3, '(3.0 * (1.0 - %s)).xxx' % NA)])
 
@@ -233,20 +252,35 @@ def build_junkpop():
 
 def build_steam():
     new_system('NS_PillboxSteam')
+    bb = (-150, -180, -180, 280, 180, 180)
     em = 'Puffs'    # +X = down into the cabin (SOCKET SteamVent); local -X = world up
-    emitter(em, ['SM_FX_Puff_Foam', 'SM_FX_Puff_Light'], [(4, 0.0), (4, 0.2), (4, 0.4)], 'lerp(1.0, 1.4, rand(1.0))', 2.0,
-            (-150, -180, -180, 280, 180, 180))
-    setp(em, PS, [('Particles.MeshIndex', INT, 'rand(1.0) < 0.2 ? 1 : 0'),
+    emitter(em, ['SM_FX_Puff_Foam', 'SM_FX_Puff_Light'], [(4, 0.0), (4, 0.15), (4, 0.30), (4, 0.45)],
+            'lerp(0.8, 1.0, rand(1.0))', 1.7, bb)
+    setp(em, PS, [('Particles.MeshIndex', INT, 'rand(1.0) < 0.4 ? 1 : 0'),
                   ('Particles.SteamA', FLOAT, '6.28318531 * rand(1.0)')])
     setp(em, PS, [('Particles.Velocity', V3, 'float3(lerp(160.0, 240.0, rand(1.0)), cos(Particles.SteamA) * 40.0, '
                                              'sin(Particles.SteamA) * 40.0)')])
-    spin(em, 40.0, 120.0)
+    spin(em, 180.0, 360.0)
     drag(em, 2.5)
     setp(em, PU, [('Particles.Velocity', V3, 'Particles.Velocity + float3(-30.0 * Engine.DeltaTime, 0.0, 0.0)')])
     solve(em)
-    # SM_FX_Puff_Foam is 20 cm across: 6 cm -> 32 cm by 60 % of the life, then shrinking over the last 0.3
-    setp(em, PU, [('Particles.Scale', V3, shrink_tail('lerp(0.3, 1.6, saturate(%s / 0.6))' % NA, 0.3))])
-
+    # SM_FX_Puff_Foam is 20 cm across: 6 -> 40 cm over the first 0.3 s of age (steam blooms, rocks never grow), hold,
+    # then 0 over the last 0.3 s of the life
+    setp(em, PU, [('Particles.Scale', V3,
+                   '(lerp(0.3, 2.0, saturate(Particles.Age / 0.3)) * saturate((Particles.Lifetime - Particles.Age) / 0.3)).xxx')])
+    em = 'Jet'      # 4 whoosh streaks with the first burst, pointed along the jet (+X): 2 Starlight, 2 Ink
+    emitter(em, ['SM_FX_Streak', 'SM_FX_Streak_Ink'], [(4, 0.0)], '0.3', 0.5, bb)
+    setp(em, PS, [('Particles.MeshIndex', INT, '(int)(frac((float)Particles.UniqueID * 0.5) * 2.0 + 0.5)'),
+                  ('Particles.SteamA', FLOAT, '6.28318531 * rand(1.0)'),
+                  ('Particles.StreakS', FLOAT, 'lerp(1.0, 1.6, rand(1.0))')])     # SM_FX_Streak is 25 cm: 25-40 cm
+    setp(em, PS, [('Particles.Position', POS, 'Particles.Position + float3(15.0, cos(Particles.SteamA) * 6.0, '
+                                             'sin(Particles.SteamA) * 6.0)'),
+                  ('Particles.Velocity', V3, 'float3(lerp(300.0, 400.0, rand(1.0)), cos(Particles.SteamA) * 30.0, '
+                                             'sin(Particles.SteamA) * 30.0)')])
+    drag(em, 3.0)
+    solve(em)
+    # the blade points at +X; the mesh orientation stays identity (the jet is +X in the socket frame), a stretch and fade
+    setp(em, PU, [('Particles.Scale', V3, '(Particles.StreakS * (1.0 - %s)).xxx' % NA)])
 
 BUILDERS = {'NS_PillboxMuzzle': build_muzzle, 'NS_PillboxSpark': build_spark, 'NS_PillboxJunkPop': build_junkpop,
             'NS_PillboxSteam': build_steam}

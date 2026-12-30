@@ -337,3 +337,108 @@ largest and reads against the ceiling in the grey copy.
 - the puff mid-burst from the aisle.
 
 **Producer call, 30 Dec 2026:** the band repeater keeps all six cockpit signals. HIGH and LOW arrows go on the strip too (stacked pair at the right-hand end, inside the right arrow); the P1 spec makes them a Must. Widen the strip to at most 50 cm if they need it.
+
+## Review 3 (shots only: the new star sky and the gun effects): `Saved/Shots/StarSky/`, `Saved/Shots/P2/gunfx_sheet.png` (art-director, 30 Dec 2026)
+
+Measured with Pillow on the shots: stars are blobs over the local background + 40 grey, 30 px or smaller, counted per
+100 x 100 px. The foil junk pop (gunfx panel 4) is not in the game and is not reviewed.
+
+### 1. Star density and brightness
+
+| View | Window | Stars per 100 x 100 | Median peak | Over 150 / over 200 | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| Gunner, fore, rock far (`dome_rock_far_client`) | 649 | 2.0 | 57 | 0 / 0 | **Fine** |
+| Gunner, aft, up 30 (`dome_y180_p30_client`, the denser band) | 649 | 7.0 | 93 | 14 of 148 (1 in 10) / 0 | **Fine** |
+| Cockpit (`cockpit_server`) | 969 | 11.7 (the faint dust shows at this size, as designed) | 68 | 0 / 0 | **Fine** |
+| Cabin portholes (`cabinwin_*`) | 649 | a few points per window | - | - | **Fine** |
+| Spacewalk, open space (`eva_p20_y90_client1`) | 649 | 22.9 | 197 | 159 of 275 / 106 | **Must fix** |
+| Free camera at the poles and horizon (`pole_*`, `horiz_*`) | 969 | 60-77 in the band, 17-24 off it | 189-218 | nearly all / most | Not a game view; see below |
+
+- **The gunner's sky is right.** It meets Review 2's targets exactly: under 15 per 100 x 100, about 1 in 10 brighter,
+  nothing over 200. The denser band aft reads as a soft Milky Way behind the rocks without crowding them. Stars are
+  Starlight points on Deep Space; it looks like a 1960s planetarium ceiling, which is the look. The pole cap shows no
+  pinch.
+- **The spacewalk sky fails** (must fix before merge). The suit view has no fixed exposure, so on a dark frame auto
+  exposure lifts the faint dust layer into counted stars, median 197 grey and blobs of about 10 px. The band turns into
+  a white sheet, and stars read brighter than a rock's lit face. This breaks the Review 2 rule: nothing under 6 px may
+  read brighter than a rock.
+  - **Change:** when the suit is outside, the EVA camera gets the gunner's space override: Min EV100 = Max EV100 = G
+    (the gunner's value), Bloom 0.15. If the hold must keep auto exposure, set the outside floor instead: Min EV100 =
+    G - 0.5 while the suit is beyond the hold door.
+  - **Owners:** gameplay-coder (camera post-process settings); editor-operator (reshoot `eva_p20_y90`).
+  - **Pass:** the same numbers as the gunner row (15 or fewer per 100 x 100 at 649, 1 in 10 over 150, none over 200).
+- **The pole and horizon shots** use a 969 px server free camera, and that camera also has no fixed exposure. No player
+  sees through it, so it is not a defect. It does show what any unpinned camera does to this sky. **Rule:** every
+  camera that looks at space pins its exposure, as above. Retake future sky checks from the gunner, cockpit or suit
+  camera.
+
+### 2. The violet band late in the climb (`climb_c25`): too strong (must fix; pipeline-artist, then editor-operator)
+
+The hue is right: Nebula Violet `#4B2E83` is a palette colour for gradients, and EarthLaunch Review M2 asked for "a
+thin violet and pink band". On screen, though, the band reads **(45, 5, 108)**, not (75, 46, 131). The tonemapper
+crushes its green to 5 and roughly doubles its saturation, so it shows as an electric purple that is not in the
+palette. It also fills from about 55 % down the frame to the pink rim, so it is not thin. The Sunset Haze rim below it
+reads (185-190, 136-140, 127-128): fine.
+
+- **Change** (`build_earthsky.py`, `SKY_KEYS`, row `Space`): band `4B2E83` becomes **`6A5A9C`** as a starting value.
+  This lifts green so the tonemapped band lands on Nebula Violet. Set `band_h` from 0.08 to **0.05**. Then regenerate
+  `EarthSky_Keys.csv`, which MID_Sky reads. Step the hex by 8 per channel until the band passes.
+- **Pass** at c25: a band pixel within 20 per channel of (75, 46, 131), green at least 35, and the violet in no more
+  than the lowest 20 % of the frame above the pink rim.
+- **Owners:** pipeline-artist (key and CSV); editor-operator (reshoot the climb sheet).
+
+### 3. The muzzle flash: fine
+
+`SM_Pillbox_Bolt` is "Starlight glow rings, a lead ring and travel". The three rings and the stem are that mesh, so
+this is what the brief meant. The rings measure 246-250, Starlight glow, never orange, red or blue. At 0.05 s, scale
+0.4 to 0.6, they read as a ring flash and not as an object. No change.
+
+### 4. The impact spark
+
+- **The grey outline is intended: fine.** It is the ArtStyle F3 rule: a glowing spark carries an Ink backing, the
+  same starburst at 1.4x, like a cartoon outline. It measures 59-102 rather than Ink's 27 because the backing is lit
+  and catches the glow's bloom. On Deep Space it reads as a sticker edge, and on Hull Cream it will read dark. No
+  change.
+- **The orange bits drift to Hi-Vis Yellow** (nice to have now; must if the reshoot repeats it). They measure (255,
+  214, 115), hue 42 deg: Hi-Vis Yellow's hue (43), not Shuttle Orange's (about 22). ArtStyle says sparks are never
+  Hi-Vis Yellow. This shot is a test stage, not the gunner's fixed exposure, so first re-measure in the gunner view.
+  - **Change if it holds:** in `NS_PillboxSpark` only, scale the 4 `SM_FX_Spark_Orange` bits' colour to **0.45**. If
+    `MI_Palette_Lamp` ignores particle colour, use a new `MI_Palette_Lamp_SparkOrange` with Glow 0.45, used only here,
+    so F3 sparks stay as they are.
+  - **Pass:** hue 15-28 deg, G 170 or under, R highest.
+  - **Owners:** pipeline-artist (`fx_pillbox_gun_build.py`); editor-operator (build and shot).
+
+### 5. The overheat steam: reads as rocks (must fix; pipeline-artist, `fx_pillbox_gun_build.py` `NS_PillboxSteam`, then editor-operator)
+
+In the sheet it is four or five cream lumps of 144-210 grey, with lit and shaded facets. That is the same shape
+language and value as a sunlit Regolith rock, so beside asteroids it reads as more rocks. In the game it should vent
+**into the cabin** (`SteamVent` +X, Pillbox Plan section 6), so its real test is against Hull Cream. There, 80 %
+Starlight is the hiss-line trap: white vanishes on cream.
+
+| Value | Now | Change to |
+| --- | --- | --- |
+| Mix | 80 % `SM_FX_Puff_Foam` (Starlight), 20 % `SM_FX_Puff_Light` (Station Panel) | **60 / 40**, the ArtStyle steam rule (Starlight and Station Panel), so it has value contrast on cream |
+| Count and timing | 3 bursts of 4 (0, 0.2, 0.4 s) | **4 bursts of 4** (0, 0.15, 0.30, 0.45 s): more, smaller, overlapping, so it reads as one plume |
+| Size | 6 to 32 cm over life | **6 to 40 cm in the first 0.3 s**, then hold, shrinking over the last 0.3 s: steam blooms, rocks never grow |
+| Spin | none listed | **180-360 deg/s**: rocks tumble slowly |
+| Life | 1.0-1.4 s | **0.8-1.0 s** |
+| Jet marks | none | **4 whoosh streaks** in the first burst (2 `SM_FX_Streak`, 2 `SM_FX_Streak_Ink`), 25-40 cm along the jet, life 0.3 s: the two-tone "jet of gas" mark that no rock carries |
+| Cap | 12 | **20** |
+
+- **Check the direction in game:** the plume must come out of the collar into the cabin, not outside. If it plays
+  outside, editor-operator fixes the socket use, and pipeline-artist fixes the socket if the mesh is wrong.
+- **Pass:** a still from the gunner's seat and one from the aisle at 3 m, both in grey. The plume reads against the
+  Hull Cream walls, and nobody asked "what is that?" calls it rocks.
+
+### Must fix before merge (Review 3)
+
+1. **Pin the spacewalk camera's exposure** (section 1). gameplay-coder; editor-operator reshoots.
+2. **Tame the violet band:** `Space` key band `6A5A9C`, `band_h` 0.05, measured to Nebula Violet (section 2).
+   pipeline-artist; editor-operator reshoots.
+3. **Steam as a plume, not lumps:** 60 / 40 mix, 16 puffs, bloom, spin, 4 two-tone streaks, into the cabin
+   (section 5). pipeline-artist; editor-operator builds and reshoots.
+
+**Nice to have:** the orange spark bits to hue 15-28 deg (section 4), after a gunner-view re-measure.
+
+**Fine:** the gunner's, cockpit and porthole star sky, including the denser band aft; the muzzle flash; the spark's
+Ink outline.
