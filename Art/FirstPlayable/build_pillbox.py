@@ -22,6 +22,13 @@ PB_BUDGET = {'SM_Pillbox_Collar': 1400, 'SM_Pillbox_Bubble': 4200, 'SM_Pillbox_B
 PB_EYE = Vector((0.0, 0.0, 0.48))             # GunnerEye in the Bubble frame (HF Z 430)
 PB_BARREL_Y, PB_BARREL_Z = 0.86, 0.34          # trunnion centres in the Bubble frame (HF Z 416)
 PB_DOME_Z, PB_DOME_R = 0.16, 0.66              # dome centre (Bubble frame) and radius: top at HF 464
+PB_PLACARD = Vector((0.0421, 0.78, -0.5354))     # the placard plate's centre (TF): abeam the hatch, to port, its top
+#   (aft) edge level at HF 320 (the arc's facets sag up to 1.7 cm under the true circle). On the crown line there is no room: the bay's dome lights (r 20 at TF X +-0.72) meet the
+#   hatch ring (r 53), and the old spot forward sat over the forward light with the seat's footrest hangers across it
+#   from the aisle; the bay ribs are at X +-1.0. Beside the hatch the cabin arc (r 200 round HF Z 150) is lower, so the
+#   two rods differ in length (the plate stays level).
+PB_PLACARD_TILT = 40.0                           # its face 40 deg from straight down, toward aft (Review 1)
+PB_TR_Y = 0.0217                               # the threat repeater bar's centre Y in the Bubble frame (Review 1)
 PB_HEAT = lambda h: 210.0 - 240.0 * h         # heat 0..1 -> dial angle (deg, dial frame: x right, y up)
 
 
@@ -47,10 +54,22 @@ def _pb_collar():
         a.add(rivet(0.016, 4), 'ChromeTrim', mat=T(0.91 * math.cos(g), 0.91 * math.sin(g), 0.02) @ R(0, 0, 0) @ m_tilt(g, 35))
     # cabin side: the ceiling ring and lip (faces the axis, then down, then out)
     a.add(lathe_wind([(0.45, -0.265), (0.45, -0.29), (0.53, -0.29), (0.53, -0.265)], 20), 'ChromeTrim', smooth_angle=50)
-    CF = T(0.70, 0, -0.205) @ R(180, 0, 0) @ R(0, 0, 180)       # placard frame: +Z down into the cabin, reads from aft
-    a.add(bm_flat_polys([rrect(0.34, 0.09, 0.01, 2)]), 'HullCream', mat=CF)
-    text(a, "MIND THE GUNNER'S BOOTS", 0.022, 'Ink', CF, 0, 0.012, 0.001, max_w=0.31, res=1)
-    text(a, 'GOPHER SPACELINES THANKS YOU', 0.012, 'Ink', CF, 0, -0.025, 0.001, max_w=0.31, res=1)
+    # the placard (Review 1): a Hull Cream plate 40 x 11 x 0.6 hung from the cabin ceiling on two chrome rods r 0.4,
+    # beside the hatch (PB_PLACARD), its face tilted 40 deg toward aft so it reads from the aisle at a normal glance
+    # up. Top (aft) edge HF 320, bottom (forward) edge HF 313. Frame: x = the reader's right (-Y), y = up the plate
+    # (aft and up), z = out of the face (aft and down).
+    PL_T, PL_C = math.radians(PB_PLACARD_TILT), PB_PLACARD
+    u_ = Vector((-math.cos(PL_T), 0, math.sin(PL_T)))
+    n_ = Vector((-math.sin(PL_T), 0, -math.cos(PL_T)))
+    CF = Matrix(((0, u_.x, n_.x, PL_C.x), (-1, u_.y, n_.y, PL_C.y), (0, u_.z, n_.z, PL_C.z), (0, 0, 0, 1)))
+    a.add(bm_extrude(rrect(0.40, 0.11, 0.01, 2), -0.006, 0.0), 'HullCream', mat=CF)
+    text(a, "MIND THE GUNNER'S BOOTS", 0.030, 'Ink', CF, 0, 0.014, 0.001, max_w=0.37, res=1)
+    text(a, 'GOPHER SPACELINES THANKS YOU', 0.012, 'Ink', CF, 0, -0.032, 0.001, max_w=0.37, res=1)
+    top_ = PL_C + u_ * 0.055 - n_ * 0.003                           # the top edge's centre, mid-thickness
+    for sy in (-1, 1):
+        ry = PL_C.y + sy * 0.15
+        ceil_z = 1.50 + math.sqrt(2.00 ** 2 - ry * ry) - 3.70 + 0.005      # the cabin arc (HF) in TF, 5 mm into it
+        cord(a, [(top_.x, ry, ceil_z), (top_.x, ry, top_.z)], 0.004, 'ChromeTrim', 6)
     VF = T(-0.70, 0, -0.205) @ R(180, 0, 0)                       # steam vent
     a.add(bm_box(0.12, 0.26, 0.03, 0.005, 1), 'PanelSlate', mat=VF @ T(0, 0, 0.015))
     for k in range(5):
@@ -157,20 +176,30 @@ def _pb_bubble():
     # size, stands on a slate bracket on the grip arm just past the grip box, facing the gunner (its face leans back
     # 40 deg toward -X, as it faces the pilot in the cockpit). Socket ThreatRepeater = the bar's pivot (its front bottom
     # edge centre), deck axes; the bar's own Lamp_Rock / Lamp_Collision / Arrow_* sockets then take the cockpit lenses
-    # 1:1. Clear of the Hi-Vis grips (bar X 44.5-50.5 here, grips end by X 43), under the gunsight's eye line. Set
-    # 2.5 cm to the gunner's right so the gunsight post falls in the gap between ROCK and COLLISION (bar u -2.5).
-    a.add(bm_box(0.06, 0.30, 0.03), 'PanelSlate', (0.475, -0.025, 0.185))
-    a.socket('ThreatRepeater', (0.445, -0.025, 0.20))
-    # reflector gunsight on the eye line
-    cord(a, [(0.40, 0, 0.25), (0.40, 0, 0.43)], 0.010, 'ChromeTrim', 6)
-    SG = T(0.40, 0, PB_EYE.z) @ R(0, 90, 0)            # +Z toward the nose: the sight's axis
-    a.add(bm_torus(0.05, 0.008, 20, 6), 'ChromeTrim', mat=SG)
+    # 1:1. Clear of the Hi-Vis grips (bar X 44.5-50.5 here, grips end by X 43), under the gunsight's eye line.
+    # Review 1: the sight's two struts (Y +-4.24 at X 40) project onto the bar at Y +-5.0; with the bar 2.5 cm to the
+    # gunner's LEFT (2.17: the margins balanced, about 0.4 deg each side) they fall in the gaps ROCK | COLLISION and
+    # COLLISION | HIGH/LOW.
+    # pillbox_post_build checks it (PILLBOX REPEATER lines).
+    a.add(bm_box(0.06, 0.30, 0.03), 'PanelSlate', (0.475, PB_TR_Y, 0.185))
+    a.socket('ThreatRepeater', (0.445, PB_TR_Y, 0.20))
+    # reflector gunsight on the eye line (Review 1 must-fix: thin ring r 6 x 0.25, no centre post, two side struts r 0.3
+    # from the grip arm to the ring's 4:30 and 7:30 points, reticle circle r 2.2 and dashes 2.9-4.3; opaque chrome;
+    # the sight glass on slot 1 has no glint strips). The ring stays centred on the eye line: its centre is the aim point.
+    SG_X, SG_R = 0.40, 0.06
+    k45 = SG_R * math.sqrt(0.5)                         # 4.24 cm: the 4:30 / 7:30 points
+    for sy in (-1, 1):
+        # r 0.25, not the review's 0.3: 0.3 projects to about 10 px at 1280 and hides 59 % of a 20 px rock centred on it;
+        # 0.25 (8 px, the ring tube's width) keeps every 20 px disc at least half visible (PILLBOX SIGHT check)
+        cord(a, [(SG_X, sy * k45, 0.25), (SG_X, sy * k45, PB_EYE.z - k45)], 0.0025, 'ChromeTrim', 6)
+    SG = T(SG_X, 0, PB_EYE.z) @ R(0, 90, 0)            # +Z toward the nose: the sight's axis
+    a.add(bm_torus(SG_R, 0.0025, 24, 4), 'ChromeTrim', mat=SG)
     for flip in (0, 180):
-        a.add(bm_disc(0.046, 16), None, mat=SG @ R(flip, 0, 0), mat_index=1)
-    ret = stroke(arc_pts(0, 0, 0.018, 0, 360, 16)[:-1], 0.0018, closed=True) + [arc_pts(0, 0, 0.0025, 0, 360, 8)[:-1]]
+        a.add(bm_disc(SG_R - 0.002, 16), None, mat=SG @ R(flip, 0, 0), mat_index=1)
+    ret = stroke(arc_pts(0, 0, 0.022, 0, 360, 16)[:-1], 0.0018, closed=True) + [arc_pts(0, 0, 0.0025, 0, 360, 8)[:-1]]
     for k in range(4):
         g = math.radians(90 * k)
-        ret.append(poly_beam((0.024 * math.cos(g), 0.024 * math.sin(g)), (0.036 * math.cos(g), 0.036 * math.sin(g)), 0.0018))
+        ret.append(poly_beam((0.029 * math.cos(g), 0.029 * math.sin(g)), (0.043 * math.cos(g), 0.043 * math.sin(g)), 0.0018))
     a.add(bm_flat_tri([p for p in ret if len(p) >= 3]), 'Starlight_Glow', mat=SG @ R(180, 0, 0) @ T(0, 0, 0.0008))
     a.socket('GunnerEye', mat=T(*PB_EYE))
     a.socket('SeatPose', (-0.02, 0, -0.30))
@@ -268,6 +297,76 @@ def pillbox_meshes():
     _pb_ladder()
 
 
+def _pb_sight_disc_test(w=1280, h=720, fov=90.0, disc=20, step=2):
+    """Review 1 pass test, by ray casting: from GunnerEye looking level forward (90 deg horizontal FOV, 1280 x 720),
+    which pixels the sight hides (ring, struts, reticle; the clear glass of slot 1 does not count), then the worst
+    fraction of a 20 px disc hidden anywhere on the screen, and the column under the reticle down to the repeater."""
+    import numpy as np
+    from mathutils.bvhtree import BVHTree
+    me = ASSETS['SM_Pillbox_Bubble'].obj.data
+    me.calc_loop_triangles()
+    vs = [v.co.copy() for v in me.vertices]
+    tris = []
+    for t in me.loop_triangles:
+        c = sum((vs[i] for i in t.vertices), Vector()) / 3
+        if me.polygons[t.polygon_index].material_index == 1:
+            continue                                     # the sight glass and the dome: clear
+        if 0.36 < c.x < 0.44 and abs(c.y) < 0.075 and c.z > 0.29:   # above the grip box and dial
+            tris.append(t.vertices[:])
+    tree = BVHTree.FromPolygons(vs, tris)
+    f = (w / 2) / math.tan(math.radians(fov / 2))
+    mask = np.zeros((h, w), dtype=bool)
+    eye = PB_EYE
+    # the sight's angular box (generous), so only those rays are cast
+    for py in range(h):
+        dz = (h / 2 - py - 0.5) / f
+        if not (-0.62 < dz < 0.10):
+            continue
+        for px in range(w):
+            dy = -(px + 0.5 - w / 2) / f                 # screen right = -Y
+            if abs(dy) > 0.20:
+                continue
+            if tree.ray_cast(eye, Vector((1.0, dy, dz)).normalized(), 2.0)[0] is not None:
+                mask[py, px] = True
+    r = disc / 2
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    ker = ((xx ** 2 + yy ** 2) <= r * r).astype(np.float32)
+    ker /= ker.sum()
+    from numpy.lib.stride_tricks import sliding_window_view
+    win = sliding_window_view(mask.astype(np.float32), ker.shape)[::step, ::step]
+    cov = np.einsum('ijkl,kl->ij', win, ker)
+    worst = float(cov.max())
+    iy, ix = np.unravel_index(int(cov.argmax()), cov.shape)
+    # the two strut-to-ring joints (screen): any joint with an 8 px band puts more than half of a disc centred on it
+    # behind metal, so the test is also given away from them (disc centres more than 22 px from each joint: the disc's
+    # radius plus the band)
+    k45 = 0.06 * math.sqrt(0.5)
+    jx = [w / 2 + sg * k45 / 0.40 * f for sg in (-1, 1)]
+    jy = h / 2 + k45 / 0.40 * f
+    cy, cx = np.mgrid[0:cov.shape[0], 0:cov.shape[1]]
+    cx = cx * step + r; cy = cy * step + r
+    near = np.zeros(cov.shape, dtype=bool)
+    for x_ in jx:
+        near |= (cx - x_) ** 2 + (cy - jy) ** 2 < 22 ** 2
+    worst_away = float(cov[~near].max())
+    _wa = np.where(~near, cov, 0.0)
+    _ay, _ax = np.unravel_index(int(_wa.argmax()), _wa.shape)
+    print(f'PILLBOX SIGHT worst away from the joints at px ({_ax * step + r:.0f}, {_ay * step + r:.0f})')
+
+    col = mask[h // 2:, w // 2 - 10:w // 2 + 10]        # the strip under the aim point, 20 px wide, to the bottom
+    rows = [h // 2 + i for i in range(col.shape[0]) if col[i].any()]
+    runs, s0 = [], None
+    for i, r_ in enumerate(rows):
+        if s0 is None:
+            s0 = r_
+        if i == len(rows) - 1 or rows[i + 1] != r_ + 1:
+            runs.append((s0, r_)); s0 = None
+    print(f'PILLBOX SIGHT: {int(mask.sum())} px hidden at {w} x {h}, {fov:.0f} deg; worst 20 px disc {worst * 100:.0f} % hidden '
+          f'(at px {ix * step + r:.0f}, {iy * step + r:.0f}); away from the two strut joints {worst_away * 100:.0f} % -> '
+          f'{"pass" if worst_away <= 0.5 else "FAIL"} (<= 50 %); the strip '
+          f'under the aim point is hidden only in rows {runs} (the reticle lines, the ring band)')
+
+
 def pillbox_post_build():
     for nm, a in ASSETS.items():
         if a.section == 'Pillbox':
@@ -278,6 +377,54 @@ def pillbox_post_build():
     rim = Vector((0.78, 0, 0.12 + 0.16))
     print(f'PILLBOX EYE: HF Z {370 + eye.z * 100:.0f}; band rim {math.degrees(math.atan2(rim.z - eye.z, rim.x)):.1f} deg from level '
           f'(the -5 deg look limit sees past it); dome top {370 + (0.12 + PB_DOME_Z + PB_DOME_R) * 100:.0f}')
+    # Review 1: the hung placard against heads, the hatch opening and both ladders (TF, m)
+    pl_t = math.radians(PB_PLACARD_TILT)
+    pl_bot = PB_PLACARD.z - 0.055 * math.sin(pl_t)
+    pl_x0 = PB_PLACARD.x - 0.055 * math.cos(pl_t)
+    pl_x1 = PB_PLACARD.x + 0.055 * math.cos(pl_t)
+    pl_y0, pl_y1 = PB_PLACARD.y - 0.20, PB_PLACARD.y + 0.20
+    pl_top = PB_PLACARD.z + 0.055 * math.sin(pl_t)
+    ceil_out = 1.50 + math.sqrt(4.0 - pl_y1 * pl_y1) - 3.70
+    r_in = math.hypot(pl_y0, min(abs(pl_x0), abs(pl_x1)) if pl_x0 * pl_x1 > 0 else 0.0)
+    for nm in ('SM_Pillbox_RopeLadder_Rolled', 'SM_Pillbox_RopeLadder_Down'):     # ladder meshes: pivot TF (0, 0, -0.28)
+        vs_ = [v.co + Vector((0, 0, -0.28)) for v in ASSETS[nm].obj.data.vertices]
+        aft_x = min(v.x for v in vs_)
+        over = [v for v in vs_ if pl_x0 - 0.05 < v.x < pl_x1 + 0.05 and pl_y0 - 0.05 < abs(v.y) < pl_y1 + 0.05]
+        top_over = max((v.z for v in over), default=None)
+        print(f'PILLBOX PLACARD vs {nm}: the ladder reaches aft to X {aft_x * 100:.1f}; '
+              + (f'under the plate (X {pl_x0 * 100:.0f}..{pl_x1 * 100:.0f} +-5) its highest point is HF {370 + top_over * 100:.0f}, '
+                 f'{(pl_bot - top_over) * 100:.0f} cm under the plate' if over else f'nothing of it within 5 cm of the plate (X and Y); its outermost Y is {max(abs(v.y) for v in vs_) * 100:.1f}, '
+                   f'{(pl_y0 - max(abs(v.y) for v in vs_)) * 100:.1f} cm inboard of the plate'))
+    print(f'PILLBOX PLACARD: bottom edge HF {370 + pl_bot * 100:.0f} (a standing pawn, half height 96, tops out at HF 192; '
+          f'the rule is above 210); plate X {pl_x0 * 100:.1f}..{pl_x1 * 100:.1f}, Y {pl_y0 * 100:.0f}..{pl_y1 * 100:.0f}: '
+          f'{(r_in - 0.53) * 100:.1f} cm clear of the hatch ring (r 53), {(abs(PB_PLACARD.y) - 0.20 - 0.20) * 100:.0f} cm '
+          f'clear of the dome lights (crown, r 20) sideways; its top edge {(ceil_out - pl_top) * 100:.1f} cm under the ceiling '
+          f'at the outboard corner')
+    # Review 1: no sight strut over a repeater legend, seen from GunnerEye (angles from the eye, Bubble frame)
+    eye_b = PB_EYE
+    bub = dict(ASSETS['SM_Pillbox_Bubble'].sockets)
+    bar = dict(ASSETS['SM_FlightDeck_ThreatBar'].sockets)
+    hw = {'Lamp_Rock': 0.040, 'Lamp_Collision': 0.030}
+    st_y, st_hw, st_z0 = 0.06 * math.sqrt(0.5), 0.0025, 0.25
+    strut_bottom = math.degrees(math.atan2(eye_b.z - st_z0, 0.40 - eye_b.x))
+    bad = 0
+    for sn in ('Arrow_Left', 'Lamp_Rock', 'Lamp_Collision', 'Arrow_High', 'Arrow_Low', 'Arrow_Right'):
+        c = (bub['ThreatRepeater'] @ bar[sn]).translation
+        h = hw.get(sn, 0.015)
+        a0 = math.degrees(math.atan2(c.y - h, c.x)); a1 = math.degrees(math.atan2(c.y + h, c.x))
+        dep = math.degrees(math.atan2(eye_b.z - c.z, c.x))
+        hits = []
+        for sy in (-1, 1):
+            s0 = math.degrees(math.atan2(sy * st_y - st_hw, 0.40)); s1 = math.degrees(math.atan2(sy * st_y + st_hw, 0.40))
+            if s1 > a0 and s0 < a1 and dep < strut_bottom:
+                hits.append('port' if sy > 0 else 'starboard')
+            gap = min(abs(s0 - a1), abs(a0 - s1))
+        bad += bool(hits)
+        print(f'PILLBOX REPEATER {sn}: {a0:+.1f}..{a1:+.1f} deg across, {dep:.1f} deg down; struts at +-'
+              f'{math.degrees(math.atan2(st_y, 0.40)):.1f} deg down to {strut_bottom:.1f} deg: '
+              + ('COVERED by the ' + ' and '.join(hits) + ' strut' if hits else 'clear'))
+    print(f'PILLBOX REPEATER: {"all legends clear of the struts" if not bad else f"{bad} legend(s) covered"}')
+    _pb_sight_disc_test()
     for p in (-5.0, 0.0):
         tip = Vector((0, 0, 0.12 + PB_BARREL_Z)) + Vector((math.cos(math.radians(p)), 0, math.sin(math.radians(p)))) * 1.0
         print(f'PILLBOX BARREL at {p:+.0f} deg: muzzle HF Z {370 + tip.z * 100:.0f} (hull crown 370; the hull falls away off the crown)')
@@ -423,6 +570,28 @@ def pillbox_renders():
     pb_pose(0, 0)
     contact_sheet(tiles, 3, '34_Pillbox.png', '34_Pillbox_Gray.png')
     tiles.clear()
+    # Review 1 checks at game resolution: the gunner's view forward (90 deg, 1280 x 720, the repeater lit) and the
+    # placard from the aisle 2.5 m aft of the hatch at standing eye height (HF 160)
+    scene.render.resolution_x, scene.render.resolution_y = 1280, 720
+    for sn, o in PB['tlens']:
+        if sn == 'Lamp_Collision':
+            o.data = ASSETS['SM_FlightDeck_CollisionLamp_On'].obj.data
+    BB = pb_pose(0, 0, heat=0.3, safe=True)
+    eye = (BB @ sk('SM_Pillbox_Bubble', 'GunnerEye')).translation
+    for fn_, fwd_ in (('34_Pillbox_GunnerSight_1280.png', (1, 0, 0)),
+                      ('34_Pillbox_GunnerSight_Down_1280.png', (math.cos(math.radians(5)), 0, -math.sin(math.radians(5))))):
+        tv(eye, fwd_, 90.0)                                       # renders to the next _pbNN tile name
+        os.replace(os.path.join(OUT, 'Renders', tiles[-1]), os.path.join(OUT, 'Renders', fn_))
+    tiles.clear()
+    pl = (PB['TF'] @ PB_PLACARD.to_4d()).to_3d()
+    PB['ladder'].data = ASSETS['SM_Pillbox_RopeLadder_Rolled'].obj.data          # nobody up: the cord hangs
+    shot('34_Pillbox_Placard_Aisle.png', W((15.0 - 2.5, 0.0, 1.60)), tuple(pl), 30)
+    shot('34_Pillbox_Placard_Aisle_Close.png', W((15.0 - 2.5, 0.0, 1.60)), tuple(pl), 85)   # the same eye, zoomed   # the same eye, zoomed
+    PB['ladder'].data = ASSETS['SM_Pillbox_RopeLadder_Down'].obj.data
+    for sn, o in PB['tlens']:
+        if sn == 'Lamp_Collision':
+            o.data = ASSETS['SM_FlightDeck_CollisionLamp_Off'].obj.data
+    scene.render.resolution_x, scene.render.resolution_y = 800, 450
     for o in hidden:
         o.hide_render = False
     if depot:

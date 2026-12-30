@@ -273,6 +273,9 @@ SETS = {
         'SM_Pillbox_Lamp_Safe_Off', 'SM_Pillbox_Lamp_Safe_On', 'SM_Pillbox_Lamp_Hot_Off', 'SM_Pillbox_Lamp_Hot_On',
         'SM_Pillbox_RopeLadder_Rolled', 'SM_Pillbox_RopeLadder_Down', 'SM_Pillbox_Bolt',
     ],
+    # Pillbox Review 1 (in game): the thin gunsight with two struts (ThreatRepeater socket 4.7 cm to port) and the
+    # hung placard beside the hatch. Same slots, sockets and hulls otherwise.
+    'PillboxR1': ['SM_Pillbox_Bubble', 'SM_Pillbox_Collar'],
     # Docs/Art/Docking_Brief.md (build_docking.py): F7 docking station, DOCK camera, Gibby's Orbital Depot berth 3
     # and station, the approach gate. The panel's screen slot is named M_HullCamScreen (run F6d once before it).
     # F7 DOCK feed fix: the berth's lit target face (material slot 1 = MI_Palette_Lamp)
