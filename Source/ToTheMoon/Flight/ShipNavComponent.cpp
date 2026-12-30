@@ -915,6 +915,72 @@ void UShipNavComponent::StepSim(float Dt, double Now)
 	BroadcastAutopilotIfChanged();
 	BroadcastFlyDamageChanges();
 	CheckLegEnd(Now);
+	PushRewindStep();
+}
+
+void UShipNavComponent::PushRewindStep()
+{
+	// Pillbox P2: the shot rewind reads the pose a client drew at its render time (at most RewindRingSeconds back)
+	while (RewindRing.Num() > 0 && Sim.ServerTime - RewindRing[0].ServerTime > RewindRingSeconds)
+	{
+		RewindRing.RemoveAt(0, EAllowShrinking::No);
+	}
+	if (RewindRing.Num() > 0 && Sim.ServerTime <= RewindRing.Last().ServerTime)
+	{
+		RewindRing.Last() = Sim;	// a step at the same time (a restart): the newest wins
+		return;
+	}
+	RewindRing.Add(Sim);
+}
+
+bool UShipNavComponent::GetRewoundPose(double ServerTime, FVector& OutPosition, FQuat& OutAttitude, FVector& OutRouteVelocity, double& OutTime) const
+{
+	if (!HasServerAuthority() || RewindRing.Num() == 0)
+	{
+		return false;
+	}
+	auto PoseOf = [this](const FShipNavNetState& State, double AtTime, FVector& Pos, FQuat& Att, FVector& Vel)
+	{
+		Pos = FVector(State.Distance, State.Lateral, State.Vertical);
+		Att = State.Attitude.Quaternion();
+		float RollDeg = 0.0f;
+		if (ScriptedRoll.GetAngleDeg(AtTime, RollDeg))
+		{
+			Att = Att * FRotator(0.0f, 0.0f, RollDeg).Quaternion();
+		}
+		Vel = State.GetRouteVelocity();
+	};
+
+	const double Oldest = RewindRing[0].ServerTime;
+	const double Newest = RewindRing.Last().ServerTime;
+	OutTime = FMath::Clamp(ServerTime, Oldest, Newest);
+	int32 Upper = 1;
+	while (Upper < RewindRing.Num() && RewindRing[Upper].ServerTime < OutTime)
+	{
+		++Upper;
+	}
+	if (Upper >= RewindRing.Num())
+	{
+		PoseOf(RewindRing.Last(), OutTime, OutPosition, OutAttitude, OutRouteVelocity);
+		return true;
+	}
+	const FShipNavNetState& A = RewindRing[Upper - 1];
+	const FShipNavNetState& B = RewindRing[Upper];
+	const double Span = B.ServerTime - A.ServerTime;
+	const double Alpha = Span > UE_KINDA_SMALL_NUMBER ? FMath::Clamp((OutTime - A.ServerTime) / Span, 0.0, 1.0) : 1.0;
+	if (A.Mode != B.Mode || A.SnapCount != B.SnapCount)
+	{
+		PoseOf(Alpha < 0.5 ? A : B, OutTime, OutPosition, OutAttitude, OutRouteVelocity);
+		return true;
+	}
+	FVector PosA, PosB, VelA, VelB;
+	FQuat AttA, AttB;
+	PoseOf(A, OutTime, PosA, AttA, VelA);
+	PoseOf(B, OutTime, PosB, AttB, VelB);
+	OutPosition = FMath::Lerp(PosA, PosB, Alpha);
+	OutAttitude = FQuat::Slerp(AttA, AttB, static_cast<float>(Alpha));
+	OutRouteVelocity = FMath::Lerp(VelA, VelB, Alpha);
+	return true;
 }
 
 void UShipNavComponent::ApplyHazardJolt(float YawDegS, float RollDegS, float SpeedLossMs, const TCHAR* Why)

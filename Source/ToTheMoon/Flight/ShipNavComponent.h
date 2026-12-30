@@ -244,6 +244,18 @@ public:
 	/** Any side: the attitude the exterior is drawn with (the nav attitude plus the scripted roll). */
 	FQuat GetDrawAttitude() const;
 
+	/**
+	 *  Server (Pillbox P2 shot rewind): the sim pose at a past server time, from a ring of the last RewindRingSeconds of
+	 *  fixed steps (30 Hz), linear between the two steps either side: nav position (m), attitude (ship frame -> route
+	 *  frame, the scripted roll included, as the asteroid field's hit test poses it), route velocity (m/s). A time outside
+	 *  the ring is clamped to its oldest or newest step; across a snap or a mode change the nearer step is used.
+	 *  OutTime is the time used. False with no history (not the server, or before the first step).
+	 */
+	bool GetRewoundPose(double ServerTime, FVector& OutPosition, FQuat& OutAttitude, FVector& OutRouteVelocity, double& OutTime) const;
+
+	/** Server: how far back the rewind ring reaches (s). */
+	static constexpr double RewindRingSeconds = 1.2;
+
 	// ---- F7 docking from the docking station (Docs/ShipFlightDamage_Plan.md, "F7 build split and interface") ----
 	// Operator frame: X + = the docker's right facing aft = the ship's port side (ThrusterLeft), Y + = up.
 
@@ -916,6 +928,10 @@ private:
 	FVector2D DockPredictionOffsetDelta = FVector2D::ZeroVector;
 	float DockPredictionRangeDelta = 0.0f;
 	float DockPredictionClosingDelta = 0.0f;
+
+	/** Server, Pillbox P2: the last RewindRingSeconds of sim steps, oldest first (GetRewoundPose). */
+	TArray<FShipNavNetState> RewindRing;
+	void PushRewindStep();
 
 	// Client interpolation
 	TArray<FShipNavNetState> Snapshots;
