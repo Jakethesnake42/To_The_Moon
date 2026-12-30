@@ -362,6 +362,14 @@ struct FRunSummary
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 HazardPay = 0;
 
+	/** Pillbox P2: rocks the Rock-Buster busted this run, and how many of them were saves (the field's run totals at the
+	 *  build; the results line "Rocks busted: 7 (2 saves)" and the company record). No money (P3). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 RocksBusted = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 RocksSaved = 0;
+
 	/** The two halves of BestPossibleNet: full contract pay, and the full-fill fuel bill (for PayoutStatus). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 BestPossiblePay = 0;

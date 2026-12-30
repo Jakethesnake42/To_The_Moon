@@ -55,6 +55,8 @@ public:
 	const FBox2D& GetLastGunnerVitalsRect() const { return LastGunnerVitalsRect; }
 	FVector2D GetLastCanvasSize() const { return LastCanvasSize; }
 	float GetGunnerCornerWidthShare() const { return GunnerCornerWidthShare; }
+	/** Tests: last frame's "SAVE!" cue strength over the gunsight (0 when not shown). */
+	float GetLastSaveCueAlpha() const { return LastSaveCueAlpha; }
 
 protected:
 
@@ -135,5 +137,13 @@ private:
 
 	FBox2D LastGunnerPanelRect = FBox2D(ForceInit);
 	FBox2D LastGunnerVitalsRect = FBox2D(ForceInit);
+	float LastSaveCueAlpha = 0.0f;
+
+	/** Pillbox P2: the "SAVE!" cue's bottom edge (share of the screen height, above the gunsight at 0.5) and size. */
+	UPROPERTY(EditAnywhere, Category = "HUD|Pillbox", meta = (ClampMin = "0.1", ClampMax = "0.5"))
+	float SaveCueHeightShare = 0.44f;
+
+	UPROPERTY(EditAnywhere, Category = "HUD|Pillbox", meta = (ClampMin = "0.5"))
+	float SaveCueTextScale = 2.0f;
 	FVector2D LastCanvasSize = FVector2D::ZeroVector;
 };

@@ -1006,6 +1006,12 @@ void UPayoutComponent::BuildSummary()
 		Summary.GrossPay += Summary.HazardPay;
 		BestPay += Summary.HazardPay;
 	}
+	// Pillbox P2: the Rock-Buster's run totals (reset at the mission's start; no money)
+	if (const UAsteroidFieldComponent* RockField = UAsteroidFieldComponent::Get(this))
+	{
+		Summary.RocksBusted = RockField->GetNetState().RocksBusted;
+		Summary.RocksSaved = FMath::Min<int32>(RockField->GetNetState().RocksSaved, Summary.RocksBusted);
+	}
 
 	// ---- Ship damage (F3): the bill froze at the docking clamps; if the ship never docked (a debug jump), freeze it now so
 	// the "Ship repairs" lines are on the ledger before it is read below ----
@@ -1325,6 +1331,10 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 	if (Summary.HazardPay > 0)
 	{
 		OutLines.Add(FString::Printf(TEXT("  Asteroid zone hazard pay: %s"), *TTMPayoutHelpers::PayoutMoney(Summary.HazardPay)));
+	}
+	if (Summary.RocksBusted > 0)
+	{
+		OutLines.Add(FString::Printf(TEXT("  Rocks busted: %d (%d save%s)"), Summary.RocksBusted, Summary.RocksSaved, Summary.RocksSaved == 1 ? TEXT("") : TEXT("s")));
 	}
 	OutLines.Add(FString::Printf(TEXT("  Contract pay: %s"), *TTMPayoutHelpers::PayoutMoney(Summary.GrossPay)));
 

@@ -281,23 +281,68 @@ Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "d
   (`StaleSlackSeconds`) is refused as stale.
 - About 12.5 % of hitters can't be shot. That is intended: they stay the pilot's.
 - The bust records are capped at **96, not 48**. A full field with a busy gunner plus every split's record must fit,
-  and the records stay small (about 22 bytes). Later busts still count and hide on the server, and an overflow is
-  logged.
+  and the records stay small (about 22 bytes). [Claude, 30 Dec 2026, review fix] At the cap a bust is refused: the
+  rock stays whole and solid on every machine (drawn, on radar and hitting alike) and the bolt only chips it, logged
+  once per refusal. (Before, the server hid it while clients still drew it.)
 - Fragment ids are `256 + 2 x parent + k` (256-751). They can't clash with the field's rocks (0-247) or the NavRock
   debug slots (240-247, whose fragments are 736-751). Fragments are seeded from the field seed and the parent, and the
   spin, variant and paths match on every machine (checked to 4 decimals).
 - SAVE = the rock would have hit the hull within 20 s if the ship had flown straight on from the shot pose (0.05 s
   steps of the hull sweep). Counted once on the server in `RocksSaved`.
+- **Split saves [Claude, 30 Dec 2026, review fix]:** a split is a SAVE only if neither fragment will hit. Both fragment
+  paths are checked at the split, built from the quantized record exactly as every machine builds them. If one or
+  both still hit, the split is not a SAVE (`FAsteroidBust::FragmentsDue` 1-2, also on `FAsteroidBustEvent` for a "not
+  yet" cue). The one SAVE comes when the last fragment due to hit is busted. A due fragment that reaches the hull
+  instead means no SAVE. One threat never gives more than one save, and a fragment never counts a save of its own.
+- A rock that already touched the hull (the server's own flag; the replicated hit list keeps only 16) can't be shot
+  or counted any more.
 - Armed only when the exterior is Space and the nav is in Ascent or Flight, or Docking until the clamp latches.
   Everywhere else the gun is SAFE (the trigger clicks dry and the server refuses).
 - Skipped as planned: the large-rock nudge, junk busting, the ZAP shove and "Mark it!". A large rock takes hits and
   chips but never busts.
 - Tuning: the `Pillbox.*` rows in `Data/Milestone5_Rewards.csv` mirror the `UPillboxGunComponent` properties of the
-  same names, since there is no loader for those rows yet.
+  same names; gameplay-coder's loader applies them (below).
 - Measured over 10 seeded full fields on AUTO (`pillbox_gun_headless.sh bot`, seeds 1-10): AUTO alone **1.7 hits a
   field** (2,2,1,0,2,3,2,1,1,3); AUTO + PillboxBot **0.8** (1,1,1,0,0,1,2,1,1,0); 1.8 busts and 1.5 saves a field;
   2.1 % of the field's 86 rocks busted; 0 s overheated. On target (about 2.0 and 1.0), and the 0.71 pilot alone still
   beats AUTO + a gunner, so heat, bolt speed and range stay at the spec values.
+
+**P2 build calls, gameplay-coder's part [Claude, 30 Dec 2026]:**
+- **Trigger:** hold LMB or the gamepad's right trigger (the raw keys, as P1) and the gun paces the bolts (5 a second).
+  On SAFE or locked the trigger gives one dry click per pull (`SFX_PillboxDryClick`, else the P1 click), never silence.
+  The panel line reads `ROCK-BUSTER | ARMED | HEAT 35 %`, `OVERHEATED 3 s` (amber) or `SAFE (arms in space flight)`,
+  and the key line `[LMB] hold to fire [Mouse] look all round [Space] drop out`. Still inside its bottom corner.
+- **Dial and lamps:** the needle turns `NeedleColdDeg` 210 to `NeedleHotDeg` -30 about the dial's Z with the heat this
+  machine shows (the gunner's own predicted heat; everyone else the server's), swinging at most 600 deg/s, so a
+  pull-back never jumps. SAFE lamp lit while the gun won't fire; HOT lamp lit through the lock. Both are properties
+  on `APillboxTurret`, so a flipped dial only needs the two angles changed.
+- **Effects and sounds** (`UPillboxGunFeedbackComponent` on the turret, every machine, cosmetic only), with the
+  pipeline-artist names and a fallback each. A missing asset is silent:
+  - a shot: `SFX_PillboxZap_L` / `_R` (else `SFX_Zap`) at the muzzle, and `NS_PillboxMuzzle` attached to that
+    barrel's `Muzzle` socket (else the brief's flash: `SM_Pillbox_Bolt` at half size for 0.05 s);
+  - the gunner's predicted spark: `NS_PillboxSpark` (else `NS_Sparks`) at the rock's drawn spot, scaled by distance
+    / 60 m, clamped 1-8;
+  - an overheat (once per lock): `NS_PillboxSteam` (else `NS_Steam`) attached to the collar's `SteamVent`,
+    `SFX_PillboxHiss` there, `SFX_PillboxDing` at the dial, and the cockpit bark "She's steaming!";
+  - a bust or split: `SFX_PillboxBust` (the field plays `NS_RockShatter`); a chip: `SFX_PillboxChip`;
+  - a SAVE: `SFX_PillboxSave`, "SAVE!" over the gunsight for the gunner (1.6 s, Hi-Vis, fading), and the bark "That
+    one had our name on it!" as a PA subtitle on every machine.
+  - the run's first bust, when it isn't a save: the bark "Nice shooting, Rock-Buster!" (a save gets its own).
+- **Results and record:** the run summary carries `RocksBusted` and `RocksSaved` (the field's run totals when the
+  summary is built). The results card shows "Rocks busted: 7 (2 saves)" under the hazard pay when any were busted.
+  The company record adds both counters at the bank (from the opening record, so a rebuilt statement never counts
+  twice). `RocksSaved` is a new saved record counter and a Catalogue/dispatch unlock key. No money (P3).
+- **Tuning loader:** `TTMRewardsTuning` (`Company/RewardsTuning.h`) reads `/Game/Data/DT_Milestone5_Rewards`. The
+  table is built from `Data/Milestone5_Rewards.csv` by `Tools/Data/import_rewards.py`, with the row name taken from
+  the CSV's `name`. Outside Shipping, with no table yet, it reads the CSV itself; otherwise the code's defaults stand.
+  `APillboxTurret` lays the `Pillbox.*` rows over the gun's and field's property defaults on every machine at
+  BeginPlay. The server's copy is replicated, so a client whose own copy differs uses the server's and logs a
+  warning. `Pillbox.TargetHitShareBusyGunner` is a design number and isn't read.
+- **Debug:** `PillboxHeat <0-100>` (server; 100 overheats as a bolt would), `PillboxStatus` (the gun, the run's busts
+  and saves, the results and record counts, the tuning and its source, then this machine's own heat, lamps, needle
+  and what it played), `Pillbox heat|tuning`, and `ttm.Pillbox.HoldTrigger 1` (tests: holds the local trigger).
+- **A refused shot can't lock the gun:** a predicted overheat the server never confirms is let go 1 s after the last
+  bolt (`PredictedLockReleaseSeconds`), back to the server's heat.
 
 ## 12. Open questions for Jake
 
@@ -343,3 +388,31 @@ Setup: place the turret (`Tools/Tests/flight/place_pillbox.py`), then `ttm.Upgra
 - [ ] In space, man and leave the gun: the view's brightness blends in and out, and the cabin view afterwards looks exactly as before (also after a blackout on the gun and after the ship arrives while manned).
 - [ ] Field warning while manned: ROCK steady, COLLISION blinks, arrows match the cockpit; all dark with the antenna broken.
 - [ ] Fit and remove live (`ttm.Upgrade.Force`): a puff at the hatch either way.
+- [ ] Gunner HUD: the ROCK-BUSTER panel stays bottom left and the vitals bottom right (also at a small window), the repeater lamps between them are never covered.
+
+## P2 playtest checklist (reviewer-qa, 30 Dec 2026)
+
+Use once the trigger is wired; until then only PillboxBot and the debug `Pillbox fire` can shoot. Setup as for P1. Results line, record counters, heat dial and SAVE cue are gameplay-coder's part and are checked when they exist.
+
+**Solo**
+- [ ] Hold the trigger through an AUTO field: about 5 bolts/s from alternating barrels; a small rock shatters in one hit, a medium splits on the third, a large only chips.
+- [ ] Fire until overheat (15 bolts): 4 s lock, one hiss at the start, then it restarts at 40 %.
+- [ ] Tap the trigger as fast as you can: every bolt you see counts (no silently refused shots).
+- [ ] On the ground, in Docking after the latch and on the Moon: SAFE, dry click, no bolts.
+- [ ] Bust a rock that would have hit (SAVE) and one that would have missed (no SAVE); shoot the fragments.
+
+**2 players (host and client each take a turn on the gun)**
+- [ ] The one not on the gun, host included, sees the bolts from the barrels and hears the shots.
+- [ ] Both see the same shatter, split and fragments, at the same place; the radar drops the rock on both.
+- [ ] Join late after several busts and splits: busted rocks are gone, fragments are there, no old shatter effects replay.
+
+**With lag (100 and 200 ms, 2% loss)**
+- [ ] Client gunner hits what the screen shows, on a straight course and while the pilot swerves.
+- [ ] Client gunner overheats: one hiss, HOT stays lit for the whole lock and goes out once (no flicker at the end).
+- [ ] 400 ms each way: note whether shots stop counting altogether (shots older than 0.95 s are refused).
+
+**Try to break it**
+- [ ] Bot and a full field, `Pillbox fire` spam, then restart the mission: counts back to 0, no old fragments, the first bust of the new run shows on the client.
+- [ ] Disconnect the gunner mid-burst and mid-overheat; another player sits: fires at once, heat as the server has it.
+- [ ] Bust while the field is ending (ship passing the last rocks) and while leaving Flight: no rocks or fragments left hanging on either machine.
+- [ ] `ttm.Upgrade.Force pillbox off` while firing; black out while firing; travel to another map with bolts in the air.

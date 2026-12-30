@@ -1088,6 +1088,14 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 	{
 		AddMoneyRow(LOCTEXT("HazardPay", "Asteroid zone hazard pay"), Summary.HazardPay, TEXT("Regular"), 15, ResultsInk(), 0.0f);
 	}
+	// Pillbox P2: the Rock-Buster's count (no money yet: P3 is economy-designer's)
+	if (Summary.RocksBusted > 0)
+	{
+		const FText Saves = Summary.RocksSaved == 1 ? LOCTEXT("RocksOneSave", " (1 save)")
+			: Summary.RocksSaved > 1 ? FText::Format(LOCTEXT("RocksSaves", " ({0} saves)"), FText::AsNumber(Summary.RocksSaved)) : FText::GetEmpty();
+		AddRow({ { MakeText(FText::Format(LOCTEXT("RocksBusted", "Rocks busted: {0}{1}"), FText::AsNumber(Summary.RocksBusted), Saves),
+			TEXT("Regular"), 15, ResultsInk()), 1.0f } }, FMargin(0.0f, 1.0f));
+	}
 	AddMoneyRow(LOCTEXT("ContractPay", "Contract pay"), Summary.GrossPay, TEXT("Bold"), 16, ResultsInk(), 520.0f);
 
 	// Bonuses

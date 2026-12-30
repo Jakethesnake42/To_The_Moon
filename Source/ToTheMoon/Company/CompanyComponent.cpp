@@ -42,7 +42,8 @@ namespace TTMCompanyLocal
 	{
 		return A.RunsCompleted == B.RunsCompleted && A.PassengerRunsCompleted == B.PassengerRunsCompleted
 			&& A.FieldRunsCompleted == B.FieldRunsCompleted && A.ExemplaryStamps == B.ExemplaryStamps
-			&& A.PlatesWelded == B.PlatesWelded && A.SpacewalksCompleted == B.SpacewalksCompleted && A.RocksBusted == B.RocksBusted;
+			&& A.PlatesWelded == B.PlatesWelded && A.SpacewalksCompleted == B.SpacewalksCompleted && A.RocksBusted == B.RocksBusted
+			&& A.RocksSaved == B.RocksSaved;
 	}
 
 	/** "1", "2", "3" -> the slot; anything else 0. */
@@ -575,6 +576,9 @@ void UCompanyComponent::BankRun(const FRunSummary& Summary)
 	{
 		++Record.ExemplaryStamps;
 	}
+	// Pillbox P2: from the opening record, so a rebuilt summary never counts a rock twice
+	Record.RocksBusted += FMath::Max(0, Summary.RocksBusted);
+	Record.RocksSaved += FMath::Max(0, Summary.RocksSaved);
 
 	FCompanyEasyCredit EasyCredit = OpeningEasyCredit;
 	if (Ledger.EasyCredit > 0)

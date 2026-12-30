@@ -237,6 +237,7 @@ namespace TTMCatalogueLocal
 		if (Type == TEXT("PlatesWelded"))			return Plural(TEXT("Weld"), TEXT("hull plate"));
 		if (Type == TEXT("SpacewalksCompleted"))	return Plural(TEXT("Complete"), TEXT("spacewalk"));
 		if (Type == TEXT("RocksBusted"))			return Plural(TEXT("Bust"), TEXT("rock"));
+		if (Type == TEXT("RocksSaved"))				return Plural(TEXT("Save the ship from"), TEXT("rock"));
 		return TEXT("Coming in a later catalogue");
 	}
 
@@ -250,6 +251,7 @@ namespace TTMCatalogueLocal
 		if (Type == TEXT("PlatesWelded"))			{ OutValue = Record.PlatesWelded; return true; }
 		if (Type == TEXT("SpacewalksCompleted"))	{ OutValue = Record.SpacewalksCompleted; return true; }
 		if (Type == TEXT("RocksBusted"))			{ OutValue = Record.RocksBusted; return true; }
+		if (Type == TEXT("RocksSaved"))				{ OutValue = Record.RocksSaved; return true; }
 		return false;
 	}
 }

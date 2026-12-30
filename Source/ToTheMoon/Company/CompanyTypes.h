@@ -195,9 +195,13 @@ struct FCompanyRecord
 	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
 	int32 SpacewalksCompleted = 0;
 
-	/** R2. */
+	/** R2; Pillbox P2 counts it (every rock the Rock-Buster busted, at each banked run). */
 	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
 	int32 RocksBusted = 0;
+
+	/** Pillbox P2: busts that were saves (a rock that would have hit the ship). */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 RocksSaved = 0;
 };
 
 /** Gibby's Easy Credit, over the company's life (saved; the per-statement lines are on FCompanyRunLedger). */

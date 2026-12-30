@@ -43,6 +43,7 @@
 #include "Flight/PillboxGunnerSeat.h"
 #include "Flight/PillboxTurret.h"
 #include "Flight/PillboxGun.h"
+#include "Flight/PillboxGunFeedback.h"
 #include "Components/BoxComponent.h"
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Flight/RadarScopeComponent.h"
@@ -3528,6 +3529,36 @@ void AToTheMoonPlayerController::Pillbox(const FString& Args)
 {
 #if !UE_BUILD_SHIPPING
 	ServerPillboxCommand(Args.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PillboxHeat(const FString& Percent)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPillboxCommand(FString::Printf(TEXT("heat %s"), *Percent.TrimStartAndEnd().Left(8)));
+#endif
+}
+
+void AToTheMoonPlayerController::PillboxStatus()
+{
+#if !UE_BUILD_SHIPPING
+	ServerPillboxCommand(TEXT("status"));
+	// This machine's own view (a client's prediction and lamps can differ from the server's for a moment)
+	if (const APillboxTurret* Turret = APillboxTurret::Get(this))
+	{
+		const UPillboxGunComponent* Gun = Turret->GetGun();
+		const UPillboxGunFeedbackComponent* Fx = Turret->GetFeedback();
+		const FString Here = FString::Printf(TEXT("here: heat %.0f %%%s, armed %s, SAFE lamp %s, HOT lamp %s, needle %.0f deg, tuning %s%s"),
+			Gun ? Gun->GetHeat01() * 100.0f : 0.0f, (Gun && Gun->IsOverheated()) ? TEXT(" LOCKED") : TEXT(""),
+			(Gun && Gun->IsArmed()) ? TEXT("yes") : TEXT("no"), Turret->IsSafeLampLit() ? TEXT("on") : TEXT("off"),
+			Turret->IsHotLampLit() ? TEXT("on") : TEXT("off"), Turret->GetShownNeedleDeg(),
+			Turret->GetServerTuning().bValid && Turret->GetLocalTuning().Matches(Turret->GetServerTuning()) ? TEXT("= server") : TEXT("server's (own differs or none yet)"),
+			Fx ? *FString::Printf(TEXT(" | played: shots %d sparks %d steams %d busts %d chips %d saves %d barks %d dry clicks %d"),
+				Fx->GetCounts().Shots, Fx->GetCounts().Sparks, Fx->GetCounts().Steams, Fx->GetCounts().Busts, Fx->GetCounts().Chips,
+				Fx->GetCounts().Saves, Fx->GetCounts().Barks, Fx->GetCounts().DryClicks) : TEXT(""));
+		UE_LOG(LogPillbox, Display, TEXT("[Pillbox] PillboxStatus %s"), *Here);
+		ClientMessage(FString::Printf(TEXT("[Pillbox] %s"), *Here));
+	}
 #endif
 }
 

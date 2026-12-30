@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Flight/PilotSeat.h"
 #include "Flight/PillboxSeatedPose.h"
+#include "Flight/PillboxGun.h"
 #include "Engine/Scene.h"
 #include "PillboxGunnerSeat.generated.h"
 
@@ -119,6 +120,10 @@ public:
 	/** Tests: the anim class Character's body goes back to when this seat lets it go (null when it is not posed here). */
 	TSubclassOf<UAnimInstance> GetSavedAnimClass(const ACharacter* Character) const;
 
+	/** Tests: the trigger is held here now, and the gun's last answer to it. */
+	bool IsTriggerHeld() const { return bTriggerWasDown; }
+	EPillboxFireResult GetLastFireResult() const { return LastFireResult; }
+
 	/** Tests: the local gunner's exposure override weight (0..1) and its camera modifier (null when off). */
 	float GetExposureWeight() const { return ExposureWeight; }
 	const UPillboxExposureModifier* GetExposureModifier() const { return ExposureModifier.Get(); }
@@ -136,6 +141,10 @@ private:
 	void UpdateLocalGunner(float DeltaSeconds);
 
 	bool bTriggerWasDown = false;
+	/** This pull of the trigger already gave its dry click (SAFE or locked). */
+	bool bDryClickedThisPull = false;
+	/** The last LocalTryFire answer while the trigger was held (tests). */
+	EPillboxFireResult LastFireResult = EPillboxFireResult::NotGunner;
 
 	/** Server: true only inside ServerSitFromCord (ServerSit's own CanStartUse check takes the man rules then). */
 	bool bSittingFromCord = false;

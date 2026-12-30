@@ -15,6 +15,7 @@ class APillboxGunnerSeat;
 class APlayerController;
 class UBoxComponent;
 class UPillboxGunComponent;
+class UPillboxGunFeedbackComponent;
 class URadarScopeComponent;
 class USceneComponent;
 class USoundBase;
@@ -53,6 +54,36 @@ struct FPillboxAimNet
 	static uint16 QuantizePitch(float PitchDeg);
 	float GetYawDeg() const;
 	float GetPitchDeg() const;
+};
+
+/**
+ *  Pillbox P2, gameplay-coder: the gun's numbers as this game uses them (the Pillbox.* rows of Data/Milestone5_Rewards.csv
+ *  through TTMRewardsTuning, over the components' own defaults). Every machine loads them itself at BeginPlay (one cooked
+ *  table per build); the server's copy is replicated, and a client whose own differs takes the server's (and logs it),
+ *  so the prediction, the bolts and the split fragments run on the same numbers everywhere.
+ */
+USTRUCT()
+struct FPillboxGunTuningNet
+{
+	GENERATED_BODY()
+
+	UPROPERTY() bool bValid = false;
+	UPROPERTY() float BoltsPerSecond = 0.0f;
+	UPROPERTY() float BoltSpeedMs = 0.0f;
+	UPROPERTY() float BoltRangeM = 0.0f;
+	UPROPERTY() float AimHelpM = 0.0f;
+	UPROPERTY() int32 MediumHits = 0;
+	UPROPERTY() float HeatPerBolt = 0.0f;
+	UPROPERTY() float CoolPerSecond = 0.0f;
+	UPROPERTY() float CoolDelaySeconds = 0.0f;
+	UPROPERTY() float OverheatLockSeconds = 0.0f;
+	UPROPERTY() float HeatAfterLock = 0.0f;
+	UPROPERTY() float RewindMaxSeconds = 0.0f;
+	UPROPERTY() float SplitSpeedMs = 0.0f;
+	UPROPERTY() float FragmentOffsetM = 0.0f;
+
+	bool Matches(const FPillboxGunTuningNet& Other) const;
+	FString Describe() const;
 };
 
 /**
@@ -144,9 +175,23 @@ public:
 	/** True when the repeater shows on the band strip (SM_Pillbox_BandRepeater imported), false on the cockpit bar fallback. */
 	bool IsRepeaterOnBand() const { return bRepeaterOnBand; }
 
+	/** Tests (hudshots): the repeater strip, to find its ends on screen. */
+	const UStaticMeshComponent* GetRepeaterBar() const { return RepeaterBar; }
+
 	/** Any side: where the seated gunner's pelvis goes (world: the bubble's SeatPose socket, else SeatPoseFallback in the
 	 *  turret frame) and the way the body faces (world yaw, deg: the bubble's as shown here). */
 	void GetSeatPose(FVector& OutPelvisWorld, float& OutFacingYawDeg) const;
+
+	/** The heat needle (Docs/Art/Pillbox_Brief.md, build_pillbox.py PB_HEAT: 210 - 240 x heat): its turn about the dial's Z
+	 *  at heat 0 and at heat 1 (deg), and how fast it swings to the heat shown (deg/s, so a pull-back never jumps). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Gun")
+	float NeedleColdDeg = 210.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Gun")
+	float NeedleHotDeg = -30.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Gun", meta = (ClampMin = "10"))
+	float NeedleSwingDegS = 600.0f;
 
 	/** The fixed exposure for the seated gunner in space (EV100): ttm.Pillbox.SpaceEV when it is set, else SpaceExposureEV100. */
 	float GetSpaceExposureEV100() const;
@@ -156,6 +201,27 @@ public:
 
 	/** Pillbox P2: the gun (heat, SAFE, the shot test, bolts; Flight/PillboxGun.h). */
 	UPillboxGunComponent* GetGun() const { return Gun; }
+
+	/** Pillbox P2: the gun's sounds, flashes, steam, SAVE cue and barks on this machine (Flight/PillboxGunFeedback.h). */
+	UPillboxGunFeedbackComponent* GetFeedback() const { return Feedback; }
+
+	/** Pillbox P2: the tuning in use on this machine (the Pillbox.* rows; see FPillboxGunTuningNet), and the server's. */
+	const FPillboxGunTuningNet& GetLocalTuning() const { return LocalTuning; }
+	const FPillboxGunTuningNet& GetServerTuning() const { return ServerTuning; }
+	/** The one applied here: the server's once a client has it, else this machine's own. */
+	const FPillboxGunTuningNet& GetTuningInUse() const;
+
+	/** The collar (the steam is attached to its SteamVent socket). */
+	UStaticMeshComponent* GetCollarMesh() const { return CollarMesh; }
+
+	/** Any side: the collar's SteamVent (into the cabin, +X down) and the heat dial's needle hub, in the world. */
+	FTransform GetSteamVentWorld() const;
+	FVector GetNeedleWorld() const;
+
+	/** Any side: the needle's turn as shown here (deg about the dial's Z) and the lamps (tests). */
+	float GetShownNeedleDeg() const { return ShownNeedleDeg; }
+	bool IsSafeLampLit() const { return bSafeLampLit; }
+	bool IsHotLampLit() const { return bHotLampLit; }
 
 	/** Any side: GunnerEye in the world (the seated gunner's camera; the bolts' eye line). */
 	FVector GetGunnerEyeWorld() const;
@@ -333,6 +399,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> BarrelRight;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> NeedleMesh;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UPillboxGunComponent> Gun;
+	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UPillboxGunFeedbackComponent> Feedback;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> SafeLamp;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> HotLamp;
 	UPROPERTY(VisibleAnywhere, Category = "Pillbox") TObjectPtr<UStaticMeshComponent> LadderMesh;
@@ -354,6 +421,18 @@ private:
 
 	UFUNCTION()
 	void OnRep_Aim();
+
+	UFUNCTION()
+	void OnRep_ServerTuning();
+
+	/** Any side: the Pillbox.* rows over the gun's and field's defaults (LocalTuning), applied; the server replicates it. */
+	void LoadTuning();
+	void ApplyTuning(const FPillboxGunTuningNet& Tuning);
+	/** The field (on the game state) can arrive after the turret on a client: the split numbers go on it once it is here. */
+	bool bTuningOnField = false;
+
+	/** Any side: the needle, SAFE and HOT lamps from the gun (UpdateLook). */
+	void UpdateGunLook(float DeltaSeconds, bool bSnap);
 
 	UFUNCTION()
 	void HandleMissionStarted(EMissionRunType RunType);
@@ -391,6 +470,14 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_LadderDown)
 	bool bLadderDown = false;
+
+	UPROPERTY(ReplicatedUsing = OnRep_ServerTuning)
+	FPillboxGunTuningNet ServerTuning;
+
+	FPillboxGunTuningNet LocalTuning;
+	float ShownNeedleDeg = 210.0f;
+	bool bSafeLampLit = true;
+	bool bHotLampLit = false;
 
 	// ---- Any side ----
 

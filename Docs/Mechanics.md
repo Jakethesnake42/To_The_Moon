@@ -1536,12 +1536,12 @@ Status: **Planned (19 Dec 2026). Stage 17 V1 to V5 are built (see "Crew vitals")
 
 ## Rock-Buster pillbox (milestone 5, stage P1: the lookout seat)
 
-Status: **Built, needs playtest.** Headless tests only (the builder's numbers, `Docs/RewardLoop_Plan.md` "P1 results, headless"). Reviewed by reading only at 088465d (27 Dec 2026) and again at d7aa0c2 and 887f415 (30 Dec 2026); not built or run by the reviewer. Not reachable in normal play yet: `UPG_Pillbox` is `InShop 0`. `Lvl_CargoRun` and `Lvl_PassengerRun` have an `APillboxTurret` placed (`Tools/Tests/flight/place_pillbox.py`). Spec: `Docs/RewardLoop_Plan.md` "Pillbox build spec" P1; build calls and checklist in `Docs/Pillbox_Plan.md`. No gun yet: shots, heat and busts are P2.
+Status: **Built, needs playtest.** Headless tests only (the builder's numbers, `Docs/RewardLoop_Plan.md` "P1 results, headless"). Reviewed by reading only at 088465d (27 Dec 2026) and again at d7aa0c2 and 887f415 (30 Dec 2026); not built or run by the reviewer. Not reachable in normal play yet: `UPG_Pillbox` is `InShop 0`. `Lvl_CargoRun` and `Lvl_PassengerRun` have an `APillboxTurret` placed (`Tools/Tests/flight/place_pillbox.py`). Spec: `Docs/RewardLoop_Plan.md` "Pillbox build spec" P1; build calls and checklist in `Docs/Pillbox_Plan.md`. The gun (P2) is on branch `claude/pillbox-p2`, see "The gun (stage P2)" below.
 
 What the player sees and does:
 - **Fitted** (owned, or `ttm.Upgrade.Force pillbox on`): the roof cap and ceiling hatch are replaced by the collar, the glass bubble with two barrels and a rolled rope ladder with a pull cord. A live change puffs like the other upgrades (one puff of its own, `NS_PillboxFitPuff`, once that effect is imported).
 - **Manning** (cabin, `E` on the pull cord only; the collar, dome and barrels give no prompt): the ladder drops and 0.4 s later the player is in the seat. Also refused: outside or clipped to a tether ("Come in and unclip first"), and eyes more than 3.5 m from the cord ("Stand under the hatch"). Also: seat taken or someone climbing ("Rock-Buster occupied"), seated elsewhere, hands full, leading or carrying a passenger or crewmate, blacked out.
-- **In the seat:** the mouse looks all round, 5 down to 85 up (starts 10 up). The bubble follows at once for the gunner, others see it turn at up to 120 deg/s and the barrels at up to 90 deg/s. Within 20 deg of dead aft the barrels stop at 14 up and the panel reads COLLAR. The panel reads SAFE and the trigger only clicks. For the gunner the debug line stack and `AirShow` are hidden (both are compiled out of Shipping anyway); the objective panel, the ROCK-BUSTER panel, the vitals row and alarms still show. In space the gunner's own view has a fixed exposure (EV100 -2, bloom 0.15, blended over 0.3 s). A repeater strip on the dome band shows the cockpit radar's ROCK lamp and arrows (steady) and COLLISION (blinking at 1 Hz), dark when the scope is dark. The body sits on the seat (a placeholder pose: thighs forward, shins hanging into the cabin) and turns with the bubble.
+- **In the seat:** the mouse looks all round, 5 down to 85 up (starts 10 up). The bubble follows at once for the gunner, others see it turn at up to 120 deg/s and the barrels at up to 90 deg/s. Within 20 deg of dead aft the barrels stop at 14 up and the panel reads COLLAR. For players the trigger still only clicks (P1 input; firing is not wired yet). For the gunner the debug line stack and `AirShow` are hidden (both are compiled out of Shipping anyway); the objective panel, the ROCK-BUSTER panel, the vitals row and alarms still show. The ROCK-BUSTER panel sits bottom left and the vitals row bottom right, each within 26 % of the width, so the middle stays clear for the repeater. In space the gunner's own view has a fixed exposure (EV100 -1.25, bloom 0.15, blended over 0.3 s; a camera modifier, `PillboxExposureModifier`, local only). A repeater strip on the dome band shows the cockpit radar's ROCK lamp and arrows (steady) and COLLISION (blinking at 1 Hz), dark when the scope is dark. The body sits on the seat (a placeholder pose: thighs forward, shins hanging into the cabin) and turns with the bubble.
 - **Leaving:** `E` or `Space` drops out to the cabin floor under the hatch (or 60 cm fore or aft along the aisle); a passenger within 60 cm is asked to step aside. The same on blackout, disconnect, a new mission, or the part being removed. The ladder rolls up 2 s after the seat empties.
 - The spacewalk tether goes round the collar and dome when the part is fitted.
 
@@ -1550,3 +1550,26 @@ Co-op: the server owns the seat, the ladder and the aim. The gunner's machine se
 Known issues (review by reading, 30 Dec 2026): the findings on seating from outside, `E` to drop out, the radio under the hatch, the aim after a long stall and the sunk body after a lie-down arriving first are fixed in code. The seated pose and the space exposure have not been judged by eye by the reviewer.
 
 Code: `Source/ToTheMoon/Flight/PillboxTurret`, `PillboxGunnerSeat`, `PillboxSeatedPose`, `PilotSeat` (free yaw and seated-pose hooks), `PillboxTest`; `EVA/EvaTetherComponent` (`FTTMEvaTetherPath::Make`), `EVA/EvaPhysicsTypes` (the outline); `Company/UpgradeFit` (the fourth id); `ToTheMoonPlayerController` (`ServerPillboxAim`). Debug (not in Shipping): `Pillbox [man|drop|status]`, `PillboxMeasure [on|off]`, `ttm.PillboxTest`, `ttm.Pillbox.SpaceEV <ev>` (-99 = the turret's value).
+
+### The gun (stage P2)
+
+Status: **Planned for players; the server side is built, needs playtest.** On branch `claude/pillbox-p2` (f9a2a3c to 6fcbfa4). The gun works on the server and can be fired by PillboxBot and the debug command; the player's trigger, heat dial, SAVE cue, results line, sounds and company record counters are still being wired by gameplay-coder. Reviewed by reading only (30 Dec 2026); not built or run by the reviewer. Spec: `Docs/RewardLoop_Plan.md` section 12 "P2: the gun"; build calls and checklist in `Docs/Pillbox_Plan.md`.
+
+Behaviour and numbers (defaults on `UPillboxGunComponent`, mirrored by the `Pillbox.*` rows of `Data/Milestone5_Rewards.csv`; nothing reads the rows yet):
+- 5 bolts/s from alternating barrels, 600 m/s, range 450 m, aim help rock radius + 1.5 m.
+- Heat 7 % a bolt, cools 35 %/s after 0.5 s; full heat locks the gun 4 s, then 40 %.
+- Small rocks shatter in one hit; a medium splits into two smalls on the third; a large only chips. Junk can't be shot, nor can a rock that already touched the hull.
+- SAVE: the busted rock would have hit within 20 s if the ship flew straight on.
+- Armed only in space during Ascent, Flight, or Docking until latched; SAFE otherwise.
+
+Co-op: the gunner predicts heat, bolt and spark; `ServerPillboxFire` (unreliable) sends a sequence, the shot time and the aim. The server checks seat, SAFE, heat, sequence, rate (5.5/s, burst 3), age (rewound at most 0.65 s, refused past 0.95 s) and aim (within 30 deg of the last aim sent), then tests the shot against the ship's rewound pose. Bust records replicate in the field state (up to 96); fragments are rebuilt from them on every machine; late joiners get them without old effects.
+
+Code: `Source/ToTheMoon/Flight/PillboxGun`, `PillboxTurret`, `PillboxGunTest`, `ShipNavComponent` (`GetRewoundPose`); `Hazards/AsteroidField*` (`TraceShot`, `ServerApplyBoltHit`, busts and fragments); `ToTheMoonPlayerController` (`ServerPillboxFire`). Debug (not in Shipping): `Pillbox bot|gun|fire`, `ttm.PillboxGunTest`, `ttm.Field.KeepDebugRocks`, `Tools/Tests/flight/pillbox_gun_headless.sh`.
+
+Known issues (review by reading, 30 Dec 2026, open):
+- On a listen server the host does not see or hear a client gunner's shots.
+- A client gunner's overheat can flicker on and off for about a round trip when the lock ends.
+- The host gunner gets each overheat start and end twice.
+- Fast tapping can predict bolts the server refuses.
+- A split counts as a SAVE even if a fragment still hits.
+- Past 96 busts in one field, busted rocks stay drawn and on the radar.

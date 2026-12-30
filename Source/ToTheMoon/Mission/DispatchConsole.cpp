@@ -156,6 +156,7 @@ namespace TTMDispatchConsoleLocal
 		if (Key == TEXT("PlatesWelded"))			{ OutValue = Record.PlatesWelded; return true; }
 		if (Key == TEXT("SpacewalksCompleted"))		{ OutValue = Record.SpacewalksCompleted; return true; }
 		if (Key == TEXT("RocksBusted"))				{ OutValue = Record.RocksBusted; return true; }
+		if (Key == TEXT("RocksSaved"))				{ OutValue = Record.RocksSaved; return true; }
 		return false;
 	}
 
@@ -170,6 +171,7 @@ namespace TTMDispatchConsoleLocal
 		if (Key == TEXT("PlatesWelded"))			return FString::Printf(TEXT("weld %d hull plate%s first"), Count, S);
 		if (Key == TEXT("SpacewalksCompleted"))		return FString::Printf(TEXT("complete %d spacewalk%s first"), Count, S);
 		if (Key == TEXT("RocksBusted"))				return FString::Printf(TEXT("bust %d rock%s first"), Count, S);
+		if (Key == TEXT("RocksSaved"))				return FString::Printf(TEXT("save the ship from %d rock%s first"), Count, S);
 		return TEXT("coming in a later season");
 	}
 

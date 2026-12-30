@@ -16,6 +16,8 @@
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Preflight/GibbyGroundComponent.h"
 #include "Flight/PillboxGunnerSeat.h"
+#include "Flight/PillboxGunFeedback.h"
+#include "Flight/PillboxTurret.h"
 #include "Flight/ShipNavComponent.h"
 #include "Docking/DockingControlComponent.h"
 #include "Damage/ShipDamageComponent.h"
@@ -888,6 +890,31 @@ void AToTheMoonHUD::DrawHUD()
 		}
 		const bool bSeatedPilot = IsLocalPlayerSeatedPilot();
 		const bool bPillboxGunner = bSeatedPilot && APillboxGunnerSeat::FindGunnerSeatOccupiedBy(GetOwningPawn()) != nullptr;
+		// Pillbox P2: "SAVE!" just above the gunsight (the view's centre) for the gunner, fading (UPillboxGunFeedbackComponent);
+		// everyone hears the sting and reads the cockpit bark in the PA subtitle
+		if (bPillboxGunner)
+		{
+			const APillboxTurret* Turret = APillboxTurret::Get(this);
+			const UPillboxGunFeedbackComponent* GunFx = Turret ? Turret->GetFeedback() : nullptr;
+			const float SaveAlpha = GunFx ? GunFx->GetSaveCueAlpha() : 0.0f;
+			LastSaveCueAlpha = SaveAlpha;
+			if (SaveAlpha > 0.0f)
+			{
+				UFont* BigFont = GEngine->GetLargeFont();
+				const float SaveScale = GetTextScale() * SaveCueTextScale;
+				float TextW = 0.0f;
+				float TextH = 0.0f;
+				Canvas->TextSize(BigFont, TEXT("SAVE!"), TextW, TextH, SaveScale, SaveScale);
+				FLinearColor SaveColour = TTMHudDrawLocal::HudHiVis();
+				SaveColour.A = SaveAlpha;
+				TTMHudDrawLocal::HudDrawText(Canvas, BigFont, SaveScale, TEXT("SAVE!"), Canvas->ClipX * 0.5f - TextW * 0.5f,
+					Canvas->ClipY * SaveCueHeightShare - TextH, SaveColour);
+			}
+		}
+		else
+		{
+			LastSaveCueAlpha = 0.0f;
+		}
 		float PromptBottom = DrawUsePrompt();
 		// R3 editor round: carrying a cargo crate with the Quick-Ratchet fitted, how to let go so it straps itself
 		// ("Look down and let go" from too high a hold); under the use prompt, in its style (local, from the crate's height)

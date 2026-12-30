@@ -779,6 +779,15 @@ public:
 	UFUNCTION(Exec)
 	void Pillbox(const FString& Args);
 
+	/** Pillbox P2 debug, server: PillboxHeat <0-100> sets the gun's heat (100 overheats: the lock, the steam, the ding). */
+	UFUNCTION(Exec)
+	void PillboxHeat(const FString& Percent);
+
+	/** Pillbox P2 debug: the gun, this run's busts and saves, the tuning (server, as Pillbox status), then this machine's
+	 *  own view (heat shown, lamps, needle, what it played) in the log as [Pillbox] PillboxStatus here: ... */
+	UFUNCTION(Exec)
+	void PillboxStatus();
+
 	/** Pillbox P1, this machine: PillboxMeasure on|off logs the M1-M5 numbers ([Pillbox] M1 ... lines) in a field. */
 	UFUNCTION(Exec)
 	void PillboxMeasure(const FString& OnOff);

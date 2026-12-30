@@ -56,6 +56,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Flight/CopilotSeat.h"
 #include "Flight/PilotSeat.h"
+#include "Flight/PillboxGun.h"
 #include "Flight/CrewJumpSeat.h"
 #include "EVA/OutsideStateComponent.h"
 #include "Hazards/AsteroidFieldComponent.h"
@@ -2063,34 +2064,107 @@ namespace TTMPillboxTestLocal
 				Next(Now, 2.0);
 				return true;
 			case 3:
-			{
 				CheckParts(Turret, TEXT("hudshots, manned, aim 0/-2.5"));
-				// The keys are still listed (12 s after sitting): the panel at its tallest
-				const FVector2D Size = Hud ? Hud->GetLastCanvasSize() : FVector2D::ZeroVector;
-				const FBox2D Panel = Hud ? Hud->GetLastGunnerPanelRect() : FBox2D(ForceInit);
-				const FBox2D Row = Hud ? Hud->GetLastGunnerVitalsRect() : FBox2D(ForceInit);
-				const float Share = Hud ? Hud->GetGunnerCornerWidthShare() : 0.26f;
-				Check(Size.X > 0.0f && Panel.bIsValid && Panel.Max.X <= Size.X * Share + 1.0f && Panel.Max.Y <= Size.Y && Panel.Min.Y >= 0.0f,
-					FString::Printf(TEXT("hudshots %.0fx%.0f: the ROCK-BUSTER panel x %.0f-%.0f (%.1f-%.1f %%), y %.0f-%.0f (want right edge within %.0f %%)"),
-						Size.X, Size.Y, Panel.Min.X, Panel.Max.X, 100.0f * Panel.Min.X / FMath::Max(1.0f, Size.X), 100.0f * Panel.Max.X / FMath::Max(1.0f, Size.X),
-						Panel.Min.Y, Panel.Max.Y, 100.0f * Share));
-				Check(Row.bIsValid && Row.Min.X >= Size.X * (1.0f - Share) - 1.0f && Row.Max.X <= Size.X && Row.Max.Y <= Size.Y,
-					FString::Printf(TEXT("hudshots %.0fx%.0f: the vitals row x %.0f-%.0f (%.1f-%.1f %%), y %.0f-%.0f (want left edge from %.0f %%)"),
-						Size.X, Size.Y, Row.Min.X, Row.Max.X, 100.0f * Row.Min.X / FMath::Max(1.0f, Size.X), 100.0f * Row.Max.X / FMath::Max(1.0f, Size.X),
-						Row.Min.Y, Row.Max.Y, 100.0f * (1.0f - Share)));
-				const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Shots/P1")
-					/ FString::Printf(TEXT("pb_hud_%.0fx%.0f.png"), Size.X, Size.Y));
-				FScreenshotRequest::RequestScreenshot(File, true, false);
-				Check(true, FString::Printf(TEXT("hudshots: shot %s"), *File));
+				// The keys are still listed (12 s after sitting): the panel at its tallest, SAFE on the ground
+				HudShotState(W, PC, Turret, Hud, TEXT("SAFE"), TEXT("safe"));
+				// Pillbox P2: the other states in space (ARMED, HEAT, OVERHEATED), each clear of the repeater
+				Exec(W, TEXT("EventBlowoutRoll off"));
+				Exec(W, TEXT("NavFieldGod on"));
+				Exec(W, TEXT("PreflightAllDone"));
+				Exec(W, TEXT("ReadyToLaunch"));
 				Next(Now, 1.5);
 				return true;
-			}
 			case 4:
+				Exec(W, TEXT("LaunchNow"));
+				Exec(W, TEXT("NavAuto on"));
+				Next(Now, 1.0);
+				return true;
+			case 5:
+				if (Turret.GetGun() && Turret.GetGun()->IsArmed())
+				{
+					Exec(W, TEXT("PillboxHeat 0"));
+					LookTurret(PC, Turret, 0.0f, -2.5f);
+					Next(Now, 2.0);
+				}
+				else if (Now - StepStart > 200.0)
+				{
+					Check(false, TEXT("hudshots: never ARMED after the launch"));
+					return Finish();
+				}
+				return true;
+			case 6:
+				HudShotState(W, PC, Turret, Hud, TEXT("ARMED"), TEXT("armed"));
+				Exec(W, TEXT("PillboxHeat 85"));
+				Next(Now, 0.4);
+				return true;
+			case 7:
+				HudShotState(W, PC, Turret, Hud, TEXT("HEAT"), TEXT("heat"));
+				Exec(W, TEXT("PillboxHeat 100"));
+				Next(Now, 0.6);
+				return true;
+			case 8:
+				HudShotState(W, PC, Turret, Hud, TEXT("OVERHEATED"), TEXT("hot"));
+				Next(Now, 1.5);
+				return true;
+			case 9:
 				Exec(W, TEXT("ttm.Pillbox.TestRepeaterLamps 0"));
 				return Finish();
 			default:
 				return Finish();
 			}
+		}
+
+		/** hudshots: the panel says Want, stays in its corner and left of the repeater's left end on screen; the vitals row
+		 *  in its corner; a shot pb_hud_<W>x<H>_<Tag>.png. */
+		void HudShotState(UWorld& W, APlayerController& PC, const APillboxTurret& Turret, const AToTheMoonHUD* Hud, const TCHAR* Want, const TCHAR* Tag)
+		{
+			if (UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(PC.GetPawn()))
+			{
+				// Two alarms on the vitals row (HURT and COLD), the longest it gets in the cabin
+				Vitals->ServerSetVital(TEXT("Health"), 20.0f);
+				Vitals->ServerSetVital(TEXT("Warmth"), 25.0f);
+			}
+			TArray<FString> Lines;
+			bool bAmber = false;
+			APilotSeat::BuildPilotPanelLines(&PC, Lines, bAmber, true);
+			const FString First = Lines.Num() > 0 ? Lines[0] : FString();
+			const FVector2D Size = Hud ? Hud->GetLastCanvasSize() : FVector2D::ZeroVector;
+			const FBox2D Panel = Hud ? Hud->GetLastGunnerPanelRect() : FBox2D(ForceInit);
+			const FBox2D Row = Hud ? Hud->GetLastGunnerVitalsRect() : FBox2D(ForceInit);
+			const float Share = Hud ? Hud->GetGunnerCornerWidthShare() : 0.26f;
+			// The repeater strip's left end on screen: the least X of its bounds' corners in front of the camera
+			float RepeaterLeftX = -1.0f;
+			if (const UStaticMeshComponent* Bar = Turret.GetRepeaterBar())
+			{
+				const FBox Box = Bar->Bounds.GetBox();
+				for (int32 Corner = 0; Corner < 8; ++Corner)
+				{
+					const FVector P((Corner & 1) ? Box.Max.X : Box.Min.X, (Corner & 2) ? Box.Max.Y : Box.Min.Y, (Corner & 4) ? Box.Max.Z : Box.Min.Z);
+					FVector2D Screen;
+					if (PC.ProjectWorldLocationToScreen(P, Screen, false))
+					{
+						RepeaterLeftX = RepeaterLeftX < 0.0f ? Screen.X : FMath::Min(RepeaterLeftX, static_cast<float>(Screen.X));
+					}
+				}
+			}
+			Check(First.Contains(Want), FString::Printf(TEXT("hudshots %s: the panel says '%s'"), Tag, *First));
+			Check(Size.X > 0.0f && Panel.bIsValid && Panel.Max.X <= Size.X * Share + 1.0f && Panel.Max.Y <= Size.Y && Panel.Min.Y >= 0.0f,
+				FString::Printf(TEXT("hudshots %.0fx%.0f %s: the ROCK-BUSTER panel x %.0f-%.0f (%.1f-%.1f %%), y %.0f-%.0f (want right edge within %.0f %%)"),
+					Size.X, Size.Y, Tag, Panel.Min.X, Panel.Max.X, 100.0f * Panel.Min.X / FMath::Max(1.0f, Size.X), 100.0f * Panel.Max.X / FMath::Max(1.0f, Size.X),
+					Panel.Min.Y, Panel.Max.Y, 100.0f * Share));
+			// Windows narrower than 1280 are allowed to overlap (Jake's call via the coordinator, 30 Dec 2026)
+			const bool bRepeaterChecked = Size.X >= 1279.0f && RepeaterLeftX > 0.0f;
+			Check(!bRepeaterChecked || Panel.Max.X < RepeaterLeftX,
+				FString::Printf(TEXT("hudshots %.0fx%.0f %s: the panel's right edge %.0f, the repeater's left end %.0f%s"), Size.X, Size.Y, Tag, Panel.Max.X, RepeaterLeftX,
+					bRepeaterChecked ? TEXT("") : TEXT(" (not checked under 1280 wide)")));
+			Check(Row.bIsValid && Row.Min.X >= Size.X * (1.0f - Share) - 1.0f && Row.Max.X <= Size.X && Row.Max.Y <= Size.Y,
+				FString::Printf(TEXT("hudshots %.0fx%.0f %s: the vitals row x %.0f-%.0f (%.1f-%.1f %%), y %.0f-%.0f (want left edge from %.0f %%)"),
+					Size.X, Size.Y, Tag, Row.Min.X, Row.Max.X, 100.0f * Row.Min.X / FMath::Max(1.0f, Size.X), 100.0f * Row.Max.X / FMath::Max(1.0f, Size.X),
+					Row.Min.Y, Row.Max.Y, 100.0f * (1.0f - Share)));
+			const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Shots/P1")
+				/ FString::Printf(TEXT("pb_hud_%.0fx%.0f_%s.png"), Size.X, Size.Y, Tag));
+			FScreenshotRequest::RequestScreenshot(File, true, false);
+			Check(true, FString::Printf(TEXT("hudshots: shot %s"), *File));
 		}
 
 		bool TickPhases(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)

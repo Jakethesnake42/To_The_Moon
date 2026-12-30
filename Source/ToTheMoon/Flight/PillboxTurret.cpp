@@ -3,6 +3,10 @@
 #include "Flight/PillboxTurret.h"
 #include "Flight/PillboxGunnerSeat.h"
 #include "Flight/PillboxGun.h"
+#include "Flight/PillboxGunFeedback.h"
+#include "Company/RewardsTuning.h"
+#include "Company/CompanyComponent.h"
+#include "Payout/PayoutComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/Character.h"
@@ -64,8 +68,6 @@ namespace TTMPillboxLocal
 	const FVector PillboxEyeOnBubbleFallback(0.0f, 0.0f, 48.0f);
 	const FVector PillboxUseOnLadderFallback(-30.0f, 0.0f, -155.0f);
 
-	/** The heat needle's angle at heat 0 (deg about the dial's Z: 210 - 240 x heat). P1 has no heat. */
-	constexpr float PillboxNeedleColdDeg = 210.0f;
 
 	/** Watchers keep this much of the aim's history (s of the gunner's clock), and a late joiner's first aim within this
 	 *  long of the turret's BeginPlay snaps the look (s). */
@@ -311,6 +313,7 @@ APillboxTurret::APillboxTurret()
 	SafeLamp = MakeMesh(TEXT("SafeLamp"), BubbleMesh);
 	HotLamp = MakeMesh(TEXT("HotLamp"), BubbleMesh);
 	Gun = CreateDefaultSubobject<UPillboxGunComponent>(TEXT("Gun"));
+	Feedback = CreateDefaultSubobject<UPillboxGunFeedbackComponent>(TEXT("GunFeedback"));
 	LadderMesh = MakeMesh(TEXT("LadderMesh"), CollarMesh);
 	RepeaterBar = MakeMesh(TEXT("RepeaterBar"), BubbleMesh);
 	RepeaterRock = MakeMesh(TEXT("RepeaterRock"), RepeaterBar);
@@ -369,6 +372,186 @@ void APillboxTurret::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	DOREPLIFETIME(APillboxTurret, GunnerSeat);
 	DOREPLIFETIME(APillboxTurret, Aim);
 	DOREPLIFETIME(APillboxTurret, bLadderDown);
+	DOREPLIFETIME(APillboxTurret, ServerTuning);
+}
+
+// ---- Pillbox P2 (gameplay-coder): the Pillbox.* rows ----
+
+bool FPillboxGunTuningNet::Matches(const FPillboxGunTuningNet& Other) const
+{
+	auto Near = [](float A, float B) { return FMath::IsNearlyEqual(A, B, 1.0e-4f); };
+	return Near(BoltsPerSecond, Other.BoltsPerSecond) && Near(BoltSpeedMs, Other.BoltSpeedMs) && Near(BoltRangeM, Other.BoltRangeM)
+		&& Near(AimHelpM, Other.AimHelpM) && MediumHits == Other.MediumHits && Near(HeatPerBolt, Other.HeatPerBolt)
+		&& Near(CoolPerSecond, Other.CoolPerSecond) && Near(CoolDelaySeconds, Other.CoolDelaySeconds)
+		&& Near(OverheatLockSeconds, Other.OverheatLockSeconds) && Near(HeatAfterLock, Other.HeatAfterLock)
+		&& Near(RewindMaxSeconds, Other.RewindMaxSeconds) && Near(SplitSpeedMs, Other.SplitSpeedMs) && Near(FragmentOffsetM, Other.FragmentOffsetM);
+}
+
+FString FPillboxGunTuningNet::Describe() const
+{
+	return FString::Printf(TEXT("bolts %.2f/s %.0f m/s %.0f m help %.2f m medium %d | heat %.3f cool %.2f/s after %.2f s lock %.1f s to %.2f | rewind %.2f s | split %.1f m/s offset %.1f m"),
+		BoltsPerSecond, BoltSpeedMs, BoltRangeM, AimHelpM, MediumHits, HeatPerBolt, CoolPerSecond, CoolDelaySeconds,
+		OverheatLockSeconds, HeatAfterLock, RewindMaxSeconds, SplitSpeedMs, FragmentOffsetM);
+}
+
+void APillboxTurret::LoadTuning()
+{
+	// The components' own defaults first (they ARE the CSV's values), then any row the table has
+	FPillboxGunTuningNet T;
+	const UAsteroidFieldComponent* FieldDefaults = GetDefault<UAsteroidFieldComponent>();
+	if (Gun)
+	{
+		T.BoltsPerSecond = Gun->BoltsPerSecond;
+		T.BoltSpeedMs = Gun->BoltSpeedMs;
+		T.BoltRangeM = Gun->BoltRangeM;
+		T.AimHelpM = Gun->AimHelpM;
+		T.MediumHits = Gun->MediumHits;
+		T.HeatPerBolt = Gun->HeatPerBolt;
+		T.CoolPerSecond = Gun->CoolPerSecond;
+		T.CoolDelaySeconds = Gun->CoolDelaySeconds;
+		T.OverheatLockSeconds = Gun->OverheatLockSeconds;
+		T.HeatAfterLock = Gun->HeatAfterLock;
+		T.RewindMaxSeconds = Gun->RewindMaxSeconds;
+	}
+	T.SplitSpeedMs = FieldDefaults ? FieldDefaults->PillboxSplitSpeedMs : 10.0f;
+	T.FragmentOffsetM = FieldDefaults ? FieldDefaults->PillboxFragmentOffsetM : 2.0f;
+	auto Row = [](const TCHAR* Name, float& InOut, float Min)
+	{
+		float Value = 0.0f;
+		if (TTMRewardsTuning::Find(FName(Name), Value))
+		{
+			InOut = FMath::Max(Value, Min);
+		}
+	};
+	Row(TEXT("Pillbox.BoltsPerSecond"), T.BoltsPerSecond, 0.5f);
+	Row(TEXT("Pillbox.BoltSpeedMs"), T.BoltSpeedMs, 50.0f);
+	Row(TEXT("Pillbox.BoltRangeM"), T.BoltRangeM, 50.0f);
+	Row(TEXT("Pillbox.AimHelpM"), T.AimHelpM, 0.0f);
+	float Medium = static_cast<float>(T.MediumHits);
+	Row(TEXT("Pillbox.MediumHits"), Medium, 1.0f);
+	T.MediumHits = FMath::Max(1, FMath::RoundToInt(Medium));
+	Row(TEXT("Pillbox.HeatPerBolt"), T.HeatPerBolt, 0.0f);
+	Row(TEXT("Pillbox.CoolPerSecond"), T.CoolPerSecond, 0.0f);
+	Row(TEXT("Pillbox.CoolDelaySeconds"), T.CoolDelaySeconds, 0.0f);
+	Row(TEXT("Pillbox.OverheatLockSeconds"), T.OverheatLockSeconds, 0.0f);
+	Row(TEXT("Pillbox.HeatAfterLock"), T.HeatAfterLock, 0.0f);
+	Row(TEXT("Pillbox.RewindMaxSeconds"), T.RewindMaxSeconds, 0.05f);
+	Row(TEXT("Pillbox.SplitSpeedMs"), T.SplitSpeedMs, 0.0f);
+	Row(TEXT("Pillbox.FragmentOffsetM"), T.FragmentOffsetM, 0.0f);
+	T.HeatAfterLock = FMath::Clamp(T.HeatAfterLock, 0.0f, 1.0f);
+	T.bValid = true;
+	LocalTuning = T;
+	UE_LOG(LogPillbox, Log, TEXT("[Pillbox] Tuning (%s, %s): %s"), *TTMRewardsTuning::GetSourceName(),
+		HasAuthority() ? TEXT("server") : TEXT("client"), *T.Describe());
+	// A client that already has the server's copy keeps it
+	const FPillboxGunTuningNet& Use = (!HasAuthority() && ServerTuning.bValid) ? ServerTuning : LocalTuning;
+	ApplyTuning(Use);
+	if (HasAuthority())
+	{
+		ServerTuning = LocalTuning;
+		ForceNetUpdate();
+	}
+}
+
+void APillboxTurret::ApplyTuning(const FPillboxGunTuningNet& T)
+{
+	if (!T.bValid)
+	{
+		return;
+	}
+	if (Gun)
+	{
+		Gun->BoltsPerSecond = T.BoltsPerSecond;
+		Gun->BoltSpeedMs = T.BoltSpeedMs;
+		Gun->BoltRangeM = T.BoltRangeM;
+		Gun->AimHelpM = T.AimHelpM;
+		Gun->MediumHits = T.MediumHits;
+		Gun->HeatPerBolt = T.HeatPerBolt;
+		Gun->CoolPerSecond = T.CoolPerSecond;
+		Gun->CoolDelaySeconds = T.CoolDelaySeconds;
+		Gun->OverheatLockSeconds = T.OverheatLockSeconds;
+		Gun->HeatAfterLock = T.HeatAfterLock;
+		Gun->RewindMaxSeconds = T.RewindMaxSeconds;
+	}
+	bTuningOnField = false;
+	if (UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this))
+	{
+		Field->PillboxSplitSpeedMs = T.SplitSpeedMs;
+		Field->PillboxFragmentOffsetM = T.FragmentOffsetM;
+		bTuningOnField = true;
+	}
+}
+
+void APillboxTurret::OnRep_ServerTuning()
+{
+	if (!ServerTuning.bValid)
+	{
+		return;
+	}
+	if (LocalTuning.bValid && !LocalTuning.Matches(ServerTuning))
+	{
+		UE_LOG(LogPillbox, Warning, TEXT("[Pillbox] This client's Pillbox tuning differs from the server's: the server's is used.\n  here:   %s\n  server: %s"),
+			*LocalTuning.Describe(), *ServerTuning.Describe());
+	}
+	ApplyTuning(ServerTuning);
+}
+
+const FPillboxGunTuningNet& APillboxTurret::GetTuningInUse() const
+{
+	return (!HasAuthority() && ServerTuning.bValid) ? ServerTuning : LocalTuning;
+}
+
+FTransform APillboxTurret::GetSteamVentWorld() const
+{
+	static const FName SteamVentSocket(TEXT("SteamVent"));
+	if (CollarMesh && CollarMesh->DoesSocketExist(SteamVentSocket))
+	{
+		return CollarMesh->GetSocketTransform(SteamVentSocket, RTS_World);
+	}
+	// No socket: under the collar, pointing down into the cabin
+	return FTransform(GetActorQuat() * FRotator(-90.0f, 0.0f, 0.0f).Quaternion(), GetActorTransform().TransformPosition(FVector(0.0f, 60.0f, -40.0f)));
+}
+
+FVector APillboxTurret::GetNeedleWorld() const
+{
+	return NeedleMesh ? NeedleMesh->GetComponentLocation() : GetActorLocation();
+}
+
+void APillboxTurret::UpdateGunLook(float DeltaSeconds, bool bSnap)
+{
+	// Any side: the needle on the heat this machine shows (the gunner's own prediction, the server's for everyone else)
+	const float Heat = Gun ? FMath::Clamp(Gun->GetHeat01(), 0.0f, 1.0f) : 0.0f;
+	const float Target = FMath::Lerp(NeedleColdDeg, NeedleHotDeg, Heat);
+	ShownNeedleDeg = bSnap ? Target : FMath::FInterpConstantTo(ShownNeedleDeg, Target, FMath::Max(DeltaSeconds, 0.0f), NeedleSwingDegS);
+	if (NeedleMesh)
+	{
+		NeedleMesh->SetRelativeRotation(FRotator(0.0f, ShownNeedleDeg, 0.0f));
+	}
+	// The lamps: SAFE green while the gun won't fire, HOT red through the lock
+	const bool bSafe = !Gun || !Gun->IsArmed();
+	const bool bHot = Gun && Gun->IsOverheated();
+	if (bSafe != bSafeLampLit || bSnap)
+	{
+		bSafeLampLit = bSafe;
+		if (SafeLamp)
+		{
+			if (UStaticMesh* Mesh = TTMFlightDeckAssets::LoadMeshIfPresent(bSafe ? SafeOnMeshAsset : SafeOffMeshAsset))
+			{
+				SafeLamp->SetStaticMesh(Mesh);
+			}
+		}
+	}
+	if (bHot != bHotLampLit || bSnap)
+	{
+		bHotLampLit = bHot;
+		if (HotLamp)
+		{
+			if (UStaticMesh* Mesh = TTMFlightDeckAssets::LoadMeshIfPresent(bHot ? HotOnMeshAsset : HotOffMeshAsset))
+			{
+				HotLamp->SetStaticMesh(Mesh);
+			}
+		}
+	}
 }
 
 void APillboxTurret::OnConstruction(const FTransform& Transform)
@@ -384,6 +567,7 @@ void APillboxTurret::BeginPlay()
 	BeginPlayRealS = TTMPillboxLocal::PillboxRealNow(GetWorld());
 	ApplyMeshes();
 	ApplyFitted(false, false);
+	LoadTuning();
 
 	if (HasAuthority())
 	{
@@ -463,8 +647,8 @@ void APillboxTurret::ApplyMeshes()
 	Put(BarrelLeft, BarrelMeshAsset);
 	Put(BarrelRight, BarrelMeshAsset);
 	Put(NeedleMesh, NeedleMeshAsset);
-	Put(SafeLamp, SafeOnMeshAsset);
-	Put(HotLamp, HotOffMeshAsset);
+	Put(SafeLamp, bSafeLampLit ? SafeOnMeshAsset : SafeOffMeshAsset);
+	Put(HotLamp, bHotLampLit ? HotOnMeshAsset : HotOffMeshAsset);
 	Put(LadderMesh, bLadderShownDown ? LadderDownMeshAsset : LadderRolledMeshAsset);
 	// The repeater: the dome band's strip once it is imported, else the cockpit's threat bar (same socket and lens names)
 	UStaticMesh* BandStrip = RepeaterBar ? TTMFlightDeckAssets::LoadMeshIfPresent(RepeaterBandMeshAsset) : nullptr;
@@ -1040,6 +1224,12 @@ void APillboxTurret::Tick(float DeltaSeconds)
 		return;
 	}
 
+	// The split numbers on the field (on the game state, which a client may get after the turret)
+	if (!bTuningOnField && LocalTuning.bValid)
+	{
+		ApplyTuning(GetTuningInUse());
+	}
+
 	// The fit, on every machine (the replicated ownership plus ttm.Upgrade.Force)
 	const UUpgradeFitSubsystem* Fit = UUpgradeFitSubsystem::Get(this);
 	if (Fit && Fit->IsSeeded())
@@ -1115,10 +1305,7 @@ void APillboxTurret::UpdateLook(float DeltaSeconds, bool bSnap)
 				Barrel->SetRelativeRotation(FRotator(ShownPitchDeg, 0.0f, 0.0f));
 			}
 		}
-		if (NeedleMesh)
-		{
-			NeedleMesh->SetRelativeRotation(FRotator(0.0f, TTMPillboxLocal::PillboxNeedleColdDeg, 0.0f));
-		}
+		UpdateGunLook(DeltaSeconds, bSnap);
 	}
 
 	// The ladder (and its sound once per change after the first look)
@@ -1557,8 +1744,8 @@ void APillboxTurret::RunServerCommand(APlayerController* PC, const FString& Args
 			}
 			const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(PC);
 			const double ShotTime = Field ? Field->GetRenderServerTime() : 0.0;
-			static uint16 DebugSeq = 30000;
-			const EPillboxShotRefusal Refusal = GunComponent->ServerHandleShot(PC, ++DebugSeq, ShotTime,
+			// Outside the gunner's shot sequence (a debug sequence would block the gunner's real shots after it)
+			const EPillboxShotRefusal Refusal = GunComponent->ServerDebugFire(PC, ShotTime,
 				FPillboxAimNet::QuantizeYaw(Yaw), FPillboxAimNet::QuantizePitch(Pitch));
 			OutLines.Add(FString::Printf(TEXT("fire %.1f/%.1f: %s"), Yaw, Pitch,
 				Refusal == EPillboxShotRefusal::None ? TEXT("taken") : *StaticEnum<EPillboxShotRefusal>()->GetNameStringByValue(static_cast<int64>(Refusal))));
@@ -1567,6 +1754,22 @@ void APillboxTurret::RunServerCommand(APlayerController* PC, const FString& Args
 		{
 			OutLines.Add(GunComponent->DescribeState());
 		}
+	}
+	else if (First == TEXT("heat"))
+	{
+		// Pillbox P2 (gameplay-coder): PillboxHeat <0-100>; 100 overheats as a bolt would
+		UPillboxGunComponent* GunComponent = Turret->Gun;
+		if (!GunComponent || Words.Num() < 2 || !Words[1].IsNumeric())
+		{
+			OutLines.Add(TEXT("usage: Pillbox heat <0-100>"));
+			return;
+		}
+		GunComponent->ServerDebugSetHeat(FCString::Atof(*Words[1]) / 100.0f);
+		OutLines.Add(GunComponent->DescribeState());
+	}
+	else if (First == TEXT("tuning"))
+	{
+		OutLines.Add(FString::Printf(TEXT("tuning (%s): %s"), *TTMRewardsTuning::GetSourceName(), *Turret->GetTuningInUse().Describe()));
 	}
 	else if (First == TEXT("drop"))
 	{
@@ -1577,6 +1780,29 @@ void APillboxTurret::RunServerCommand(APlayerController* PC, const FString& Args
 	else
 	{
 		OutLines.Add(FString::Printf(TEXT("Status: %s"), *Turret->DescribeState()));
+		// Pillbox P2 (gameplay-coder): the gun, the run's busts and saves, the tuning, what the host's machine played
+		if (Turret->Gun)
+		{
+			OutLines.Add(Turret->Gun->DescribeState());
+		}
+		if (const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(PC))
+		{
+			OutLines.Add(FString::Printf(TEXT("field: busted %d, saved %d this run."), Field->GetNetState().RocksBusted, Field->GetNetState().RocksSaved));
+		}
+		{
+			const UPayoutComponent* Payout = UPayoutComponent::Get(PC);
+			const UCompanyComponent* Company = UCompanyComponent::Get(PC);
+			OutLines.Add(FString::Printf(TEXT("results: busted %d, saved %d | record: busted %d, saved %d."),
+				Payout ? Payout->GetRunSummary().RocksBusted : -1, Payout ? Payout->GetRunSummary().RocksSaved : -1,
+				Company ? Company->GetNetState().Company.Record.RocksBusted : -1, Company ? Company->GetNetState().Company.Record.RocksSaved : -1));
+		}
+		OutLines.Add(FString::Printf(TEXT("tuning (%s): %s"), *TTMRewardsTuning::GetSourceName(), *Turret->GetTuningInUse().Describe()));
+		if (const UPillboxGunFeedbackComponent* Fx = Turret->Feedback)
+		{
+			const UPillboxGunFeedbackComponent::FPillboxFeedbackCounts& C = Fx->GetCounts();
+			OutLines.Add(FString::Printf(TEXT("host feedback: shots %d flashes %d sparks %d steams %d busts %d chips %d saves %d barks %d dry clicks %d."),
+				C.Shots, C.Flashes, C.Sparks, C.Steams, C.Busts, C.Chips, C.Saves, C.Barks, C.DryClicks));
+		}
 	}
 #endif
 }

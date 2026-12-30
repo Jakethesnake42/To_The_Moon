@@ -4,6 +4,9 @@
 #include "Flight/PillboxTurret.h"
 #include "Flight/PillboxSeatedPose.h"
 #include "Flight/PillboxExposureModifier.h"
+#include "Flight/PillboxGun.h"
+#include "Flight/PillboxGunFeedback.h"
+#include "HAL/IConsoleManager.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -444,13 +447,39 @@ bool APillboxGunnerSeat::ServerMoveToExit(APawn* Pawn)
 	return false;
 }
 
+#if !UE_BUILD_SHIPPING
+namespace TTMPillboxSeatLocal
+{
+	/** Tests: hold the trigger on this machine's seated gunner (as if LMB were held). Per process. */
+	int32 PillboxSeatTestTrigger = 0;
+	FAutoConsoleVariableRef CVarPillboxSeatTestTrigger(TEXT("ttm.Pillbox.HoldTrigger"), PillboxSeatTestTrigger,
+		TEXT("Tests: 1 holds the Rock-Buster's trigger for this machine's seated gunner (0 lets go)."));
+}
+#endif
+
 bool APillboxGunnerSeat::BuildOwnPanelLines(const APlayerController* PC, TArray<FString>& OutLines, bool& bOutHintAmber, bool bShowKeys) const
 {
 	const APillboxTurret* Turret = GetTurret();
+	const UPillboxGunComponent* Gun = Turret ? Turret->GetGun() : nullptr;
 	bOutHintAmber = false;
-	OutLines.Add(FString::Printf(TEXT("ROCK-BUSTER  |  SAFE (no gun fitted yet)%s"),
+	// Pillbox P2: the gun's state as this machine shows it (the gunner's own predicted heat)
+	FString State;
+	if (!Gun || !Gun->IsArmed())
+	{
+		State = TEXT("SAFE (arms in space flight)");
+	}
+	else if (Gun->IsOverheated())
+	{
+		State = FString::Printf(TEXT("OVERHEATED  %.0f s"), FMath::CeilToFloat(Gun->GetOverheatSecondsLeft()));
+		bOutHintAmber = true;
+	}
+	else
+	{
+		State = FString::Printf(TEXT("ARMED  |  HEAT %d %%"), FMath::RoundToInt(Gun->GetHeat01() * 100.0f));
+	}
+	OutLines.Add(FString::Printf(TEXT("ROCK-BUSTER  |  %s%s"), *State,
 		(Turret && Turret->IsCollarStopShown()) ? TEXT("  |  COLLAR") : TEXT("")));
-	OutLines.Add(bShowKeys ? TEXT("[Mouse] look all round   [Space] drop out to the cabin") : TEXT("[Space] drop out"));
+	OutLines.Add(bShowKeys ? TEXT("[LMB] hold to fire   [Mouse] look all round   [Space] drop out to the cabin") : TEXT("[LMB] fire   [Space] drop out"));
 	return true;
 }
 
@@ -553,13 +582,37 @@ void APillboxGunnerSeat::UpdateLocalGunner(float DeltaSeconds)
 	}
 	Turret->SetLocalAim(PC, PC->GetControlRotation());
 
-	// P1: the gun is SAFE everywhere: the trigger only clicks (the raw key: the seat's context eats it for the grabber)
-	const bool bDown = PC->IsInputKeyDown(EKeys::LeftMouseButton) || PC->IsInputKeyDown(EKeys::Gamepad_RightTrigger);
-	if (bDown && !bTriggerWasDown)
+	// Pillbox P2: hold to fire (LMB or the gamepad's right trigger; the raw key: the seat's context eats it for the
+	// grabber). The gun paces the bolts; SAFE or locked gives one dry click per pull, never silence.
+	bool bDown = PC->IsInputKeyDown(EKeys::LeftMouseButton) || PC->IsInputKeyDown(EKeys::Gamepad_RightTrigger);
+#if !UE_BUILD_SHIPPING
+	bDown = bDown || TTMPillboxSeatLocal::PillboxSeatTestTrigger != 0;
+#endif
+	if (!bDown)
 	{
-		Turret->PlayDryClick();
+		bTriggerWasDown = false;
+		bDryClickedThisPull = false;
+		return;
 	}
-	bTriggerWasDown = bDown;
+	UPillboxGunComponent* Gun = Turret->GetGun();
+	const FVector AimDir = PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraRotation().Vector() : PC->GetControlRotation().Vector();
+	const EPillboxFireResult Result = Gun ? Gun->LocalTryFire(PC, AimDir) : EPillboxFireResult::NotFitted;
+	LastFireResult = Result;
+	const bool bRefused = Result == EPillboxFireResult::Safe || Result == EPillboxFireResult::Overheated
+		|| Result == EPillboxFireResult::NotFitted;
+	if (bRefused && !bDryClickedThisPull)
+	{
+		bDryClickedThisPull = true;
+		if (UPillboxGunFeedbackComponent* Fx = Turret->GetFeedback())
+		{
+			Fx->PlayDryClick();
+		}
+		else
+		{
+			Turret->PlayDryClick();
+		}
+	}
+	bTriggerWasDown = true;
 }
 
 #undef LOCTEXT_NAMESPACE
