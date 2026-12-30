@@ -11,7 +11,7 @@ M_SkyGradient  unlit, two-sided, Is Sky. For a sphere around the viewer (the fie
              sphere's own +Z, mirrored below the horizon, so the Far layer's rotation carries the horizon)
     sky    = lerp(lerp(HorizonColour, BandColour, smoothstep(0, BandHeight, e)), ZenithColour,
                   smoothstep(BandHeight, ZenithHeight, e))        (ZenithHeight: art Review 3 M2)
-    stars  = T_Sky_Stars (engine, UV x8 x4, as M_Starfield) x StarStrength x StarAlpha
+    stars  = T_Stars_Sky (UV x1, as M_Starfield; Pillbox Review 2) x StarStrength x StarAlpha
     Emissive = sky x SkyStrength x EyeAdaptationInverse + stars
   Parameters: ZenithColour, BandColour, HorizonColour (linear), BandHeight, ZenithHeight, StarAlpha, StarStrength (4),
   SkyStrength (1). Keep ZenithHeight above BandHeight (every key in the CSV does).
@@ -125,8 +125,9 @@ ss = sparam(m, 'SkyStrength', 1.0, -220, 40)
 eai = node(m, unreal.MaterialExpressionEyeAdaptationInverse, -220, 140)
 m1 = node(m, unreal.MaterialExpressionMultiply, -40, -60)
 m2 = node(m, unreal.MaterialExpressionMultiply, 100, -20)
-tc = node(m, unreal.MaterialExpressionTextureCoordinate, -650, 600, u_tiling=8.0, v_tiling=4.0)
-tx = node(m, unreal.MaterialExpressionTextureSample, -450, 600, texture=unreal.load_asset('/Engine/EngineSky/T_Sky_Stars'))
+# Pillbox Review 2: the stars are T_Stars_Sky (build_star_sky.py / import_star_sky.py), once over the sphere
+tc = node(m, unreal.MaterialExpressionTextureCoordinate, -650, 600, u_tiling=1.0, v_tiling=1.0)
+tx = node(m, unreal.MaterialExpressionTextureSample, -450, 600, texture=unreal.load_asset('/Game/Art/FirstPlayable/Textures/T_Stars_Sky'))
 st = sparam(m, 'StarStrength', 4.0, -450, 780)
 sa = sparam(m, 'StarAlpha', 0.0, -450, 860)
 m3 = node(m, unreal.MaterialExpressionMultiply, -220, 640)
