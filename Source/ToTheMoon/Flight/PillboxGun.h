@@ -117,7 +117,9 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Pillbox|Gun")
 	FPillboxShotFiredSignature OnShotFired;
 
-	/** Every machine: the gun overheated (true) or the lock ended (false). The gunner's machine fires it predicted. */
+	/** Every machine: the gun overheated (true) or the lock ended (false), once per machine per change. The gunner's
+	 *  machine fires it predicted (or on adopting the server's lock while it still runs); a listen host fires it once even
+	 *  when its own prediction and the server's lock both change. */
 	UPROPERTY(BlueprintAssignable, Category = "Pillbox|Gun")
 	FPillboxOverheatSignature OnOverheat;
 
@@ -128,12 +130,19 @@ public:
 	 *  Returns the refusal (None = taken, hit or miss). */
 	EPillboxShotRefusal ServerHandleShot(APlayerController* PC, uint16 Seq, double ShotServerTime, uint16 AimYawQ, uint16 AimPitchQ);
 
+	/** Server debug (Pillbox fire [yaw pitch]): a shot for the seated gunner outside the shot sequence, so the gunner's own
+	 *  sequence goes on untouched (every other check as a real shot). */
+	EPillboxShotRefusal ServerDebugFire(APlayerController* PC, double ShotServerTime, uint16 AimYawQ, uint16 AimPitchQ);
+
 	/** Server: the armed rule now (in space, flying, not latched). */
 	bool ServerComputeArmed() const;
 
 	/** Server debug: PillboxBot on|off (aims and fires itself through ServerHandleShot; no gunner needed). */
 	void SetBot(bool bOn);
 	bool IsBotOn() const { return bBot; }
+
+	/** Server debug (PillboxHeat <0-100>, gameplay-coder): set the heat; 100 overheats (the lock, as a bolt would). */
+	void ServerDebugSetHeat(float Heat01);
 
 	/** Server debug: one line of state, and the counters since the last reset. */
 	FString DescribeState() const;
@@ -165,6 +174,19 @@ public:
 	/** Tests: the next local shot sequence (a forged send continues the gunner's own, so the real ones after it are new). */
 	uint16 TakeLocalSeqForTest() { return ++LocalSeq; }
 
+	/** Tests: OnOverheat and OnShotFired broadcasts on this machine so far, and predicted sparks skipped because the
+	 *  shot would reach the server too old to count. */
+	int32 GetOverheatEventCount() const { return OverheatEvents; }
+	int32 GetShotFiredEventCount() const { return ShotFiredEvents; }
+	int32 GetSkippedSparkCount() const { return SkippedSparks; }
+
+	/** The trigger's rate, the same token bucket on both sides (TTMPillboxGunLocal::PillboxGunRateRefill): the gunner's
+	 *  machine at BoltsPerSecond, at most this many bolts deep (a held trigger keeps an even 5/s whatever the frame rate;
+	 *  a tap after a pause can't come sooner than half a gap); the server at BoltsPerSecond x (1 + RateSlack), RateBurst
+	 *  deep, so a gunner keeping to the local rule is never refused while network bunching stays under
+	 *  RateBurst - LocalRateBurst bolts. */
+	static constexpr float LocalRateBurst = 1.5f;
+
 	/** Builds the shot query for this machine (the eye and aim in the pivot frame, the tuning, this machine's draw
 	 *  compression). False without a field or exterior. */
 	bool MakeShotQuery(const FVector& AimDirWorld, double ShotServerTime, FAsteroidShotQuery& OutQuery) const;
@@ -172,7 +194,8 @@ public:
 	/** The aim (world) for turret-frame yaw / pitch. */
 	FVector TurretAimToWorld(float YawDeg, float PitchDeg) const;
 
-	// ---- Tuning (the defaults ARE the Data/Milestone5_Rewards.csv Pillbox.* rows of the same names) ----
+	// ---- Tuning (the defaults ARE the Data/Milestone5_Rewards.csv Pillbox.* rows of the same names; APillboxTurret
+	// applies the rows over them on every machine from TTMRewardsTuning, the server's values replicated) ----
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Gun", meta = (ClampMin = "0.5"))
 	float BoltsPerSecond = 5.0f;
@@ -218,6 +241,11 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Net", meta = (ClampMin = "0"))
 	float StaleSlackSeconds = 0.3f;
+
+	/** The gunner's machine: a predicted overheat the server never confirmed (its shots refused or lost) is let go this
+	 *  long after the last bolt (s), back to the server's heat, so a refused shot can't leave the gun locked here. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Net", meta = (ClampMin = "0.2"))
+	float PredictedLockReleaseSeconds = 1.0f;
 
 	/** A shot's aim must be within this of the last aim the gunner sent (deg; the aim sends are 20 Hz while moving). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Net", meta = (ClampMin = "1"))
@@ -330,7 +358,8 @@ private:
 	// ---- Local prediction (the gunner's machine) ----
 	FPillboxHeat LocalHeat;
 	bool bLocalActive = false;
-	double LocalNextShotTime = 0.0;
+	float LocalRateTokens = LocalRateBurst;
+	double LocalRateLastReal = 0.0;
 	uint16 LocalSeq = 0;
 	bool bLocalRightBarrel = false;
 	uint8 ShownShotCounter = 0;
@@ -341,6 +370,16 @@ private:
 	bool bShownOverheated = false;
 	int32 PredictedHits = 0;
 	int32 PredictedShots = 0;
+	int32 OverheatEvents = 0;
+	int32 ShotFiredEvents = 0;
+	int32 SkippedSparks = 0;
+	/** ServerDebugFire: the next ServerHandleShot skips the sequence check and leaves the gunner's sequence alone. */
+	bool bDebugShotNoSeq = false;
+
+	/** OnOverheat, once per machine per change (the server's and the gunner's prediction both call it on a host). */
+	void ShowOverheat(bool bOn);
+	/** OnShotFired, counted. */
+	void BroadcastShotFired(bool bRightBarrel);
 
 	// ---- PillboxBot (server debug) ----
 	bool bBot = false;

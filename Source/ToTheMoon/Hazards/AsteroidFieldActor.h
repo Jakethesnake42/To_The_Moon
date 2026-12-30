@@ -54,8 +54,10 @@ public:
 	 *  User.Chunks (int: ShatterChunks for a small rock breaking, BounceChunks for a medium or large one chipping),
 	 *  User.HitNormal (vec3, world, unit, from the hull out toward the rock) and User.RockVelocity (vec3, world cm/s, the
 	 *  rock's velocity relative to the ship before the contact). NS_RockShatter does not read the last two yet (TODO for
-	 *  editor-operator: aim the chunk cone along User.HitNormal and add 30 % of User.RockVelocity). */
-	void PlayShatter(const FVector& WorldLocation, float Scale, bool bBounce, const FVector& HitNormalWorld, const FVector& RockVelocityWorldCmS) const;
+	 *  editor-operator: aim the chunk cone along User.HitNormal and add 30 % of User.RockVelocity).
+	 *  ChunksOverride >= 0 sets User.Chunks itself (Pillbox busts: ShatterChunks, SplitChunks, BounceChunks). */
+	void PlayShatter(const FVector& WorldLocation, float Scale, bool bBounce, const FVector& HitNormalWorld, const FVector& RockVelocityWorldCmS,
+		int32 ChunksOverride = -1) const;
 
 	// ---- Draw knobs (cosmetic) ----
 
@@ -126,6 +128,10 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Asteroids|FX", meta = (ClampMin = "0"))
 	int32 BounceChunks = 4;
+
+	/** Pillbox P2: User.Chunks for a medium split by the gun (a bust is ShatterChunks, a chip BounceChunks). */
+	UPROPERTY(EditAnywhere, Category = "Asteroids|FX", meta = (ClampMin = "0"))
+	int32 SplitChunks = 6;
 
 	/** The burst starts this far outside the hull capsule along the hit normal (cm), clear of the hull and the glass. */
 	UPROPERTY(EditAnywhere, Category = "Asteroids|FX", meta = (ClampMin = "0"))

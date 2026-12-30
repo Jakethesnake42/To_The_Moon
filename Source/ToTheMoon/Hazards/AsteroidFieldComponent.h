@@ -100,7 +100,8 @@ public:
 	static constexpr int32 DebugRockIndexBase = 240;
 	static constexpr int32 MaxDebugRocks = 8;
 	static constexpr int32 MaxReplicatedHits = 16;
-	/** Pillbox P2: busts kept in the replicated list (the plan's 48 raised: a busy gunner on a full field busts more). */
+	/** Pillbox P2: busts kept in the replicated list (the plan's 48 raised: a busy gunner on a full field busts more). At
+	 *  the cap a bust is refused: the rock stays whole and solid everywhere, the bolt only chips it. */
 	static constexpr int32 MaxReplicatedBusts = 96;
 
 	/** The field component on the world's game state. Any side. */
@@ -507,10 +508,35 @@ private:
 	/** True for the NavRock rocks and their fragments (they outlive a field's wake). */
 	static bool IsDebugFamily(int32 RockIndex);
 
-	/** Server: bolt hits per rock (this field / these debug rocks), per-fragment flags, busts past the replicated cap. */
+	/** Server: bolt hits per rock (this field / these debug rocks), per-fragment flags. */
 	TMap<int32, uint8> ServerBoltHits;
 	TMap<int32, FRockServerFlags> FragmentFlags;
-	TSet<int32> ServerOverflowBusts;
+	/** Server: a split threat whose fragments still hit (parent -> fragments due to hit not yet busted). Its one SAVE comes
+	 *  when the last of them is busted ([Claude, 30 Dec 2026], Docs/Pillbox_Plan.md). */
+	TMap<int32, uint8> PendingSplitSaves;
+	/** Server: the fragments due to hit that owe their parent's SAVE. */
+	TSet<int32> SaveOwingFragments;
+	/** Server: drops the pending split saves of the rocks Pred picks (and their fragments). */
+	template <typename PredType>
+	void RemovePendingSaves(PredType Pred)
+	{
+		for (auto It = PendingSplitSaves.CreateIterator(); It; ++It)
+		{
+			if (Pred(It.Key()))
+			{
+				It.RemoveCurrent();
+			}
+		}
+		for (auto It = SaveOwingFragments.CreateIterator(); It; ++It)
+		{
+			if (Pred(*It))
+			{
+				It.RemoveCurrent();
+			}
+		}
+	}
+	/** Server: the rock touched the hull already (its hit may not be in the replicated list: that keeps 16). */
+	bool IsServerSpent(int32 RockIndex) const;
 	bool IsServerBusted(int32 RockIndex) const;
 	FRockServerFlags& FlagsFor(int32 RockIndex);
 

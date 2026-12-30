@@ -492,7 +492,7 @@ void AAsteroidFieldActor::UpdatePlacement()
 }
 
 void AAsteroidFieldActor::PlayShatter(const FVector& WorldLocation, float Scale, bool bBounce, const FVector& HitNormalWorld,
-	const FVector& RockVelocityWorldCmS) const
+	const FVector& RockVelocityWorldCmS, int32 ChunksOverride) const
 {
 	UNiagaraSystem* System = TTMAsteroidActorLocal::ActorLoadIfPresent(ShatterSystem);
 	if (!System)
@@ -507,7 +507,7 @@ void AAsteroidFieldActor::PlayShatter(const FVector& WorldLocation, float Scale,
 		/*bAutoDestroy*/ true, /*bAutoActivate*/ true, ENCPoolMethod::None, /*bPreCullCheck*/ false);
 	if (Effect)
 	{
-		Effect->SetVariableInt(FName(TEXT("User.Chunks")), bBounce ? BounceChunks : ShatterChunks);
+		Effect->SetVariableInt(FName(TEXT("User.Chunks")), ChunksOverride >= 0 ? ChunksOverride : (bBounce ? BounceChunks : ShatterChunks));
 		Effect->SetVariableVec3(FName(TEXT("User.HitNormal")), HitNormalWorld.GetSafeNormal());
 		Effect->SetVariableVec3(FName(TEXT("User.RockVelocity")), RockVelocityWorldCmS);
 	}

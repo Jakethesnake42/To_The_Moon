@@ -680,9 +680,16 @@ struct FAsteroidBust
 	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
 	EAsteroidBustKind Kind = EAsteroidBustKind::Shatter;
 
-	/** The rock was on its way to touch the hit shape (its own path against the ship's straight course): a SAVE. */
+	/** A SAVE, once per threat: a rock on its way to touch the hit shape (its own path against the ship's straight
+	 *  course) shattered; a split threat whose fragments both miss; or the last of a split threat's fragments due to hit
+	 *  busted ([Claude, 30 Dec 2026]). */
 	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
 	bool bSave = false;
+
+	/** A split of a threat: how many of its fragments were still due to hit at the split (0-2). Above 0, the split is not
+	 *  the SAVE; busting those fragments is. */
+	UPROPERTY()
+	uint8 FragmentsDue = 0;
 
 	/** The bust's server time (the bolt's contact). */
 	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
@@ -849,6 +856,10 @@ struct FAsteroidBustEvent
 
 	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
 	bool bSave = false;
+
+	/** A split of a threat with fragments still due to hit (0-2): the SAVE waits for them (a "not yet" cue). */
+	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
+	int32 FragmentsDue = 0;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
 	EAsteroidRockSize Size = EAsteroidRockSize::Small;

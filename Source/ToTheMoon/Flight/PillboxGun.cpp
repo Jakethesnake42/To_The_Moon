@@ -38,6 +38,15 @@ namespace TTMPillboxGunLocal
 		return World ? World->GetRealTimeSeconds() : FPlatformTime::Seconds();
 	}
 
+	/** The trigger's rate rule, on both sides: a bucket refilled at PerSecond, Burst deep. True when it holds a bolt; the
+	 *  caller takes it (Tokens -= 1) once the shot goes. */
+	bool PillboxGunRateRefill(float& Tokens, double& LastTime, double Now, float PerSecond, float Burst)
+	{
+		Tokens = FMath::Min(Burst, Tokens + static_cast<float>(FMath::Max(0.0, Now - LastTime)) * PerSecond);
+		LastTime = Now;
+		return Tokens >= 1.0f;
+	}
+
 	const TCHAR* PillboxGunRefusalName(EPillboxShotRefusal Refusal)
 	{
 		switch (Refusal)
@@ -274,8 +283,10 @@ EPillboxShotRefusal UPillboxGunComponent::ServerHandleShot(APlayerController* PC
 		return Refuse(EPillboxShotRefusal::Overheated, FString());
 	}
 
-	// No replays: each shot's sequence must be newer than the last taken from this sender
-	if (!bBotShot)
+	// No replays: each shot's sequence must be newer than the last taken from this sender (a debug fire has none)
+	const bool bNoSeq = bDebugShotNoSeq;
+	bDebugShotNoSeq = false;
+	if (!bBotShot && !bNoSeq)
 	{
 		if (SeqOwner.Get() != PC)
 		{
@@ -288,11 +299,10 @@ EPillboxShotRefusal UPillboxGunComponent::ServerHandleShot(APlayerController* PC
 		}
 	}
 
-	// The rate: a bucket refilled at BoltsPerSecond (+ slack), RateBurst deep
+	// The rate: the gunner's bucket rule, with slack (BoltsPerSecond + RateSlack, RateBurst deep); the bolt is taken
+	// from it further down, once the shot passes every check
 	const double Now = ServerNow();
-	RateTokens = FMath::Min(RateBurst, RateTokens + static_cast<float>(Now - RateLastTime) * BoltsPerSecond * (1.0f + RateSlack));
-	RateLastTime = Now;
-	if (RateTokens < 1.0f)
+	if (!PillboxGunRateRefill(RateTokens, RateLastTime, Now, BoltsPerSecond * (1.0f + RateSlack), FMath::Max(RateBurst, LocalRateBurst)))
 	{
 		return Refuse(EPillboxShotRefusal::Rate, FString::Printf(TEXT("%.2f tokens"), RateTokens));
 	}
@@ -334,7 +344,7 @@ EPillboxShotRefusal UPillboxGunComponent::ServerHandleShot(APlayerController* PC
 
 	// Taken: the bolt leaves (heat, the counter the watchers draw from), whatever it meets
 	RateTokens -= 1.0f;
-	if (!bBotShot)
+	if (!bBotShot && !bNoSeq)
 	{
 		LastSeq = Seq;
 		bSeqValid = true;
@@ -345,7 +355,7 @@ EPillboxShotRefusal UPillboxGunComponent::ServerHandleShot(APlayerController* PC
 	{
 		bOverheatedRep = true;
 		OverheatEndServerTime = static_cast<float>(ServerHeat.LockEndTime);
-		OnOverheat.Broadcast(true);
+		ShowOverheat(true);
 		UE_LOG(LogPillbox, Log, TEXT("[Pillbox] OVERHEAT: locked %.1f s."), OverheatLockSeconds);
 	}
 	HeatQ = static_cast<uint8>(FMath::RoundToInt(ServerHeat.Heat * 255.0f));
@@ -356,12 +366,14 @@ EPillboxShotRefusal UPillboxGunComponent::ServerHandleShot(APlayerController* PC
 	Stats.SumShotAgeS += static_cast<float>(Age);
 	GetOwner()->ForceNetUpdate();
 
-	// The host's own bolt is drawn by LocalTryFire; the bot's here (the listen host's screen)
+	// The host's own bolt is drawn by LocalTryFire; the bot's and a remote client gunner's here (the listen host's screen:
+	// OnRep_ShotCounter never runs on the server) [gameplay-coder, 30 Dec: the host saw no bolt and heard no zap]
 	const FVector AimWorld = TurretAimToWorld(Yaw, Pitch);
-	if (bBotShot && GetOwner()->GetNetMode() != NM_DedicatedServer)
+	const bool bRemoteGunnerShot = !bBotShot && PC && !PC->IsLocalController();
+	if ((bBotShot || bRemoteGunnerShot) && GetOwner()->GetNetMode() != NM_DedicatedServer)
 	{
 		AddBolt(AimWorld, bServerRightBarrel, BoltRangeM / FMath::Max(BoltSpeedMs, 1.0f));
-		OnShotFired.Broadcast(bServerRightBarrel);
+		BroadcastShotFired(bServerRightBarrel);
 	}
 
 	// The shot test, in what the gunner drew: the ship rewound to the shot time, the rocks where they were then
@@ -424,24 +436,22 @@ EPillboxFireResult UPillboxGunComponent::LocalTryFire(APlayerController* PC, FVe
 		// Start the prediction from the server's state
 		bLocalActive = true;
 		LocalHeat.Heat = static_cast<float>(HeatQ) / 255.0f;
-		LocalHeat.bOverheated = bOverheatedRep;
+		// The server's lock only while it still runs (a lock that ended a moment ago is still true here for a round trip)
+		LocalHeat.bOverheated = bOverheatedRep && static_cast<double>(OverheatEndServerTime) > Now;
 		LocalHeat.LockEndTime = OverheatEndServerTime;
-		bShownOverheated = bOverheatedRep;
 	}
 	if (LocalHeat.bOverheated)
 	{
 		return EPillboxFireResult::Overheated;
 	}
-	if (Now < LocalNextShotTime)
+	// The rate: the same bucket rule as the server, stricter (on this machine's own steady clock: the server-time estimate
+	// can step when it is corrected)
+	const double RealFireNow = TTMPillboxGunLocal::PillboxGunRealNow(GetWorld());
+	if (!TTMPillboxGunLocal::PillboxGunRateRefill(LocalRateTokens, LocalRateLastReal, RealFireNow, FMath::Max(BoltsPerSecond, 0.5f), LocalRateBurst))
 	{
 		return EPillboxFireResult::Cooldown;
 	}
-	// The next bolt from the last one's time (held trigger: an even 5/s whatever the frame rate), never bunched
-	LocalNextShotTime = FMath::Max(LocalNextShotTime + 1.0 / FMath::Max(BoltsPerSecond, 0.5f), Now + 0.5 / FMath::Max(BoltsPerSecond, 0.5f));
-	if (LocalNextShotTime < Now)
-	{
-		LocalNextShotTime = Now + 1.0 / FMath::Max(BoltsPerSecond, 0.5f);
-	}
+	LocalRateTokens -= 1.0f;
 
 	// The aim in the turret frame (what the server checks against the look limits)
 	const FVector AimLocal = Turret->GetActorQuat().UnrotateVector(AimDirWorld.GetSafeNormal());
@@ -461,23 +471,31 @@ EPillboxFireResult UPillboxGunComponent::LocalTryFire(APlayerController* PC, FVe
 	AddShotHeat(LocalHeat, Now);
 	if (!bWasOverheated && LocalHeat.bOverheated)
 	{
-		bShownOverheated = true;
-		OnOverheat.Broadcast(true);
+		ShowOverheat(true);
 	}
 	bLocalRightBarrel = !bLocalRightBarrel;
 	++LocalUnackedShots;
-	LocalLastFireReal = TTMPillboxGunLocal::PillboxGunRealNow(GetWorld());
+	LocalLastFireReal = RealFireNow;
 	AddBolt(AimWorld, bLocalRightBarrel, BoltRangeM / FMath::Max(BoltSpeedMs, 1.0f));
-	OnShotFired.Broadcast(bLocalRightBarrel);
+	BroadcastShotFired(bLocalRightBarrel);
 
-	// The predicted spark: the same shot test on what this machine draws now
+	// The predicted spark: the same shot test on what this machine draws now. Skipped when the shot will reach the server
+	// too old to count (the drawn moment + half the round trip past the rewind limit and its slack): the bolt still flies,
+	// but no spark promises a hit that can't count
 	const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this);
 	const double ShotTime = Field ? Field->GetRenderServerTime() : Now;
+	const APlayerState* ShooterState = PC->PlayerState;
+	const double OneWayS = GetOwner()->HasAuthority() || !ShooterState ? 0.0 : 0.0005 * static_cast<double>(ShooterState->GetPingInMilliseconds());
+	const bool bTooOldToCount = (Now - ShotTime) + OneWayS > static_cast<double>(RewindMaxSeconds + StaleSlackSeconds);
 	++PredictedShots;
 	FAsteroidShipPose Pose;
 	FAsteroidShotQuery Query;
 	FAsteroidShotHit Hit;
-	if (Field && Field->GetRenderShipPose(Pose) && MakeShotQuery(AimWorld, ShotTime, Query) && Field->TraceShot(Query, Pose, Hit))
+	if (bTooOldToCount)
+	{
+		++SkippedSparks;
+	}
+	else if (Field && Field->GetRenderShipPose(Pose) && MakeShotQuery(AimWorld, ShotTime, Query) && Field->TraceShot(Query, Pose, Hit))
 	{
 		++PredictedHits;
 		const AShipExteriorRoot* Exterior = AShipExteriorRoot::Get(this);
@@ -528,7 +546,7 @@ void UPillboxGunComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		if (bLockEnded)
 		{
 			bOverheatedRep = false;
-			OnOverheat.Broadcast(false);
+			ShowOverheat(false);
 			UE_LOG(LogPillbox, Log, TEXT("[Pillbox] The overheat lock ends (heat %.0f %%)."), ServerHeat.Heat * 100.0f);
 			Owner->ForceNetUpdate();
 		}
@@ -555,25 +573,40 @@ void UPillboxGunComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	{
 		bool bLockEnded = false;
 		StepHeat(LocalHeat, Now, DeltaTime, CoolDelaySeconds, CoolPerSecond, HeatAfterLock, bLockEnded);
-		if (bLockEnded && bShownOverheated)
+		if (bLockEnded && !Owner->HasAuthority() && bOverheatedRep && static_cast<double>(OverheatEndServerTime) > Now)
 		{
-			bShownOverheated = false;
-			OnOverheat.Broadcast(false);
+			// The predicted lock ran out before the server's (which began a one-way trip later): the same lock, held on
+			// quietly to the server's end, so the trigger doesn't come back for shots the server would refuse
+			LocalHeat.bOverheated = true;
+			LocalHeat.Heat = 1.0f;
+			LocalHeat.LockEndTime = OverheatEndServerTime;
+		}
+		else if (bLockEnded)
+		{
+			ShowOverheat(false);
 		}
 		// Pulled back to the server's: its overheat wins; otherwise, a round trip after the last shot, its heat
 		const double RealNow = TTMPillboxGunLocal::PillboxGunRealNow(GetWorld());
 		if (!Owner->HasAuthority())
 		{
-			if (bOverheatedRep && !LocalHeat.bOverheated)
+			// The server's lock, adopted only while its end is still ahead: once the lock here ran out, the server's true
+			// stays for up to a round trip and must not lock again
+			if (bOverheatedRep && !LocalHeat.bOverheated && static_cast<double>(OverheatEndServerTime) > Now)
 			{
 				LocalHeat.bOverheated = true;
 				LocalHeat.Heat = 1.0f;
 				LocalHeat.LockEndTime = OverheatEndServerTime;
-				if (!bShownOverheated)
-				{
-					bShownOverheated = true;
-					OnOverheat.Broadcast(true);
-				}
+				ShowOverheat(true);
+			}
+			else if (!bOverheatedRep && LocalHeat.bOverheated && RealNow - LocalLastFireReal > PredictedLockReleaseSeconds)
+			{
+				// gameplay-coder: the lock was only predicted (the server refused or lost the shots that would have done it):
+				// let it go, back to the server's heat, so the trigger works again
+				LocalHeat.bOverheated = false;
+				LocalHeat.Heat = static_cast<float>(HeatQ) / 255.0f;
+				LocalHeat.LastShotTime = Now - CoolDelaySeconds;
+				ShowOverheat(false);
+				UE_LOG(LogPillbox, Log, TEXT("[Pillbox] A predicted overheat the server never took: let go (heat %.0f %%)."), LocalHeat.Heat * 100.0f);
 			}
 			else if (!bOverheatedRep && !LocalHeat.bOverheated && RealNow - LocalLastFireReal > 1.0)
 			{
@@ -599,6 +632,7 @@ void UPillboxGunComponent::HandleMissionStarted(EMissionRunType RunType)
 	// A restart: a cold gun, no lock, the bot's target forgotten (the field's run counters reset themselves)
 	ServerHeat = FPillboxHeat();
 	bOverheatedRep = false;
+	ShowOverheat(false);	// a lock cut short by the restart ends here too (clients get it from bOverheatedRep)
 	HeatQ = 0;
 	OverheatEndServerTime = 0.0f;
 	BotTarget = INDEX_NONE;
@@ -648,17 +682,41 @@ void UPillboxGunComponent::OnRep_ShotCounter()
 	{
 		bLocalRightBarrel = !bLocalRightBarrel;
 		AddBolt(TurretAimToWorld(Yaw, FMath::Max(Pitch, Turret->GetBarrelPitchFloorDeg(Yaw))), bLocalRightBarrel, BoltRangeM / FMath::Max(BoltSpeedMs, 1.0f));
-		OnShotFired.Broadcast(bLocalRightBarrel);
+		BroadcastShotFired(bLocalRightBarrel);
 	}
 }
 
 void UPillboxGunComponent::OnRep_Overheated()
 {
-	if (!bLocalActive && bShownOverheated != bOverheatedRep)
+	if (!bLocalActive)
 	{
-		bShownOverheated = bOverheatedRep;
-		OnOverheat.Broadcast(bOverheatedRep);
+		ShowOverheat(bOverheatedRep);
 	}
+}
+
+void UPillboxGunComponent::ShowOverheat(bool bOn)
+{
+	if (bShownOverheated == bOn)
+	{
+		return;
+	}
+	bShownOverheated = bOn;
+	++OverheatEvents;
+	OnOverheat.Broadcast(bOn);
+}
+
+void UPillboxGunComponent::BroadcastShotFired(bool bRightBarrel)
+{
+	++ShotFiredEvents;
+	OnShotFired.Broadcast(bRightBarrel);
+}
+
+EPillboxShotRefusal UPillboxGunComponent::ServerDebugFire(APlayerController* PC, double ShotServerTime, uint16 AimYawQ, uint16 AimPitchQ)
+{
+	bDebugShotNoSeq = true;
+	const EPillboxShotRefusal Refusal = ServerHandleShot(PC, 0, ShotServerTime, AimYawQ, AimPitchQ);
+	bDebugShotNoSeq = false;
+	return Refusal;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -843,6 +901,47 @@ void UPillboxGunComponent::TickBot(float DeltaSeconds)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Debug
+
+void UPillboxGunComponent::ServerDebugSetHeat(float Heat01)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority())
+	{
+		return;
+	}
+	const double Now = ServerNow();
+	const float Clamped = FMath::Clamp(Heat01, 0.0f, 1.0f);
+	if (Clamped >= 1.0f - KINDA_SMALL_NUMBER)
+	{
+		// As a bolt would: the lock, the replicated end time, the event
+		if (!ServerHeat.bOverheated)
+		{
+			ServerHeat.Heat = 1.0f;
+			ServerHeat.LastShotTime = Now;
+			ServerHeat.bOverheated = true;
+			ServerHeat.LockEndTime = Now + OverheatLockSeconds;
+			bOverheatedRep = true;
+			OverheatEndServerTime = static_cast<float>(ServerHeat.LockEndTime);
+			ShowOverheat(true);	// physics-netcode: once per machine per change (it was a plain broadcast)
+		}
+	}
+	else
+	{
+		const bool bWasLocked = ServerHeat.bOverheated;
+		ServerHeat.bOverheated = false;
+		ServerHeat.Heat = Clamped;
+		ServerHeat.LastShotTime = Now;
+		if (bWasLocked)
+		{
+			bOverheatedRep = false;
+			ShowOverheat(false);
+		}
+	}
+	HeatQ = static_cast<uint8>(FMath::RoundToInt(ServerHeat.Heat * 255.0f));
+	// The host's own prediction starts again from this
+	LocalHeat = ServerHeat;
+	GetOwner()->ForceNetUpdate();
+	UE_LOG(LogPillbox, Log, TEXT("[Pillbox] PillboxHeat: heat %.0f %%%s (debug)."), ServerHeat.Heat * 100.0f, ServerHeat.bOverheated ? TEXT(", LOCKED") : TEXT(""));
+}
 
 FString UPillboxGunComponent::DescribeState() const
 {

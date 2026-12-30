@@ -50,6 +50,17 @@ namespace TTMPillboxGunTestLocal
 	/** The aim is held on the lead this long before the trigger (the server's last aim must be near the shot's). */
 	constexpr double GunTestSettleSeconds = 0.45;
 	constexpr int32 GunTestAimedShots = 10;
+	/** The gunner's sign to the 2P host that the aimed shots are done (turret-frame aim, deg). */
+	constexpr float GunTestSwerveSignYawDeg = 180.0f;
+	constexpr float GunTestSwerveSignPitchDeg = 60.0f;
+	/** The medium's split speed in these tests (m/s, every machine alike): slow, so both fragments stay on the parent's
+	 *  collision course and the split is a threat still due (the SAVE waits for the fragments). */
+	constexpr float GunTestSplitSpeedMs = 1.0f;
+	/** The fragments: a shorter settle (two of them, close in). */
+	constexpr double GunTestFragmentSettleSeconds = 0.2;
+	/** The rate check: the trigger every frame for this long, then a tap every GunTestTapGapSeconds for as long. */
+	constexpr double GunTestHammerSeconds = 1.0;
+	constexpr double GunTestTapGapSeconds = 0.12;
 	constexpr int32 GunTestSwerveShots = 5;
 
 	enum class EGunPhase : uint8
@@ -59,7 +70,8 @@ namespace TTMPillboxGunTestLocal
 		MediumSpawn, MediumApproach, MediumResult,
 		AimedSpawn, AimedApproach, AimedResult,
 		SwerveWait, SwerveSpawn, SwerveApproach, SwerveResult,
-		Overheat, OverheatLock, Cheats, CheatsWait,
+		FragShoot, FragResult, RateHammer, RateTap, RateWait,
+		Overheat, OverheatLock, OverheatEvents, Cheats, CheatsWait,
 		ForceOffFire, ForceOffWait, ForceOnMan,
 		RestartFire, RestartWait,
 		DockMan, DockLaunch, DockArmed, DockWait,
@@ -92,8 +104,8 @@ namespace TTMPillboxGunTestLocal
 		int32 ShotsAtTarget = 0;
 		double LastShotAt = 0.0;
 		/** The host's view of the taken shots, for its swerve start. */
-		int32 TakenSeen = -1;
-		double TakenSeenAt = 0.0;
+		/** Host ticks in a row the gunner's swerve sign was seen. */
+		int32 SignSeenFor = 0;
 		/** The replicated server shot counter at the last bolt, and shots the server never took (lost on the way: 2 %
 		 *  loss on an unreliable RPC, a miss by design). The small and medium phases send again for those, at most 3. */
 		uint8 CounterAtShot = 0;
@@ -111,6 +123,18 @@ namespace TTMPillboxGunTestLocal
 		int32 SwerveFired = 0;
 		int32 SwerveBusts = 0;
 		int32 HeldFired = 0;
+		/** The overheat's OnOverheat count at the start of the held trigger (one true and one false wanted). */
+		int32 OverheatEventsMark = -1;
+		/** The medium's split (the parent index), the fragment being shot, and the rate check's marks. */
+		int32 SplitParent = INDEX_NONE;
+		int32 FragK = 0;
+		double SettleS = 0.45;
+		int32 RateFired = 0;
+		int32 TapFired = 0;
+		int32 RateRefusedMark = 0;
+		double NextTapAt = 0.0;
+		/** The rate window's start here (-1: not begun; the phase's own wait comes first). */
+		double RatePhaseAt = -1.0;
 		int32 ChipChecked = 0;
 		bool bArmedSeen = false;
 		int32 BotRocks = 0;
@@ -371,6 +395,11 @@ namespace TTMPillboxGunTestLocal
 			}
 			LogFragments(*Field);
 			MaxBolts = FMath::Max(MaxBolts, Gun->GetDrawnBoltCount());
+			if (Role != TEXT("gunbot"))
+			{
+				// Every machine alike (the fragments are built on each from this); set each tick, over any tuning load
+				Field->PillboxSplitSpeedMs = GunTestSplitSpeedMs;
+			}
 			if (Now < WaitUntil)
 			{
 				return true;
@@ -449,7 +478,7 @@ namespace TTMPillboxGunTestLocal
 			{
 				AimSince = Now;
 			}
-			if (Now - AimSince < GunTestSettleSeconds || Now - LastShotAt < 0.25)
+			if (Now - AimSince < SettleS || Now - LastShotAt < 0.25)
 			{
 				return false;
 			}
@@ -653,6 +682,16 @@ namespace TTMPillboxGunTestLocal
 						AsteroidField::FragmentIndex(Target, 1), Bust ? (Bust->Kind == EAsteroidBustKind::Split ? TEXT("split") : TEXT("SHATTER")) : TEXT("NO BUST"),
 						bFrags ? TEXT("here") : TEXT("MISSING")));
 				Check(Net.RocksBusted == BustedBefore + 1, FString::Printf(TEXT("medium: counted once (busted %d -> %d)"), BustedBefore, Net.RocksBusted));
+				// A split threat is a SAVE only with neither fragment due to hit [Claude, 30 Dec 2026] (on the old rule
+				// every split of a threat was one)
+				if (Bust)
+				{
+					Check(Bust->bSave == (Bust->FragmentsDue == 0) && Net.RocksSaved == SavedBefore + (Bust->bSave ? 1 : 0),
+						FString::Printf(TEXT("medium: %d fragment(s) still due to hit, the split %s a SAVE (saved %d -> %d; want a SAVE only with none due)"),
+							Bust->FragmentsDue, Bust->bSave ? TEXT("is") : TEXT("is not"), SavedBefore, Net.RocksSaved));
+					Check(bLate || Bust->FragmentsDue > 0, FString::Printf(TEXT("medium: the slow split (%.0f m/s) leaves fragments due (%d), so the pending SAVE is tested"),
+						GunTestSplitSpeedMs, Bust->FragmentsDue));
+				}
 				BustedBefore = Net.RocksBusted;
 				if (bLate)
 				{
@@ -660,6 +699,57 @@ namespace TTMPillboxGunTestLocal
 					Go(EGunPhase::LateReady, Now);
 					return true;
 				}
+				// The fragments: shoot both if there is time (the SAVE comes with the last one due)
+				SplitParent = Target;
+				FragK = 0;
+				Target = AsteroidField::FragmentIndex(SplitParent, 0);
+				AimSince = -1.0;
+				ShotsAtTarget = 0;
+				SettleS = GunTestFragmentSettleSeconds;
+				Go(EGunPhase::FragShoot, Now);
+				return true;
+			}
+			case EGunPhase::FragShoot:
+			{
+				const bool bFired = ApproachAndFire(W, PC, Gun, Field, Now);
+				FVector Aim;
+				float DistM = 0.0f;
+				const bool bGone = !RockAim(W, Gun, Target, Aim, DistM) || Field.FindBust(Target) != nullptr || DistM < 15.0f;
+				if (bFired || (bGone && Field.FindRock(Target)) || Now - PhaseStart > 3.0)
+				{
+					UE_LOG(LogPillbox, Display, TEXT("GUNTEST %s: fragment #%d: %s"), *Role, Target, bFired ? TEXT("bolt away") : TEXT("no shot (gone or too close)"));
+					if (++FragK < 2 && Now - PhaseStart <= 3.0)
+					{
+						Target = AsteroidField::FragmentIndex(SplitParent, FragK);
+						AimSince = -1.0;
+						ShotsAtTarget = 0;
+						return true;
+					}
+					Go(EGunPhase::FragResult, Now, 1.5);
+				}
+				return true;
+			}
+			case EGunPhase::FragResult:
+			{
+				const FAsteroidBust* Split = Field.FindBust(SplitParent);
+				const FAsteroidBust* F0 = Field.FindBust(AsteroidField::FragmentIndex(SplitParent, 0));
+				const FAsteroidBust* F1 = Field.FindBust(AsteroidField::FragmentIndex(SplitParent, 1));
+				const int32 ThreatSaves = (Split && Split->bSave ? 1 : 0) + (F0 && F0->bSave ? 1 : 0) + (F1 && F1->bSave ? 1 : 0);
+				const int32 Due = Split ? Split->FragmentsDue : 0;
+				int32 Want = Due == 0 ? 1 : 0;
+				if (Due == 2 && F0 && F1)
+				{
+					Want = 1;	// both due, both busted: the last one is the SAVE
+				}
+				const bool bLastIsSave = !(Due == 2 && F0 && F1) || ((F0->Serial > F1->Serial ? F0 : F1)->bSave);
+				Check(Split && ThreatSaves == Want && bLastIsSave && Net.RocksSaved == SavedBefore + ThreatSaves,
+					FString::Printf(TEXT("medium threat: %d save(s) (want %d: %d due, fragments busted %s%s), saved %d -> %d"), ThreatSaves, Want, Due,
+						F0 ? TEXT("A") : TEXT("-"), F1 ? TEXT("B") : TEXT("-"), SavedBefore, Net.RocksSaved));
+				UE_LOG(LogPillbox, Display, TEXT("GUNTEST %s: fragments busted %d of 2 (%s the pending-SAVE completion)"), *Role,
+					(F0 ? 1 : 0) + (F1 ? 1 : 0), (Due > 0 && F0 && F1) ? TEXT("covers") : TEXT("does NOT cover"));
+				BustedBefore = Net.RocksBusted;
+				SavedBefore = Net.RocksSaved;
+				SettleS = GunTestSettleSeconds;
 				AimedFired = 0;
 				AimedBusts = 0;
 				Go(EGunPhase::AimedSpawn, Now, 1.0);
@@ -726,13 +816,16 @@ namespace TTMPillboxGunTestLocal
 						Exec(W, TEXT("NavAuto on"));
 						bSwerving = false;
 					}
-					HeldFired = 0;
-					Go(EGunPhase::Overheat, Now, 1.5);
+					Go(EGunPhase::RateHammer, Now, 1.5);
 				}
 				return true;
 			}
 			case EGunPhase::SwerveWait:
 			{
+				// The sign to the host's pilot that the aimed shots are done: the gun looks back and up (the host reads the
+				// replicated aim), held until the ship turns
+				const FVector Sign = Gun.TurretAimToWorld(GunTestSwerveSignYawDeg, GunTestSwerveSignPitchDeg);
+				PC.SetControlRotation(Sign.Rotation());
 				// The swerve is seen in the drawn attitude
 				const float Yaw = Nav ? Nav->GetRenderState().Attitude.Yaw : 0.0f;
 				if (FMath::Abs(FMath::FindDeltaAngleDegrees(BaseYawDeg, Yaw)) > 2.0f)
@@ -745,15 +838,69 @@ namespace TTMPillboxGunTestLocal
 				else if (Now - PhaseStart > 30.0)
 				{
 					Check(false, TEXT("swerve: the ship never turned"));
-					HeldFired = 0;
-					Go(EGunPhase::Overheat, Now);
+					Go(EGunPhase::RateHammer, Now);
 				}
 				return true;
 			}
 
 			// ---- Held fire to the overheat ----
+			// ---- The trigger's rate: the gunner's machine never fires faster than the server takes ----
+			case EGunPhase::RateHammer:
+			case EGunPhase::RateTap:
+			{
+				if (RatePhaseAt < 0.0)
+				{
+					RatePhaseAt = Now;
+					NextTapAt = Now;
+					if (Phase == EGunPhase::RateHammer)
+					{
+						RateFired = 0;
+						TapFired = 0;
+						RateRefusedMark = bServer ? Gun.GetStats().Refused[static_cast<int32>(EPillboxShotRefusal::Rate)] : 0;
+					}
+				}
+				const FVector Sky = Gun.TurretAimToWorld(90.0f, 60.0f);
+				PC.SetControlRotation(Sky.Rotation());
+				const bool bTry = Phase == EGunPhase::RateHammer || Now >= NextTapAt;
+				if (bTry)
+				{
+					NextTapAt = Now + GunTestTapGapSeconds;
+					if (Gun.LocalTryFire(&PC, Sky) == EPillboxFireResult::Fired)
+					{
+						(Phase == EGunPhase::RateHammer ? RateFired : TapFired) += 1;
+					}
+				}
+				const double Window = GunTestHammerSeconds;
+				if (Now - RatePhaseAt >= Window)
+				{
+					RatePhaseAt = -1.0;
+					const int32 Fired = Phase == EGunPhase::RateHammer ? RateFired : TapFired;
+					// The bucket: at most 1.5 deep, 5 a second after the first
+					const int32 Most = FMath::FloorToInt(UPillboxGunComponent::LocalRateBurst + Gun.BoltsPerSecond * static_cast<float>(Window));
+					Check(Fired >= FMath::FloorToInt(Gun.BoltsPerSecond * static_cast<float>(Window) * (Phase == EGunPhase::RateHammer ? 0.8f : 0.6f)) && Fired <= Most,
+						FString::Printf(TEXT("rate: %s %.1f s fires %d (want at most %d, the server's rule)"),
+							Phase == EGunPhase::RateHammer ? TEXT("the trigger every frame for") : TEXT("a tap every 0.12 s for"), Window, Fired, Most));
+					Go(Phase == EGunPhase::RateHammer ? EGunPhase::RateTap : EGunPhase::RateWait, Now, Phase == EGunPhase::RateHammer ? 0.0 : 1.0);
+				}
+				return true;
+			}
+			case EGunPhase::RateWait:
+				if (bServer)
+				{
+					const int32 Refused = Gun.GetStats().Refused[static_cast<int32>(EPillboxShotRefusal::Rate)] - RateRefusedMark;
+					Check(Refused == 0, FString::Printf(TEXT("rate: the server refused %d of the %d (want 0)"), Refused, RateFired + TapFired));
+				}
+				// Cool down for the overheat's 15 held bolts
+				HeldFired = 0;
+				Go(EGunPhase::Overheat, Now, 3.5);
+				return true;
+
 			case EGunPhase::Overheat:
 			{
+				if (HeldFired == 0 && OverheatEventsMark < 0)
+				{
+					OverheatEventsMark = Gun.GetOverheatEventCount();
+				}
 				const FVector Sky = Gun.TurretAimToWorld(90.0f, 60.0f);
 				PC.SetControlRotation(Sky.Rotation());
 				const EPillboxFireResult Result = Gun.LocalTryFire(&PC, Sky);
@@ -788,8 +935,17 @@ namespace TTMPillboxGunTestLocal
 				}
 				Check(!Gun.IsOverheated() && Gun.GetHeat01() > 0.33f && Gun.GetHeat01() <= 0.41f,
 					FString::Printf(TEXT("overheat: the lock ends %.1f s after it began (want 4), back at %.0f %% (want 40)"), Now - PhaseStart, Gun.GetHeat01() * 100.0f));
-				Go(EGunPhase::Cheats, Now, 1.0);
+				// The server's own lock end reaches this machine up to a round trip later: watch through it
+				Go(EGunPhase::OverheatEvents, Now, 1.5);
 				return true;
+			case EGunPhase::OverheatEvents:
+			{
+				const int32 Events = Gun.GetOverheatEventCount() - OverheatEventsMark;
+				Check(Events == 2 && !Gun.IsOverheated(), FString::Printf(TEXT("overheat: OnOverheat fired %d time(s) for one lock (want 2: on, off; %s)"), Events,
+					Gun.IsOverheated() ? TEXT("LOCKED again") : TEXT("unlocked")));
+				Go(EGunPhase::Cheats, Now);
+				return true;
+			}
 
 			// ---- The server against a cheating or stale client ----
 			case EGunPhase::Cheats:
@@ -1055,14 +1211,22 @@ namespace TTMPillboxGunTestLocal
 				return true;
 			}
 			case EGunPhase::SwerveWait:
-				// 1 small + 3 medium + 10 aimed bolts: the aimed shots are done (2 % loss can cost one); then swerve. Also when
-				// 11+ are in and none came for 9 s (two aimed ones lost on the way)
-				if (S.Taken != TakenSeen)
+				// The gunner looks back and up when its aimed shots are done (its sign; nothing fires there): then swerve
+				if (!bSwerving)
 				{
-					TakenSeen = S.Taken;
-					TakenSeenAt = Now;
+					float SignYaw = 0.0f;
+					float SignPitch = 0.0f;
+					Turret.GetLatestAimDeg(SignYaw, SignPitch);
+					if (FMath::Abs(FMath::FindDeltaAngleDegrees(SignYaw, GunTestSwerveSignYawDeg)) < 5.0f && FMath::Abs(SignPitch - GunTestSwerveSignPitchDeg) < 5.0f)
+					{
+						SignSeenFor += 1;
+					}
+					else
+					{
+						SignSeenFor = 0;
+					}
 				}
-				if (!bSwerving && (S.Taken >= 13 || (S.Taken >= 11 && Now - TakenSeenAt > 9.0)))
+				if (!bSwerving && SignSeenFor >= 10)
 				{
 					UE_LOG(LogPillbox, Display, TEXT("GUNTEST %s: the aimed shots are in (%d taken, %d busts): swerving"), *Role, S.Taken, S.Busts);
 					Exec(W, TEXT("NavInput 0 0.5 0"));
@@ -1100,6 +1264,13 @@ namespace TTMPillboxGunTestLocal
 					Check(bAll, FString::Printf(TEXT("host: the client's forged shots refused: overheated %d, stale %d, aim %d, replay %d, too fast %d"),
 						R(EPillboxShotRefusal::Overheated), R(EPillboxShotRefusal::Stale), R(EPillboxShotRefusal::Aim), R(EPillboxShotRefusal::Duplicate),
 						R(EPillboxShotRefusal::Rate)));
+					// The host sees the client's bolts (each taken shot drawn and announced here: OnRep_ShotCounter never runs
+					// on the server) and its one overheat once
+					Check(Gun.GetShotFiredEventCount() == S.Taken && MaxBolts > 0,
+						FString::Printf(TEXT("host: the client gunner's bolts seen here: OnShotFired %d for %d taken, %d drawn at most"),
+							Gun.GetShotFiredEventCount(), S.Taken, MaxBolts));
+					Check(Gun.GetOverheatEventCount() == 2, FString::Printf(TEXT("host: the client's overheat seen here: OnOverheat %d time(s) (want 2: on, off)"),
+						Gun.GetOverheatEventCount()));
 					UE_LOG(LogPillbox, Display, TEXT("GUNTEST %s: %s"), *Role, *Gun.DescribeState());
 					Go(EGunPhase::ForceOffFire, Now, 3.0);
 				}
