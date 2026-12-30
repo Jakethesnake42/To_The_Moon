@@ -2,6 +2,9 @@
 
 #include "Flight/PillboxTurret.h"
 #include "Flight/PillboxGunnerSeat.h"
+#include "EVA/EvaPhysicsBridge.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/Character.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Flight/RadarScopeComponent.h"
 #include "Flight/ShipExteriorRoot.h"
@@ -1045,14 +1048,20 @@ bool APillboxTurret::CanStartUse(APlayerController* User, FText& OutRefusal) con
 		OutRefusal = LOCTEXT("RefuseClimbing", "[Ship] Rock-Buster occupied: someone is climbing up.");
 		return false;
 	}
-	// The cord hangs in the cabin: the eyes must be near it (the collar and the dome are no way in from the hull)
+	// The man rules first (an outside or clipped player gets that reason), then the reach: the cord hangs in the cabin and
+	// the eyes must be near it (the collar and the dome are no way in from the hull)
+	if (!GunnerSeat->CanMan(User, OutRefusal))
+	{
+		return false;
+	}
 	const APawn* Pawn = User ? User->GetPawn() : nullptr;
 	if (Pawn && CordUseZone && GunnerSeat->GetSeatedPawn() != Pawn
 		&& CordUseZone->Bounds.GetBox().ComputeSquaredDistanceToPoint(Pawn->GetPawnViewLocation()) > FMath::Square(static_cast<double>(CordReachCm)))
 	{
+		OutRefusal = LOCTEXT("RefuseCordReach", "[Ship] Stand under the hatch to reach the cord.");
 		return false;
 	}
-	return GunnerSeat->CanMan(User, OutRefusal);
+	return true;
 }
 
 void APillboxTurret::OnUseCompleted(APlayerController* User)
@@ -1250,6 +1259,17 @@ void APillboxTurret::RunServerCommand(APlayerController* PC, const FString& Args
 	const FString First = Words.Num() > 0 ? Words[0].ToLower() : FString(TEXT("status"));
 	if (First == TEXT("man"))
 	{
+		// Debug convenience: a crew member inside and unclipped is first put on the floor under the hatch (the cord's reach
+		// rule stays for the real Use); outside or clipped on, the refusal stands
+		ACharacter* Character = Cast<ACharacter>(PC->GetPawn());
+		if (Character && Turret->CordUseZone && !TTMEvaPhysicsBridge::IsOutside(Character) && !TTMEvaPhysicsBridge::IsClipped(Character)
+			&& Turret->CordUseZone->Bounds.GetBox().ComputeSquaredDistanceToPoint(Character->GetPawnViewLocation()) > FMath::Square(static_cast<double>(Turret->CordReachCm)))
+		{
+			const float HalfHeight = Character->GetCapsuleComponent() ? Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 96.0f;
+			const FVector Under = Turret->GetActorTransform().TransformPosition(FVector(0.0f, 0.0f, -370.0f)) + FVector(0.0f, 0.0f, HalfHeight + 2.0f);
+			Character->TeleportTo(Under, FRotator(0.0f, Turret->GetActorRotation().Yaw, 0.0f), false, true);
+			OutLines.Add(TEXT("man: moved you under the hatch first (debug)."));
+		}
 		FText Refusal;
 		const bool bOk = Turret->ServerMan(PC, Refusal);
 		OutLines.Add(bOk ? TEXT("man: the ladder drops.") : FString::Printf(TEXT("man refused: %s"), *Refusal.ToString()));

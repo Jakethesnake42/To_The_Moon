@@ -42,6 +42,7 @@
 #include "Flight/CrewJumpSeat.h"
 #include "Flight/PillboxGunnerSeat.h"
 #include "Flight/PillboxTurret.h"
+#include "Components/BoxComponent.h"
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Flight/RadarScopeComponent.h"
 #include "Flight/HullCamMonitor.h"
