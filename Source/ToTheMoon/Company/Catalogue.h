@@ -7,6 +7,7 @@
 #include "Catalogue.generated.h"
 
 struct FCompanyData;
+struct FCompanyRecord;
 
 /**
  *  R2 (Docs/RewardLoop_Plan.md "R2 build spec" 3): one row of Gibby's Wish Book, the columns of Data/Catalogue.csv. The
@@ -67,6 +68,11 @@ struct FCatalogueRow : public FTableRowBase
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Catalogue")
 	FString FinePrint;
+
+	/** Pillbox P3: Gibby's aside after the ledger's "NEW IN THE CATALOGUE: the <name>!" when the item unlocks ("(Gibby
+	 *  noticed the dents.)"). Empty: the general line alone. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Catalogue")
+	FString UnlockNote;
 };
 
 /** What a page shows, worked out from the replicated company and phase (any side; the server re-checks at every step). */
@@ -117,6 +123,14 @@ namespace TTMCatalogue
 
 	/** A short name for lines ("Lava lamp", not "Lava lamp (cockpit shelf)"). */
 	TOTHEMOON_API FString GetShortName(const FCatalogueRow& Row);
+
+	/** Pillbox P3: the ledger's line for an item that just unlocked: "NEW IN THE CATALOGUE: the <short name>!", then the
+	 *  row's UnlockNote if it has one. */
+	TOTHEMOON_API FString GetUnlockLine(const FCatalogueRow& Row);
+
+	/** Pillbox P3: the book's pages (GetShopIds) that Company's record held locked and After unlocks (Company's OwnedIds
+	 *  for Requires; owned ones are left out), in table order. The record only goes up, so each page comes once a company. */
+	TOTHEMOON_API void GetNewlyUnlockedIds(const FCompanyData& Company, const FCompanyRecord& Before, const FCompanyRecord& After, TArray<FName>& OutIds);
 
 	/** Any side: may Id be ordered now? The one rule set for the panel and the server (the server runs it again at the
 	 *  countersign): in the Hangar, listed, unlocked, not owned, no other order pending (unless bIgnorePending), not

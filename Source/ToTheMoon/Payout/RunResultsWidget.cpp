@@ -3,6 +3,7 @@
 #include "Payout/RunResultsWidget.h"
 #include "Payout/PayoutComponent.h"
 #include "Company/CompanyComponent.h"
+#include "Company/Catalogue.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "ToTheMoonPlayerController.h"
@@ -52,6 +53,22 @@ namespace TTMResultsStyle
 	constexpr float ResultsContinueCooldownSeconds = 2.0f;
 	/** R1: the card grows by this much while the company ledger strip has its own row above the footer. */
 	constexpr float ResultsLedgerStripHeight = 78.0f;
+	/** Pillbox P3: each NEW IN THE CATALOGUE line adds this to the strip (and the card). */
+	constexpr float ResultsLedgerUnlockLineHeight = 22.0f;
+
+	/** Pillbox P3: the ledger's NEW IN THE CATALOGUE lines (TTMCatalogue::GetUnlockLine), in order. */
+	TArray<FString> ResultsUnlockLines(const FCompanyRunLedger& Ledger)
+	{
+		TArray<FString> Lines;
+		for (const FName& Id : Ledger.NewInCatalogue)
+		{
+			if (const FCatalogueRow* Row = TTMCatalogue::FindRow(Id))
+			{
+				Lines.Add(TTMCatalogue::GetUnlockLine(*Row));
+			}
+		}
+		return Lines;
+	}
 	/** Stage 17 V3: the front card's CREW row: death lines shown before "+N more", and the height each line adds. */
 	constexpr int32 ResultsCrewFrontLines = 2;
 	constexpr float ResultsCrewLineHeight = 22.0f;
@@ -1250,10 +1267,11 @@ void URunResultsWidget::RefreshLedgerStrip()
 	{
 		return;
 	}
+	const TArray<FString> UnlockLines = Ledger ? ResultsUnlockLines(*Ledger) : TArray<FString>();
 	// The card keeps one height while the run is banked, whichever page shows
 	if (USizeBox* PaperSizeBox = WidgetTree ? Cast<USizeBox>(WidgetTree->FindWidget(TEXT("PaperSize"))) : nullptr)
 	{
-		PaperSizeBox->SetHeightOverride(ResultsPaperHeight + (Ledger ? ResultsLedgerStripHeight : 0.0f)
+		PaperSizeBox->SetHeightOverride(ResultsPaperHeight + (Ledger ? ResultsLedgerStripHeight + UnlockLines.Num() * ResultsLedgerUnlockLineHeight : 0.0f)
 			+ (ShownCrewFrontLines > 0 ? 8.0f + ShownCrewFrontLines * ResultsCrewLineHeight : 0.0f));
 	}
 	LedgerStrip->SetVisibility((Ledger && !bDetailsShown) ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -1275,8 +1293,14 @@ void URunResultsWidget::RefreshLedgerStrip()
 	}
 	if (LedgerText)
 	{
-		LedgerText->SetText(FText::Format(LOCTEXT("LedgerStripLine", "LEDGER: {0}\n{1}"),
-			FText::FromString(Company->GetNetState().Company.CompanyName.ToUpper()), FText::Join(FText::FromString(TEXT("   ")), Parts)));
+		FText StripText = FText::Format(LOCTEXT("LedgerStripLine", "LEDGER: {0}\n{1}"),
+			FText::FromString(Company->GetNetState().Company.CompanyName.ToUpper()), FText::Join(FText::FromString(TEXT("   ")), Parts));
+		// Pillbox P3: "NEW IN THE CATALOGUE: the Rock-Buster Pillbox! (Gibby noticed the dents.)", one line each
+		for (const FString& Unlock : UnlockLines)
+		{
+			StripText = FText::Format(LOCTEXT("LedgerStripUnlock", "{0}\n{1}"), StripText, FText::FromString(Unlock));
+		}
+		LedgerText->SetText(StripText);
 	}
 	if (LedgerClosingText)
 	{
@@ -1325,6 +1349,12 @@ void URunResultsWidget::AddLedgerSection()
 		UTextBlock* NotSaved = MakeText(LOCTEXT("LedgerSaveFailed", "The company save failed: this bank is not on disk."), TEXT("Bold"), 15, ResultsRed());
 		NotSaved->SetAutoWrapText(true);
 		AddRow({ { NotSaved, 1.0f } }, FMargin(0.0f, 2.0f));
+	}
+	for (const FString& Unlock : ResultsUnlockLines(Ledger))
+	{
+		UTextBlock* NewIn = MakeText(FText::FromString(Unlock), TEXT("Bold"), 15, ResultsTeal());
+		NewIn->SetAutoWrapText(true);
+		AddRow({ { NewIn, 1.0f } }, FMargin(0.0f, 2.0f));
 	}
 	if (Ledger.bCreditHold)
 	{

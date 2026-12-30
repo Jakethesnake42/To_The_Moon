@@ -8,7 +8,8 @@
 #
 # The row struct is C++ (gameplay-coder): ROW_STRUCT below, an FTableRowBase whose members match the CSV header after
 # the first column (Id is the row name): Name, Kind, Currency, Price, UnlockType, UnlockCount, Requires, Removes,
-# Status, InShop, and the Wish Book page copy Pitch, WhatItDoes, FinePrint (FString; blank = the code's stand-in; quote a
+# Status, InShop, the Wish Book page copy Pitch, WhatItDoes, FinePrint and (Pillbox P3) UnlockNote, Gibby's aside after the
+# ledger's NEW IN THE CATALOGUE line (FString; blank = the code's stand-in or none; quote a
 # cell that holds a comma). Enum members must use the CSV's spellings as their UENUM names. Without the struct the script writes
 # an ERROR to the report and changes nothing. If the struct of an existing DT_Catalogue differs, the table is rebuilt.
 # Writes Tools/Data/import_report_Catalogue.txt (row count, the InShop rows, how many rows fill each copy column, any
@@ -23,8 +24,8 @@ DST_DIR, DST_NAME = '/Game/Data', 'DT_Catalogue'
 ROW_STRUCT = '/Script/ToTheMoon.CatalogueRow'            # FCatalogueRow, Source/ToTheMoon/Company/Catalogue.h
 REPORT = PROJECT + '/Tools/Data/import_report_Catalogue.txt'
 EXPECTED = ['Id', 'Name', 'Kind', 'Currency', 'Price', 'UnlockType', 'UnlockCount', 'Requires', 'Removes', 'Status',
-            'InShop', 'Pitch', 'WhatItDoes', 'FinePrint']
-COPY = ['Pitch', 'WhatItDoes', 'FinePrint']             # the page copy: FString, blank allowed
+            'InShop', 'Pitch', 'WhatItDoes', 'FinePrint', 'UnlockNote']
+COPY = ['Pitch', 'WhatItDoes', 'FinePrint', 'UnlockNote']  # the page copy and the ledger's unlock aside: FString, blank allowed
 
 log = []
 eal = unreal.EditorAssetLibrary

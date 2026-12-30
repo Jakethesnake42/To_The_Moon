@@ -328,6 +328,12 @@ struct FCompanyRunLedger
 	/** The closing balance is below ShopClosedBelow. */
 	UPROPERTY(BlueprintReadOnly, Category = "Company")
 	bool bCreditHold = false;
+
+	/** Pillbox P3: the book's pages this run's record unlocked (TTMCatalogue::GetNewlyUnlockedIds against the opening
+	 *  record), each shown as TTMCatalogue::GetUnlockLine. Only a statement that crosses the threshold has one, so a
+	 *  company gets each line once (not after a load, not again for a late joiner after the run). */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	TArray<FName> NewInCatalogue;
 };
 
 /** UCompanyComponent's replicated state: everyone sees the company (late joiners too). */

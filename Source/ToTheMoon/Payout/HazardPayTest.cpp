@@ -10,7 +10,7 @@
 //         cargo runs to the real Payout statement: Cruise on AUTO until the field is passed (20 s with none), then the
 //         phases on (MissionNext, DockNow, the unload, the refuel). Wants: fields none, light, light, full, full; hazard
 //         pay 0, 40, 40, 100 and FieldRunsCompleted 0, 1, 2, 3; run 5 is a TOTAL LOSS once its field is awake (hazard
-//         pay 0, FieldRunsCompleted stays 3). The PA: the maiden-run line once on run 1 only, the field call once on each
+//         pay 0, FieldRunsCompleted stays 3). Pillbox P3: the ledger says NEW IN THE CATALOGUE for UPG_Pillbox on run 4 only. The PA: the maiden-run line once on run 1 only, the field call once on each
 //         field run, never both on one run; when each field wakes and passes, seconds into Cruise.
 //   limit (Lvl_PassengerRun) a passenger run with a full field (record override 3/2) and a blowout forced due: the
 //         Cruise leg's length and the field's wake (10-30 s into Cruise, both cases); a second after the field is passed
@@ -517,6 +517,13 @@ namespace TTMHazardPayTestLocal
 					Check(Record.FieldRunsCompleted == WantFieldRuns && Record.RunsCompleted == OpeningRuns + 1,
 						FString::Printf(TEXT("runs run %d: the company record %d/%d -> %d/%d (want field runs %d)"), RunIndex + 1, OpeningRuns, OpeningFieldRuns,
 							Record.RunsCompleted, Record.FieldRunsCompleted, WantFieldRuns));
+					// Pillbox P3: the third hazard-pay run (run 4) unlocks the Rock-Buster on the ledger, once; the TOTAL LOSS after it doesn't
+					{
+						const bool bWantNew = WantFieldRuns == 3 && OpeningFieldRuns < 3 && !Company->GetNetState().Company.OwnedIds.Contains(TTMUpgrades::Pillbox());
+						const bool bNew = Company->GetNetState().Ledger.NewInCatalogue.Contains(TTMUpgrades::Pillbox());
+						Check(bNew == bWantNew, FString::Printf(TEXT("runs run %d: the ledger's NEW IN THE CATALOGUE for UPG_Pillbox %s (want %s)"), RunIndex + 1,
+							bNew ? TEXT("yes") : TEXT("no"), bWantNew ? TEXT("yes") : TEXT("no")));
+					}
 					Check(Maiden == (RunIndex == 0 ? 1 : 0) && Calls == (bField ? 1 : 0) && !(Maiden > 0 && Calls > 0),
 						FString::Printf(TEXT("runs run %d: PA maiden-run line x%d (want %d), field call x%d (want %d); woke %.1f s, passed %.1f s into Cruise"),
 							RunIndex + 1, Maiden, RunIndex == 0 ? 1 : 0, Calls, bField ? 1 : 0, WokeIn, PassedIn));

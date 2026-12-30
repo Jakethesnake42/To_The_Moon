@@ -102,7 +102,7 @@ namespace TTMCatalogueLocal
 		const int32 PriceCol = Column(TEXT("Price")), UnlockCol = Column(TEXT("UnlockType")), CountCol = Column(TEXT("UnlockCount"));
 		const int32 RequiresCol = Column(TEXT("Requires")), RemovesCol = Column(TEXT("Removes")), StatusCol = Column(TEXT("Status"));
 		const int32 InShopCol = Column(TEXT("InShop")), PitchCol = Column(TEXT("Pitch")), WhatCol = Column(TEXT("WhatItDoes"));
-		const int32 FineCol = Column(TEXT("FinePrint"));
+		const int32 FineCol = Column(TEXT("FinePrint")), UnlockNoteCol = Column(TEXT("UnlockNote"));
 		TArray<FString> Fields;
 		for (int32 LineIndex = 1; LineIndex < Lines.Num(); ++LineIndex)
 		{
@@ -132,6 +132,7 @@ namespace TTMCatalogueLocal
 			Row.Pitch = Get(PitchCol);
 			Row.WhatItDoes = Get(WhatCol);
 			Row.FinePrint = Get(FineCol);
+			Row.UnlockNote = Get(UnlockNoteCol);
 			OutRows.Emplace(FName(*Id), Row);
 		}
 		return OutRows.Num() > 0;
@@ -355,6 +356,36 @@ FString TTMCatalogue::GetShortName(const FCatalogueRow& Row)
 		Name = Name.Left(Paren).TrimEnd();
 	}
 	return Name;
+}
+
+FString TTMCatalogue::GetUnlockLine(const FCatalogueRow& Row)
+{
+	FString Line = FString::Printf(TEXT("NEW IN THE CATALOGUE: the %s!"), *GetShortName(Row));
+	const FString Note = Row.UnlockNote.TrimStartAndEnd();
+	if (!Note.IsEmpty())
+	{
+		Line += TEXT(" ") + Note;
+	}
+	return Line;
+}
+
+void TTMCatalogue::GetNewlyUnlockedIds(const FCompanyData& Company, const FCompanyRecord& Before, const FCompanyRecord& After, TArray<FName>& OutIds)
+{
+	OutIds.Reset();
+	FCompanyData Was = Company;
+	Was.Record = Before;
+	FCompanyData Now = Company;
+	Now.Record = After;
+	TArray<FName> ShopIds;
+	GetShopIds(ShopIds);
+	for (const FName& Id : ShopIds)
+	{
+		const FCatalogueRow* Row = FindRow(Id);
+		if (Row && !Company.OwnedIds.Contains(Id) && !IsUnlocked(*Row, Was) && IsUnlocked(*Row, Now))
+		{
+			OutIds.Add(Id);
+		}
+	}
 }
 
 FString TTMCatalogue::GetPitch(const FCatalogueRow& Row)

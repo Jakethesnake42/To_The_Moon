@@ -648,3 +648,53 @@ The same instances drive the pump's pressure lamp, so check it with the same num
 - the Hangar board with cream text, checking that the text is at least 150 grey over the card face (the board's faces
   measure about 45);
 - a locked SHIP page (R3-N3).
+
+## P3 review: the Rock-Buster Pillbox Wish Book page (art-director, 30 Dec 2026)
+
+Checked: `Art/FirstPlayable/Renders/71_WishBook_P3.png` and `_Gray`, `Art/UI/WishBook/T_WB_Item_Pillbox.png`, and
+`build_wishbook_p3.py`, against the R3 pages (`62_WishBook_R3.png`) and section 5. Every colour is a palette swatch
+(Alien Green `#8CCB5E`, Shuttle Orange, Regolith, Chrome, Deep Space, Cabin Teal). No reserved colour is used.
+
+**Passes:**
+- **The rock** reads at page size: Regolith 193 grey on an orange flash of 153, with Ink cracks and four chips.
+- **The gunner** reads: a grinning Alien Green head with eyes up at the rock, in the orange uniform. The glass wash
+  lifts the uniform only from 153 to 178 grey, so **the glass does not hide him**.
+- **The grey copy** separates rock, flash, gunner, band and hull. The page states (ON SALE, COMING SOON grey with the
+  banner and a grey price flash, SOLD stamp) match the R3 treatment.
+- **The gunsight inset** echoes the slim sight as built.
+
+**Must fix before import** (pipeline-artist, `item_pillbox()` and helpers; about a second to rerun):
+
+| # | Problem | Change |
+| --- | --- | --- |
+| WB-P1 | **BUST! is cut off at the left edge.** The B's stem touches x 0, and no R3 headline touches the frame (ZIP! sits well inside) | `ink_text(d, (106, 214), 'BUST!', righteous(88 * K), ...)` becomes **(132, 200), `righteous(78 * K)`**. Pass: at least 16 px clear of the left edge and above the left muzzle |
+| WB-P2 | **The zap rings vanish.** Starlight rings on the Starlight starburst leave only their Ink edges, which read as stray dashes. Nothing links the guns to the rock | In `zap_rings`: Ink width 9 to **13**, Starlight 5 to **6**, flatness 0.38 to **0.5**, radii (16, 20, 25) to **(22, 28, 34)**. Add a dashed Ink travel line (width 3, 10 on / 8 off) from each muzzle to the rock's flash. Pass: at page size each ring reads as an Ink-edged ring, and the eye goes muzzle to rock |
+| WB-P3 | **The barrels read as coil springs.** Three cooling fins (r 20, wider than the r 16 body) plus three emitter rings make a stack of chrome bars along the tube | In `barrel()`: drop the fins (or keep one at t 60, r 18). Space the emitter rings out and step them **(108, 18), (120, 14), (131, 10)**, 5 wide. Pass: an orange body, a plain chrome tube and a flared ring tip, like the in-game barrel and `SM_Pillbox_Bolt` |
+
+**Nice to have:**
+- **WB-N1:** the two glint arcs on the glass are Starlight on Starlight, so they are invisible. Give each an Ink edge
+  (draw the arc at width 11 in Ink, then 7 in Starlight), the two-tone rule. The dome then reads as glass, not just a
+  line.
+- **WB-N2:** the Ink-black gunsight disc is the strongest value on the page (27 grey against 245) and pulls the eye from
+  the bust. Shrink it from r 62 to **r 54**. The R3 insets are about that size.
+
+**First verdict:** not ready to import until WB-P1 to WB-P3 were fixed and `71_WishBook_P3` (+ `_Gray`) re-rendered.
+
+**Re-check after the fixes (art-director, 30 Dec 2026): signed off, ready to import.**
+
+What was built, and the result:
+- **WB-P1:** BUST! now sits at (132, 200), cap 78, about 25 px clear of the left edge.
+- **WB-P2, as built:** zap rings Ink 11 / Starlight 7 / flatness 0.6, with the dashed travel lines. pipeline-artist found
+  my 13 / 6 / 0.5 closed the ring holes, so these are the accepted values. Each ring now reads as an open Ink-edged
+  ring, and the eye runs muzzle to rock.
+- **WB-P3, as built:** the barrel tip is one flared chrome bell, not three stepped rings, behind a plain chrome tube and
+  an orange body. It reads as a 60s ray gun, not a spring, which was the point. Accepted.
+- **WB-N1:** the Ink-edged glint now shows on the glass.
+- **WB-N2:** the inset is now r 54.
+- **The grey copy** still separates rock, flash, gunner, band and hull. The glass still leaves the gunner clear.
+
+Optional polish (does not block the import; pipeline-artist, `build_wishbook_p3.py`):
+- **WB-N3:** the "!" of BUST! overlaps the left trail's middle zap ring. Move the text to **(124, 196), cap 76**. It
+  stays at least 16 px clear of the left edge.
+- **WB-N4:** in `gunsight_inset`, the star at (0.1, -0.7) touches the top reticle dash, leaving a small Ink notch. Move
+  it to **(0.32, -0.72)**.

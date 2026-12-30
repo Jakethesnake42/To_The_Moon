@@ -2,7 +2,7 @@
 
 // Headless check (not in Shipping): ttm.WishBookTest [quit] on the listen host (reward loop R2, Docs/RewardLoop_Plan.md
 // "R2 build spec"). Tools/Tests/wishbook/wishbook_headless.sh. Logs WISHBOOKTEST lines.
-//  - the catalogue (DT_Catalogue, else the CSV, said plainly), the five InShop rows (R3: three ship upgrades, two decor), the
+//  - the catalogue (DT_Catalogue, else the CSV, said plainly), the six InShop rows (R3: three ship upgrades, P3: the pillbox; two decor), the
 //    unlock rule and its progress text; R3: the SHIP and CABIN tabs clicked through Slate;
 //  - the Hangar hold (StartMission with the hold: phase None, not active), freight locked, the HUD line;
 //  - solo: an order pays at once, a return refunds exactly the charge;
@@ -447,14 +447,14 @@ namespace TTMWishBookTestLocal
 				WISHBOOKTEST_CHECK(true, FString::Printf(TEXT("catalogue rows: %d from %s"), TTMCatalogue::GetRows().Num(), *Source));
 				TArray<FName> Ids;
 				TTMCatalogue::GetShopIds(Ids);
-				// R3: the three ship upgrades first (table order), then the two R2 decor items
-				WISHBOOKTEST_CHECK(Ids.Num() == 5 && Ids.Contains(WishTestLamp) && Ids.Contains(WishTestBobble) && Ids.Contains(FName(TEXT("UPG_QuickRatchet")))
-					&& Ids.Contains(FName(TEXT("UPG_LongHose"))) && Ids.Contains(FName(TEXT("UPG_PaddedSeats"))),
-					FString::Printf(TEXT("the book lists the three R3 upgrades and the two R2 items (%d listed)"), Ids.Num()));
+				// R3: the three ship upgrades first (table order), Pillbox P3's Rock-Buster, then the two R2 decor items
+				WISHBOOKTEST_CHECK(Ids.Num() == 6 && Ids.Contains(WishTestLamp) && Ids.Contains(WishTestBobble) && Ids.Contains(FName(TEXT("UPG_QuickRatchet")))
+					&& Ids.Contains(FName(TEXT("UPG_LongHose"))) && Ids.Contains(FName(TEXT("UPG_PaddedSeats"))) && Ids.Contains(FName(TEXT("UPG_Pillbox"))),
+					FString::Printf(TEXT("the book lists the three R3 upgrades, the Rock-Buster and the two R2 items (%d listed)"), Ids.Num()));
 				{
 					struct FWishTestUpgradeRow { const TCHAR* Id; int32 Price; const TCHAR* Unlock; int32 Count; };
 					const FWishTestUpgradeRow Upgrades[] = { { TEXT("UPG_QuickRatchet"), 1200, TEXT("None"), 0 }, { TEXT("UPG_LongHose"), 1500, TEXT("RunsCompleted"), 2 },
-						{ TEXT("UPG_PaddedSeats"), 2000, TEXT("PassengerRunsCompleted"), 1 } };
+						{ TEXT("UPG_PaddedSeats"), 2000, TEXT("PassengerRunsCompleted"), 1 }, { TEXT("UPG_Pillbox"), 7500, TEXT("FieldRunsCompleted"), 3 } };
 					for (const FWishTestUpgradeRow& Want : Upgrades)
 					{
 						const FCatalogueRow* Row = TTMCatalogue::FindRow(FName(Want.Id));

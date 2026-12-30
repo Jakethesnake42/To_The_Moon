@@ -1237,6 +1237,11 @@ void APillboxTurret::Tick(float DeltaSeconds)
 		const bool bFitted = Fit->IsFitted(TTMUpgrades::Pillbox());
 		if (!bFitSeen || bFitted != bShownFitted)
 		{
+			// Pillbox P3: a return before the gate (or Force off) puts a seated gunner down first, then the parts hide
+			if (HasAuthority() && bFitSeen && !bFitted)
+			{
+				ServerDropGunner(TEXT("the Rock-Buster was removed"));
+			}
 			ApplyFitted(bFitted, bFitSeen);
 			bFitSeen = true;
 			// The meshes may have been imported after the level loaded; the seat's eye comes with the sockets
@@ -1648,6 +1653,16 @@ void APillboxTurret::ServerWatchSeat()
 	if (bOccupied && bFitSeen && !bShownFitted)
 	{
 		ServerDropGunner(TEXT("the Rock-Buster was removed"));
+	}
+	// Pillbox P3: another company (CompanyLoad, CompanyNew): the gunner comes down; the parts follow its ownership
+	if (const UCompanyComponent* Company = UCompanyComponent::Get(this))
+	{
+		const bool bSwitched = SeenCompanyLoadSerial >= 0 && Company->GetLoadSerial() != SeenCompanyLoadSerial;
+		SeenCompanyLoadSerial = Company->GetLoadSerial();
+		if (bSwitched && GetGunner())
+		{
+			ServerDropGunner(TEXT("a company load"));
+		}
 	}
 
 	if (bOccupied)

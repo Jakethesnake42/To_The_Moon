@@ -544,6 +544,9 @@ private:
 	double ServerAimTakenRealS = -1.0;
 
 	bool bServerSeatWasOccupied = false;
+	/** Pillbox P3, server: UCompanyComponent::GetLoadSerial last seen; a company load (CompanyLoad, CompanyNew) puts the
+	 *  gunner down. -1 before the first look. */
+	int32 SeenCompanyLoadSerial = -1;
 	double LadderRollUpAt = -1.0;
 	bool bManPending = false;
 	FTimerHandle ManTimer;

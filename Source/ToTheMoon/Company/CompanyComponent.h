@@ -161,8 +161,17 @@ public:
 	/** Tests, inside the sandbox only (false otherwise): sets the company record (the Dispatch Console's unlocks) and
 	 *  commits it, so clients see it. Nothing is written. */
 	bool DebugSetRecordForTest(const FCompanyRecord& Record);
+
+	/** Pillbox P3 tests, in the sandbox or on the -unattended test saves only (false otherwise): banks Summary as Payout
+	 *  does, with no mission flown. bNewRun first closes the last statement as MissionStart does (a new run); false is a
+	 *  rebuild of the same statement. */
+	bool DebugBankRunForTest(const FRunSummary& Summary, bool bNewRun);
 #endif
 	bool IsTestSandbox() const { return bTestSandbox; }
+
+	/** Server, Pillbox P3: goes up each time a company is loaded or made (CompanyLoad, CompanyNew, the first load, a save
+	 *  set change), so a seated gunner can be put down. Not replicated. */
+	int32 GetLoadSerial() const { return LoadSerial; }
 
 	/** Server, tests only: counts this many crew for the solo rule (0 = the real count). */
 	int32 DebugShopCrewOverride = 0;
@@ -198,6 +207,8 @@ protected:
 	FUpgradeTuning UpgradeTuning;
 
 private:
+
+	int32 LoadSerial = 0;
 
 	/** R3 debug: ttm.Upgrade.Force overrides in this world (never replicated, never saved; Shipping never sets any). */
 	TMap<FName, bool> ForcedOwnership;

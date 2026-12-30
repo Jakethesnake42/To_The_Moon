@@ -75,6 +75,11 @@ SPEED_MS = {"cruise": 120.0, "full": 200.0, "crawl": 40.0}     # AutoCruiseSpeed
 CROSSER_DRIFT_MS = 10.0       # 6-14 m/s across the lane: closing speed = sqrt(v^2 + drift^2)
 CROSSER_SIZES = {"crew": ["S"] * 4 + ["M"] * 3 + ["L"], "solo": ["S"] * 3 + ["M"] * 2 + ["L"]}
 CROSSER_MULT = 1              # tow stress test: x2, x3 the crossers
+# The Rock-Buster Pillbox (P2/P3, pillbox_sim.py): a gunner stops a small or medium crosser that would hit with this
+# chance, unless it comes from an arc the gun can't see (GUNNER_UNSHOOTABLE of hitters, by design). A large rock only
+# chips. 0 = no pillbox (every other sim). Fitted in pillbox_sim.py to the P2 PillboxBot measurement.
+GUNNER_G = 0.0
+GUNNER_UNSHOOTABLE = 0.125
 # AUTO holds course: contact chance per crosser by size. CALIBRATED 16 Dec 2026 to the 2-player editor test (5 complete
 # fields on AUTO, different seeds): 2.0 damaging hits a field (0.6 Heavy) and 0.4 glancing blows, 2.4 contacts in all.
 # The F4.13 model had 0.50 for every size (4.0 contacts, 3.50 damaging, 0.44 Heavy, 0.48 glancing). The built field
@@ -654,6 +659,8 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                     tab = WEAVE_CROSSER["before" if tr - weave_since < WEAVE_REAIM_S else "snapshot"][pod_w]
                     r.weave_dodged += ph * (1.0 - tab[size])
                     ph *= tab[size]
+            if GUNNER_G and size in ("S", "M"):
+                ph *= 1.0 - GUNNER_G * (1.0 - GUNNER_UNSHOOTABLE)
             if rng.random(f"dmg.rock{k}.hit") < ph:
                 contacts += 1
                 if tr - last_damage_t < cfg["Field.InvulnerableSeconds"]:

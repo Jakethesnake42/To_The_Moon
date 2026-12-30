@@ -3707,6 +3707,127 @@ The Data rows go in on the S1 branch; this commit changes no Data file.
   - counts `FieldRunsCompleted` only on runs that paid hazard pay;
   - shows on the cards the contract's full pay before fuel, and the field line with its hazard pay (section 1).
 
+## P3: the Rock-Buster Pillbox in the shop (30 Dec 2026)
+
+Sources:
+- `Docs/RewardLoop_Plan.md` "Pillbox build spec", P3;
+- `Docs/Pillbox_Plan.md`, the P2 measurements of 30 Dec 2026.
+
+Sim: `Tools/EconomySim/pillbox_sim.py`, new, rules PB1-PB7:
+- 600 runs a row, about 95 s; `--quick` runs 150 a row, about 25 s;
+- progress lines on stderr;
+- `--price` tries another price.
+
+`damage_sim.py` gets a gunner hook, `GUNNER_G`. It is 0 in every other sim, so their results are unchanged. Every call
+below is **[Claude, 30 Dec 2026]**.
+
+### The gun in the sim
+
+- **The model.** A gunner stops a small or medium rock that would hit with chance g.
+  - The 12.5 % of hitters the gun can't see by design are never stopped.
+  - A large rock only chips, so it always gets through.
+- **Fitted to the P2 bot**, over 10 seeded full fields:
+  - Measured: AUTO alone 1.7 hits a field, AUTO plus the PillboxBot 0.8, so the bot leaves 47 %.
+  - In the sim, AUTO alone takes 1.90 hits. The bot fits as stopping 91 % of the shootable small and medium hitters.
+- **A human gunner is unmeasured**, so the sim plays three:
+  - weak: half the bot's stops, 45 %;
+  - bot: 91 %;
+  - strong: every shootable small or medium hitter.
+
+Hull hits a field (2 players unless marked):
+
+| Who flies | No gun | Weak gunner | Bot gunner | Strong gunner |
+| --- | --- | --- | --- | --- |
+| AUTO | 1.92 | 1.39 | 0.89 | 0.77 |
+| AUTO, solo | 1.59 | 1.23 | 0.84 | 0.75 |
+| Decent pilot (clean) | 0.66 (measured 0.71) | 0.45 | 0.21 | 0.16 |
+| Learner pilot (sloppy) | 1.14 | 0.72 | 0.36 | 0.28 |
+| Rookie pilot (chaotic) | 1.77 | 1.16 | 0.57 | 0.42 |
+| Decent pilot + copilot (3 players) | 0.47 | 0.31 | 0.14 | 0.11 |
+
+The spec's targets hold:
+- **PB1:** a decent pilot alone (0.66) beats AUTO plus a weak gunner (1.39) and AUTO plus the bot (0.89). A strong
+  human gunner (0.77) is still worse than the pilot too.
+- **PB2:** a pilot plus a bot-level gunner takes 0.21 hits a field, under the 0.5 target.
+- **PB3:** a field is never free. Pilot, copilot and a strong gunner still take 0.11 hits.
+
+### What it saves a run (full field, every run)
+
+How it is counted:
+- The saving is the mean net with the pillbox minus without, over paired runs.
+- It is weighted to the career mix: combo half, freight a quarter, passengers a quarter.
+- "Hull" is the repair part of the saving. The rest is passenger moods, cargo knocks, the late fee and fewer dents
+  left to fix.
+- Solo means AUTO plus the player on the gun, compared with the same solo on AUTO without the pillbox.
+
+| Crew | Weak gunner: saving (hull), payback | Bot gunner | Strong gunner |
+| --- | --- | --- | --- |
+| 1P clean | +53 (31), 143 runs | +113 (62), 66 runs | +128 (69), 59 runs |
+| 1P sloppy | +64 (27), 117 runs | +135 (57), 56 runs | +152 (63), 49 runs |
+| 2P clean | +14 (3), 551 runs | +29 (5), 259 runs | +34 (6), 224 runs |
+| 2P sloppy | +71 (34), 105 runs | +122 (50), 61 runs | +137 (54), 55 runs |
+| 3P clean, 4P clean | +10 (2), 735 runs | +22 to +23 (3), 333 runs | +26 (3), 292 runs |
+| 3P sloppy, 4P sloppy | +48 (20), 156 runs | +90 (32), 83 runs | +102 (36), 74 runs |
+| chaotic, any crew size | +54 to +96 | +129 to +183 (41-58 runs) | +143 to +207 |
+
+- A chaotic crew rarely has the money to buy it.
+- By run type, a bot-level gunner saves the most on passenger runs, because rocks throw passengers out of their
+  seats. A sloppy pair saves +167 on passenger runs, +127 on combo and +67 on freight.
+- **With a field on 2 runs in 3**, the saving a run is two-thirds as big, so every payback is 1.5 times as long:
+  - clean pair, bot gunner: 388 runs;
+  - sloppy pair: 92 runs;
+  - solo with a bot-level gunner: 83-99 runs.
+
+### The calls
+
+- **Price: stays 7,500.**
+  - The fastest payback for a crew that can buy it is 49 runs (a sloppy solo with a strong gunner). That is slower than
+    every R3 upgrade, whose slowest is 25 runs (PB4), so it is never the first must-buy.
+  - For a clean crew it is a toy, as the spec says: 224-735 runs.
+  - The careers still have a clean pair owning it on run 5 and a clean solo on run 7 (reward_sim W3, W4, W9).
+- **Unlock: stays `FieldRunsCompleted` 3.**
+  - Only runs with hazard pay count, so a TOTAL LOSS doesn't.
+  - Since S1 the earliest unlock is after run 4.
+- **No upkeep and no ledger line.** The reward loop has no upkeep anywhere (RewardLoop_Plan section 1), and heat, not
+  ammo, limits the gun.
+- **Not dead weight:**
+  - **With a good pilot (PB6):** a clean pair's hits fall from 0.66 to 0.21 a field, about a third. That is easy to feel,
+    even though it saves only +29 a run.
+  - **Solo against AUTO (PB5):** a solo on AUTO saves +113 to +135 a run with a bot-level gunner.
+  - **Solo against flying:** a solo who can fly does better flying the field than switching to AUTO plus the gun. The
+    gun can't stop the large rock, and AUTO meets it more often.
+
+    | Solo | Flies the field: hits, net | AUTO plus a bot-level gunner: hits, net |
+    | --- | --- | --- |
+    | clean | 0.52, 2,210 | 0.84, 2,130 |
+    | sloppy | 0.90, 900 | 0.84, 831 |
+
+    This is the spec's own rule (a decent pilot beats AUTO plus a gunner), so it stays. For a solo who flies, the
+    pillbox is the fun seat, not the money seat. That is a call for Jake.
+- **Nothing can be farmed (PB7):**
+  - No Data row pays per bust or save, and `RocksBusted` and `RocksSaved` pay nothing.
+  - The only item they unlock is the Cool-Jet Barrels (`RocksBusted` 50), which stays out of the shop (`InShop` 0).
+  - Shooting drifters for busts only brings that Could item closer.
+- **A crew of 4 on the gun (P3 question 5):**
+  - Hazard pay stays 100 a field leg.
+  - The gun adds only +10 to +26 a run on top for a clean crew of 4, with 0.15-0.38 hits left.
+  - The gun can only take damage away, so the field never pays more than its hazard pay.
+- **The design target row `Pillbox.TargetHitShareBusyGunner` stays 0.5.** The bot measured 0.47, on target. The spec
+  says to replace it with the human share once editor-operator measures human gunners. `reward_sim.py` section 4 still
+  prints its rough estimate from this row (about 200 runs to pay back); `pillbox_sim.py` replaces that estimate.
+
+### What has to change (P3)
+
+- **`Data/Catalogue.csv`:** the `UPG_Pillbox` row gets its copy. Price 7,500, `FieldRunsCompleted` 3 and `InShop` 0 are
+  unchanged; `InShop` flips with the page art. No column change.
+  - Pitch: "A glass bubble on the roof and a zap gun for the scenic asteroid area. Bust 'em before they dent you!"
+  - WhatItDoes: "A gunner busts small and medium rocks before they hit. Large ones are still the pilot's problem."
+  - FinePrint: "*Gun overheats if held. Some rocks come from where the gun can't look. Gibby pays nothing per rock."
+- **Importer:** `Tools/Data/import_catalogue.py` (DT_Catalogue). `Data/Milestone5_Rewards.csv` is unchanged, so
+  `import_rewards.py` isn't needed.
+- **For the first playtest:** measure human gunners over 10 fields, the same as the bot. Then rerun
+  `pillbox_sim.py` with the human stop share in place of the weak and strong guesses.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -3984,6 +4105,13 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
     - A clean crew of 2-4 owns the pillbox on run 5 (was 6).
     - Solo COMBO ships as built: the crew contract, which pays 5,100 (27 Dec re-check). It pays a solo the most per
       run, but FREIGHT still wins per minute. The solo contract waits.
+106. **Pillbox (P3):** the numbers stay, and nobody can farm it.
+    - Price 7,500, unlocked after 3 field runs, no upkeep.
+    - It saves +22 to +34 a run for a clean crew and +90 to +137 for a sloppy one. A solo on AUTO with the gun saves
+      +113 to +135.
+    - Payback is 49+ runs, so it is never the first must-buy.
+    - Open for Jake: a solo who can fly earns a little more by flying than by switching to AUTO plus the gun (the
+      spec's rule). Solo, the bubble is for fun.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

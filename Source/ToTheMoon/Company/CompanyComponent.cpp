@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Company/CompanyComponent.h"
+#include "Company/Catalogue.h"
 #include "Company/TTMCompanySave.h"
 #include "Payout/PayoutComponent.h"
 #include "Mission/MissionDirectorComponent.h"
@@ -35,7 +36,7 @@ namespace TTMCompanyLocal
 	{
 		return A.bValid == B.bValid && A.Opening == B.Opening && A.Net == B.Net && A.EasyCredit == B.EasyCredit
 			&& A.WrittenOff == B.WrittenOff && A.Closing == B.Closing && A.Floor == B.Floor && A.bSolo == B.bSolo
-			&& A.bCreditHold == B.bCreditHold;
+			&& A.bCreditHold == B.bCreditHold && A.NewInCatalogue == B.NewInCatalogue;
 	}
 
 	bool CompanyRecordsMatch(const FCompanyRecord& A, const FCompanyRecord& B)
@@ -560,7 +561,7 @@ void UCompanyComponent::BankRun(const FRunSummary& Summary)
 
 	// A crew of one gets the solo floor (the crew on the statement) [Claude, 19 Dec 2026]
 	const bool bSolo = Summary.CrewNames.Num() <= 1;
-	const FCompanyRunLedger Ledger = ComputeLedger(OpeningBank, Summary.NetProfit, bSolo, Tuning);
+	FCompanyRunLedger Ledger = ComputeLedger(OpeningBank, Summary.NetProfit, bSolo, Tuning);
 
 	FCompanyRecord Record = OpeningRecord;
 	++Record.RunsCompleted;
@@ -587,6 +588,18 @@ void UCompanyComponent::BankRun(const FRunSummary& Summary)
 		EasyCredit.InterestPaid += Ledger.EasyCredit;
 	}
 	EasyCredit.WrittenOff += Ledger.WrittenOff;
+
+	// Pillbox P3: what this run unlocked in the book, from the opening record (a rebuild gives the same list)
+	TTMCatalogue::GetNewlyUnlockedIds(NetState.Company, OpeningRecord, Record, Ledger.NewInCatalogue);
+	if (Ledger.NewInCatalogue != NetState.Ledger.NewInCatalogue)
+	{
+		for (const FName& Id : Ledger.NewInCatalogue)
+		{
+			const FCatalogueRow* Row = TTMCatalogue::FindRow(Id);
+			UE_LOG(LogCompany, Log, TEXT("[Company] %s: %s (%s)."), *NetState.Company.CompanyName,
+				Row ? *TTMCatalogue::GetUnlockLine(*Row) : *Id.ToString(), *Id.ToString());
+		}
+	}
 
 	const bool bSame = CompanyLedgersMatch(Ledger, NetState.Ledger) && CompanyRecordsMatch(Record, NetState.Company.Record)
 		&& NetState.Company.Bank == Ledger.Closing && NetState.Company.EasyCredit.InterestPaid == EasyCredit.InterestPaid
@@ -683,6 +696,21 @@ bool UCompanyComponent::DebugSetRecordForTest(const FCompanyRecord& Record)
 	UE_LOG(LogCompany, Log, TEXT("[Company] Test (%s): record set to runs %d, passenger runs %d, field runs %d."), *TestSandboxWho,
 		Record.RunsCompleted, Record.PassengerRunsCompleted, Record.FieldRunsCompleted);
 	return true;
+}
+
+bool UCompanyComponent::DebugBankRunForTest(const FRunSummary& Summary, bool bNewRun)
+{
+	if (!HasServerAuthority() || (!bTestSandbox && !UTTMCompanySave::IsUsingTestSaves()))
+	{
+		return false;
+	}
+	if (bNewRun)
+	{
+		bRunBanked = false;
+		bLedgerOpen = false;
+	}
+	BankRun(Summary);
+	return NetState.Ledger.bValid;
 }
 #endif
 
@@ -809,6 +837,7 @@ bool UCompanyComponent::LoadCompany(int32 Slot, FString& OutWhy)
 	// screen (it was the old company's)
 	bLedgerOpen = false;
 	NetState.Ledger = FCompanyRunLedger();
+	++LoadSerial;
 	// Stage 17 V4: a flight that never reached Payout (the host quit or crashed) is billed now as "Abandoned flight"
 	// (V4 review: not in PIE, editor or test worlds unless the cvar is on, as the write; the next refresh drops the record)
 	const FCompanyPendingFlight Abandoned = NetState.Company.PendingFlight;
@@ -855,6 +884,7 @@ bool UCompanyComponent::MakeNewCompany(int32 Slot, const FString& Name, FString&
 	NetState.Company.Bank = Tuning.StartingBalance;
 	bLedgerOpen = false;
 	NetState.Ledger = FCompanyRunLedger();
+	++LoadSerial;
 	CommitNetState();
 	UE_LOG(LogCompany, Log, TEXT("[Company] New company %s in slot %d: Gibby's start-up float %d."), *NetState.Company.CompanyName, Slot,
 		NetState.Company.Bank);
@@ -888,6 +918,11 @@ void UCompanyComponent::GetDebugLines(TArray<FString>& OutLines) const
 	else
 	{
 		OutLines.Add(TEXT("Ledger: this run is not banked yet (Payout banks it)."));
+	}
+	for (const FName& Id : Ledger.NewInCatalogue)
+	{
+		const FCatalogueRow* Row = TTMCatalogue::FindRow(Id);
+		OutLines.Add(FString::Printf(TEXT("Ledger: %s (%s)"), Row ? *TTMCatalogue::GetUnlockLine(*Row) : TEXT("NEW IN THE CATALOGUE"), *Id.ToString()));
 	}
 	const FCompanyPendingFlight& Pending = Company.PendingFlight;
 	OutLines.Add(Pending.bValid
