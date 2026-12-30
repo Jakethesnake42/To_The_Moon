@@ -386,7 +386,8 @@ namespace TTMHudDrawLocal
 	 *  never notices, whose "[Ship]" tags are words). Progress >= 0 adds a bar under the text. bLeftAlign: X is the
 	 *  panel's left edge and the lines are left-aligned (the seated pilot's panel). Returns the bottom. */
 	float HudDrawPanel(UCanvas* Canvas, UFont* Font, float Scale, const TArray<FString>& Lines, const TArray<FLinearColor>& Colors,
-		float CentreX, float TopY, float Progress = -1.0f, bool bObjectiveDiamond = false, bool bParseKeys = true, bool bLeftAlign = false)
+		float CentreX, float TopY, float Progress = -1.0f, bool bObjectiveDiamond = false, bool bParseKeys = true, bool bLeftAlign = false,
+		FBox2D* OutRect = nullptr)
 	{
 		if (Lines.Num() == 0)
 		{
@@ -419,6 +420,10 @@ namespace TTMHudDrawLocal
 		const FVector2D Size(TextW + IconSpace + Pad * 2.0f, LineStep * (Lines.Num() - 1) + LineH + Pad * 1.5f + BarGap + BarH);
 		const FVector2D Pos(bLeftAlign ? CentreX : CentreX - Size.X * 0.5f, TopY);
 		HudDrawRoundedRect(Canvas, Pos, Size, LineH * 0.4f, HudInk(0.82f));
+		if (OutRect)
+		{
+			*OutRect = FBox2D(Pos, Pos + Size);
+		}
 
 		const float TextLeft = Pos.X + Pad + IconSpace;
 		float Y = Pos.Y + Pad * 0.75f;
@@ -451,7 +456,7 @@ namespace TTMHudDrawLocal
 	 *  Hazard Red triangle in front of each alarmed section (never colour alone) and, once imported, its glyph in the text
 	 *  colour (T_Icon_Vital_Air / _Cold / _Hurt, 16 px at 1080p). Returns the bottom. */
 	float HudDrawVitalsRow(UCanvas* Canvas, UFont* Font, float Scale, const TArray<FCrewVitalsRowSection>& Sections, const FLinearColor& Color,
-		float CentreX, float TopY)
+		float CentreX, float TopY, bool bRightEdge = false, bool bMeasureOnly = false, FVector2D* OutSize = nullptr)
 	{
 		if (Sections.Num() == 0)
 		{
@@ -487,7 +492,16 @@ namespace TTMHudDrawLocal
 			Width += Section.PipsTotal > 0 ? Gap + Section.PipsTotal * Glyph * 0.6f : 0.0f;
 		}
 		const FVector2D Size(Width + Pad * 2.0f, LineH + Pad * 1.5f);
-		const FVector2D Pos(CentreX - Size.X * 0.5f, TopY);
+		if (OutSize)
+		{
+			*OutSize = Size;
+		}
+		if (bMeasureOnly)
+		{
+			return TopY + Size.Y;
+		}
+		// bRightEdge: CentreX is the row's right edge (the seated gunner's bottom-right corner)
+		const FVector2D Pos(bRightEdge ? CentreX - Size.X : CentreX - Size.X * 0.5f, TopY);
 		HudDrawRoundedRect(Canvas, Pos, Size, LineH * 0.4f, HudInk(0.82f));
 		float X = Pos.X + Pad;
 		const float Y = Pos.Y + Pad * 0.75f;
@@ -531,6 +545,67 @@ namespace TTMHudDrawLocal
 			}
 		}
 		return Pos.Y + Size.Y;
+	}
+
+	/** The seated Rock-Buster gunner's vitals (Docs/Art/Pillbox_Brief.md, the band repeater spans the middle of the bottom):
+	 *  the row's sections packed into as few rows as fit MaxW, each right-aligned at RightEdge, stacked up from BottomY;
+	 *  smaller (not below MinScale) only if one section alone is still too wide. Returns the top. */
+	float HudDrawVitalsCorner(UCanvas* Canvas, UFont* Font, float Scale, float MinScale, const TArray<FCrewVitalsRowSection>& Sections,
+		const FLinearColor& Color, float RightEdge, float MaxW, float BottomY, FBox2D* OutRect = nullptr)
+	{
+		if (Sections.Num() == 0)
+		{
+			return BottomY;
+		}
+		auto Measure = [&](const TArray<FCrewVitalsRowSection>& Row, float InScale)
+		{
+			FVector2D Size;
+			HudDrawVitalsRow(Canvas, Font, InScale, Row, Color, RightEdge, 0.0f, true, true, &Size);
+			return Size;
+		};
+		float Widest = 0.0f;
+		for (const FCrewVitalsRowSection& Section : Sections)
+		{
+			Widest = FMath::Max(Widest, static_cast<float>(Measure({ Section }, Scale).X));
+		}
+		if (Widest > MaxW && Widest > 0.0f)
+		{
+			Scale = FMath::Max(Scale * MaxW / Widest, MinScale);
+		}
+		TArray<TArray<FCrewVitalsRowSection>> Rows;
+		for (const FCrewVitalsRowSection& Section : Sections)
+		{
+			if (Rows.Num() > 0)
+			{
+				TArray<FCrewVitalsRowSection> Candidate = Rows.Last();
+				Candidate.Add(Section);
+				if (Measure(Candidate, Scale).X <= MaxW)
+				{
+					Rows.Last() = MoveTemp(Candidate);
+					continue;
+				}
+			}
+			Rows.Add({ Section });
+		}
+		const float Gap = HudLineHeight(Canvas, Font, Scale) * 0.25f;
+		float Total = 0.0f;
+		for (const TArray<FCrewVitalsRowSection>& Row : Rows)
+		{
+			Total += static_cast<float>(Measure(Row, Scale).Y) + Gap;
+		}
+		const float Top = BottomY - (Total - Gap);
+		float Y = Top;
+		float WidestRow = 0.0f;
+		for (const TArray<FCrewVitalsRowSection>& Row : Rows)
+		{
+			WidestRow = FMath::Max(WidestRow, static_cast<float>(Measure(Row, Scale).X));
+			Y = HudDrawVitalsRow(Canvas, Font, Scale, Row, Color, RightEdge, Y, true) + Gap;
+		}
+		if (OutRect)
+		{
+			*OutRect = FBox2D(FVector2D(RightEdge - WidestRow, Top), FVector2D(RightEdge, BottomY));
+		}
+		return Top;
 	}
 
 	/** Stage 11 (Docs/Art/Brief_Stage11_Blowout.md 5d and Review 3 item 4): the pill over a floater, sized and faded by
@@ -762,6 +837,9 @@ void AToTheMoonHUD::DrawHUD()
 	Super::DrawHUD();
 
 	DebugLinesTop = 24.0f;
+	LastGunnerPanelRect = FBox2D(ForceInit);
+	LastGunnerVitalsRect = FBox2D(ForceInit);
+	LastCanvasSize = Canvas ? FVector2D(Canvas->ClipX, Canvas->ClipY) : FVector2D::ZeroVector;
 	// Stage 17 V2.5: dead, the owner sees the deceased cam and the banner. V3.3: once spectating (no pawn), also the
 	// shared HUD (Next step, Gibby's PA, notices), the watching line and the heckle markers; never the private HUD
 	const bool bSpectator = TTMCrewSpectate::IsLocalSpectator(GetOwningPlayerController());
@@ -809,6 +887,7 @@ void AToTheMoonHUD::DrawHUD()
 			StackBottom = SubtitleBottom;
 		}
 		const bool bSeatedPilot = IsLocalPlayerSeatedPilot();
+		const bool bPillboxGunner = bSeatedPilot && APillboxGunnerSeat::FindGunnerSeatOccupiedBy(GetOwningPawn()) != nullptr;
 		float PromptBottom = DrawUsePrompt();
 		// R3 editor round: carrying a cargo crate with the Quick-Ratchet fitted, how to let go so it straps itself
 		// ("Look down and let go" from too high a hold); under the use prompt, in its style (local, from the crate's height)
@@ -879,13 +958,23 @@ void AToTheMoonHUD::DrawHUD()
 					VitalsColour.A = 0.55f;
 				}
 				// V5: a Hazard Red triangle in front of each alarmed section, and the glyphs once imported
-				TTMHudDrawLocal::HudDrawVitalsRow(Canvas, GEngine->GetMediumFont(), GetTextScale(), VitalsSections, VitalsColour,
-					Canvas->ClipX * 0.5f, Canvas->ClipY * (bWristShown ? 0.755f : 0.80f));
+				if (bPillboxGunner)
+				{
+					// The seated Rock-Buster gunner: the dome's band repeater fills the middle of the bottom, so the row goes to
+					// the bottom-right corner (within GunnerCornerWidthShare), wrapping upward
+					TTMHudDrawLocal::HudDrawVitalsCorner(Canvas, GEngine->GetMediumFont(), GetTextScale() * PilotPanelScaleFactor, MinTextScale * 0.6f,
+						VitalsSections, VitalsColour, Canvas->ClipX * (1.0f - GunnerCornerMarginShare),
+						Canvas->ClipX * (GunnerCornerWidthShare - GunnerCornerMarginShare), Canvas->ClipY * 0.97f, &LastGunnerVitalsRect);
+				}
+				else
+				{
+					TTMHudDrawLocal::HudDrawVitalsRow(Canvas, GEngine->GetMediumFont(), GetTextScale(), VitalsSections, VitalsColour,
+						Canvas->ClipX * 0.5f, Canvas->ClipY * (bWristShown ? 0.755f : 0.80f));
+				}
 			}
 			// Debug (AirShow): the spaces drawn in the world, and the owner's vitals line above the row. Not for the seated
 			// Rock-Buster gunner: both cross the middle of the lookout's view, where rocks come in (Docs/Art/Pillbox_Brief.md
 			// "Review 1"); the vitals row and its alarms above still show
-			const bool bPillboxGunner = APillboxGunnerSeat::FindGunnerSeatOccupiedBy(GetOwningPawn()) != nullptr;
 			if (!bPillboxGunner)
 			{
 				TTMShipAir::DrawAirShow(GetWorld());
@@ -1388,8 +1477,10 @@ float AToTheMoonHUD::DrawPilotPanel()
 
 	UFont* Font = GEngine->GetMediumFont();
 	float Scale = GetTextScale() * PilotPanelScaleFactor;
-	const float LeftX = Canvas->ClipX * 0.015f;
-	const float MaxPanelW = Canvas->ClipX * 0.36f;
+	// The Rock-Buster gunner's panel stays within the left GunnerCornerWidthShare (the dome's band repeater spans the middle)
+	const bool bGunnerSeat = Cast<APillboxGunnerSeat>(Seat) != nullptr;
+	const float LeftX = Canvas->ClipX * (bGunnerSeat ? GunnerCornerMarginShare : 0.015f);
+	const float MaxPanelW = Canvas->ClipX * (bGunnerSeat ? GunnerCornerWidthShare - GunnerCornerMarginShare : 0.36f);
 
 	// Wrap at the field separators to fit the panel; shrink only if a single field is still too wide (floor kept)
 	auto TextWidthFor = [&](float InScale) { return MaxPanelW - HudLineHeight(Canvas, Font, InScale) * 0.9f; };
@@ -1404,7 +1495,8 @@ float AToTheMoonHUD::DrawPilotPanel()
 		}
 	}
 	const float FitW = TextWidthFor(Scale);
-	if (WidestField > FitW && WidestField > 0.0f)
+	// (Not for the gunner's narrow corner: its fields word-wrap instead, growing the panel upward)
+	if (!bGunnerSeat && WidestField > FitW && WidestField > 0.0f)
 	{
 		Scale = FMath::Max(Scale * FitW / WidestField, MinTextScale * 0.6f);
 	}
@@ -1433,7 +1525,12 @@ float AToTheMoonHUD::DrawPilotPanel()
 	const float Pad = ScaledLineH * 0.45f;
 	const float Height = ScaledLineH * 1.3f * (Packed.Num() - 1) + ScaledLineH + Pad * 1.5f;
 	const float TopY = Canvas->ClipY * 0.97f - Height;
-	HudDrawPanel(Canvas, Font, Scale, Packed, Colors, LeftX, TopY, -1.0f, false, true, true);
+	FBox2D Rect(ForceInit);
+	HudDrawPanel(Canvas, Font, Scale, Packed, Colors, LeftX, TopY, -1.0f, false, true, true, &Rect);
+	if (bGunnerSeat)
+	{
+		LastGunnerPanelRect = Rect;
+	}
 	return TopY;
 }
 

@@ -46,6 +46,9 @@
 #include "Flight/PillboxSeatedPose.h"
 #include "Camera/CameraComponent.h"
 #include "ToTheMoonCharacter.h"
+#include "ToTheMoonHUD.h"
+#include "UnrealClient.h"
+#include "Misc/Paths.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Flight/CopilotSeat.h"
 #include "Flight/PilotSeat.h"
@@ -327,6 +330,10 @@ namespace TTMPillboxTestLocal
 			if (Role == TEXT("wrap"))
 			{
 				return TickWrap(*W, *PC, Me, *Turret, Now);
+			}
+			if (Role == TEXT("hudshots"))
+			{
+				return TickHudShots(*W, *PC, Me, *Turret, Now);
 			}
 			return TickClient(*W, *PC, Me, *Turret, Now);
 		}
@@ -1633,22 +1640,42 @@ namespace TTMPillboxTestLocal
 			return Crew ? Crew->GetFirstPersonCameraComponent() : (Pawn ? Pawn->FindComponentByClass<UCameraComponent>() : nullptr);
 		}
 
-		/** The gunner's space exposure on Camera: Min = Max = EV, bloom, at full weight. */
-		static bool IsSpaceExposure(const UCameraComponent* Camera, const APillboxTurret& Turret, float EV, FString& OutLine)
+		/** The gunner's space exposure: in the camera manager's post-process blends this frame (the modifier's layer) at
+		 *  full weight with Min = Max = EV and the bloom, and the camera component's own settings as they were at Boarding. */
+		bool IsSpaceExposure(const APlayerController& PC, APawn* Pawn, const APillboxTurret& Turret, float EV, FString& OutLine) const
 		{
-			if (!Camera)
+			const APillboxGunnerSeat* Seat = Turret.GetGunnerSeat();
+			const UCameraComponent* Camera = PhaseCamera(Pawn);
+			const TArray<FPostProcessSettings>* Blends = nullptr;
+			const TArray<float>* Weights = nullptr;
+			if (PC.PlayerCameraManager)
 			{
-				OutLine = TEXT("no camera");
+				PC.PlayerCameraManager->GetCachedPostProcessBlends(Blends, Weights);
+			}
+			int32 Found = INDEX_NONE;
+			for (int32 Index = 0; Blends && Weights && Index < Blends->Num(); ++Index)
+			{
+				if ((*Blends)[Index].bOverride_AutoExposureMinBrightness && (*Blends)[Index].bOverride_AutoExposureMaxBrightness)
+				{
+					Found = Index;
+				}
+			}
+			if (!Seat || !Seat->GetExposureModifier() || Found == INDEX_NONE || !Camera)
+			{
+				OutLine = FString::Printf(TEXT("modifier %s, blends %d, exposure blend %s"), (Seat && Seat->GetExposureModifier()) ? TEXT("on") : TEXT("off"),
+					Blends ? Blends->Num() : -1, Found != INDEX_NONE ? TEXT("found") : TEXT("missing"));
 				return false;
 			}
-			const FPostProcessSettings& Post = Camera->PostProcessSettings;
-			OutLine = FString::Printf(TEXT("weight %.2f, EV100 min %s%.2f max %s%.2f, bloom %s%.2f (want %.2f / %.2f)"), Camera->PostProcessBlendWeight,
-				Post.bOverride_AutoExposureMinBrightness ? TEXT("") : TEXT("(off) "), Post.AutoExposureMinBrightness,
-				Post.bOverride_AutoExposureMaxBrightness ? TEXT("") : TEXT("(off) "), Post.AutoExposureMaxBrightness,
-				Post.bOverride_BloomIntensity ? TEXT("") : TEXT("(off) "), Post.BloomIntensity, EV, Turret.SpaceBloomIntensity);
-			return FMath::IsNearlyEqual(Camera->PostProcessBlendWeight, 1.0f, 0.01f) && Post.bOverride_AutoExposureMinBrightness && Post.bOverride_AutoExposureMaxBrightness
-				&& FMath::IsNearlyEqual(Post.AutoExposureMinBrightness, EV, 0.01f) && FMath::IsNearlyEqual(Post.AutoExposureMaxBrightness, EV, 0.01f)
-				&& Post.bOverride_BloomIntensity && FMath::IsNearlyEqual(Post.BloomIntensity, Turret.SpaceBloomIntensity, 0.01f);
+			const FPostProcessSettings& Post = (*Blends)[Found];
+			const float Weight = (*Weights)[Found];
+			const bool bCameraUntouched = FMath::IsNearlyEqual(Camera->PostProcessBlendWeight, PhaseCamWeight, 0.001f)
+				&& Camera->PostProcessSettings.bOverride_AutoExposureMinBrightness == bPhaseCamMinOverride;
+			OutLine = FString::Printf(TEXT("blend weight %.2f, EV100 min %.2f max %.2f, bloom %s%.2f (want %.2f / %.2f); camera's own weight %.2f, untouched %s"),
+				Weight, Post.AutoExposureMinBrightness, Post.AutoExposureMaxBrightness, Post.bOverride_BloomIntensity ? TEXT("") : TEXT("(off) "),
+				Post.BloomIntensity, EV, Turret.SpaceBloomIntensity, Camera->PostProcessBlendWeight, bCameraUntouched ? TEXT("yes") : TEXT("no"));
+			return FMath::IsNearlyEqual(Weight, 1.0f, 0.01f) && FMath::IsNearlyEqual(Post.AutoExposureMinBrightness, EV, 0.01f)
+				&& FMath::IsNearlyEqual(Post.AutoExposureMaxBrightness, EV, 0.01f) && Post.bOverride_BloomIntensity
+				&& FMath::IsNearlyEqual(Post.BloomIntensity, Turret.SpaceBloomIntensity, 0.01f) && bCameraUntouched;
 		}
 		double ScriptStart = 0.0;
 
@@ -1896,6 +1923,67 @@ namespace TTMPillboxTestLocal
 				A.MaxOffCm, A.MinAir, bWantAirFull ? TEXT(" (want 99+)") : TEXT(" (the cabin's own air: not judged)")));
 		}
 
+		// ---- hudshots (-RenderOffscreen, Tools/Tests/flight/pillbox_hudshots.sh): the seated gunner's HUD clear of the band
+		// repeater (the panel in the left GunnerCornerWidthShare, the vitals row in the right one), shot to Saved/Shots/P1 ----
+
+		bool TickHudShots(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
+		{
+			const AToTheMoonHUD* Hud = Cast<AToTheMoonHUD>(PC.GetHUD());
+			switch (Step)
+			{
+			case 0:
+				if (Turret.IsFittedHere())
+				{
+					Exec(W, TEXT("MissionStart Cargo"));
+					Next(Now, 3.0);
+				}
+				return true;
+			case 1:
+				Exec(W, TEXT("Pillbox man"));
+				Exec(W, TEXT("ttm.Pillbox.TestRepeaterLamps 23"));
+				Next(Now, 1.5);
+				return true;
+			case 2:
+				Check(Turret.GetGunner() == Me, FString::Printf(TEXT("hudshots: manned: %s"), *Turret.DescribeState()));
+				if (UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Me))
+				{
+					// Two alarms on the vitals row (HURT and COLD), the longest it gets in the cabin
+					Vitals->ServerSetVital(TEXT("Health"), 20.0f);
+					Vitals->ServerSetVital(TEXT("Warmth"), 25.0f);
+				}
+				LookTurret(PC, Turret, 0.0f, -2.5f);
+				Next(Now, 2.0);
+				return true;
+			case 3:
+			{
+				// The keys are still listed (12 s after sitting): the panel at its tallest
+				const FVector2D Size = Hud ? Hud->GetLastCanvasSize() : FVector2D::ZeroVector;
+				const FBox2D Panel = Hud ? Hud->GetLastGunnerPanelRect() : FBox2D(ForceInit);
+				const FBox2D Row = Hud ? Hud->GetLastGunnerVitalsRect() : FBox2D(ForceInit);
+				const float Share = Hud ? Hud->GetGunnerCornerWidthShare() : 0.26f;
+				Check(Size.X > 0.0f && Panel.bIsValid && Panel.Max.X <= Size.X * Share + 1.0f && Panel.Max.Y <= Size.Y && Panel.Min.Y >= 0.0f,
+					FString::Printf(TEXT("hudshots %.0fx%.0f: the ROCK-BUSTER panel x %.0f-%.0f (%.1f-%.1f %%), y %.0f-%.0f (want right edge within %.0f %%)"),
+						Size.X, Size.Y, Panel.Min.X, Panel.Max.X, 100.0f * Panel.Min.X / FMath::Max(1.0f, Size.X), 100.0f * Panel.Max.X / FMath::Max(1.0f, Size.X),
+						Panel.Min.Y, Panel.Max.Y, 100.0f * Share));
+				Check(Row.bIsValid && Row.Min.X >= Size.X * (1.0f - Share) - 1.0f && Row.Max.X <= Size.X && Row.Max.Y <= Size.Y,
+					FString::Printf(TEXT("hudshots %.0fx%.0f: the vitals row x %.0f-%.0f (%.1f-%.1f %%), y %.0f-%.0f (want left edge from %.0f %%)"),
+						Size.X, Size.Y, Row.Min.X, Row.Max.X, 100.0f * Row.Min.X / FMath::Max(1.0f, Size.X), 100.0f * Row.Max.X / FMath::Max(1.0f, Size.X),
+						Row.Min.Y, Row.Max.Y, 100.0f * (1.0f - Share)));
+				const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Shots/P1")
+					/ FString::Printf(TEXT("pb_hud_%.0fx%.0f.png"), Size.X, Size.Y));
+				FScreenshotRequest::RequestScreenshot(File, true, false);
+				Check(true, FString::Printf(TEXT("hudshots: shot %s"), *File));
+				Next(Now, 1.5);
+				return true;
+			}
+			case 4:
+				Exec(W, TEXT("ttm.Pillbox.TestRepeaterLamps 0"));
+				return Finish();
+			default:
+				return Finish();
+			}
+		}
+
 		bool TickPhases(UWorld& W, APlayerController& PC, APawn* Me, APillboxTurret& Turret, double Now)
 		{
 			const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(&W);
@@ -1927,7 +2015,7 @@ namespace TTMPillboxTestLocal
 					PhaseCamWeight = Camera->PostProcessBlendWeight;
 					bPhaseCamMinOverride = Camera->PostProcessSettings.bOverride_AutoExposureMinBrightness;
 				}
-				Check(Turret.GetGunnerSeat() && Turret.GetGunnerSeat()->GetExposureCamera() == nullptr,
+				Check(Turret.GetGunnerSeat() && Turret.GetGunnerSeat()->GetExposureModifier() == nullptr,
 					FString::Printf(TEXT("phases: on the ground, no space exposure on the gunner (camera weight %.2f)"), PhaseCamWeight));
 				{
 					FString Body;
@@ -1950,11 +2038,11 @@ namespace TTMPillboxTestLocal
 					if (Now - PhaseMark > 5.0)
 					{
 						FString Exposure;
-						const bool bExposureOk = IsSpaceExposure(PhaseCamera(Me), Turret, Turret.GetSpaceExposureEV100(), Exposure);
+						const bool bExposureOk = IsSpaceExposure(PC, Me, Turret, Turret.GetSpaceExposureEV100(), Exposure);
 						Check(bExposureOk,
 							FString::Printf(TEXT("phases: in Space the gunner's camera has the fixed exposure: %s"), *Exposure));
 						// Live tuning: the cvar wins over the property at once
-						Exec(W, TEXT("ttm.Pillbox.SpaceEV -1.25"));
+						Exec(W, TEXT("ttm.Pillbox.SpaceEV -2.5"));
 						EndAudit(true);
 						BeginAudit(TEXT("a door blowout (the decompression draft)"));
 						Exec(W, TEXT("EventBlowout"));
@@ -1974,9 +2062,9 @@ namespace TTMPillboxTestLocal
 				{
 					{
 						FString Exposure;
-						const bool bExposureOk = IsSpaceExposure(PhaseCamera(Me), Turret, -1.25f, Exposure);
+						const bool bExposureOk = IsSpaceExposure(PC, Me, Turret, -2.5f, Exposure);
 						Check(bExposureOk,
-							FString::Printf(TEXT("phases: ttm.Pillbox.SpaceEV -1.25 takes over: %s"), *Exposure));
+							FString::Printf(TEXT("phases: ttm.Pillbox.SpaceEV -2.5 takes over: %s"), *Exposure));
 						Exec(W, TEXT("ttm.Pillbox.SpaceEV -99"));
 					}
 					EndAudit(false);
@@ -2010,7 +2098,7 @@ namespace TTMPillboxTestLocal
 					FString::Printf(TEXT("phases: dropped out in flight: %.0f cm off the floor, capsule %.0f"), FloorGapCm(Turret, Me), CapsuleHalf(Me)));
 				if (const UCameraComponent* Camera = PhaseCamera(Me))
 				{
-					Check(Turret.GetGunnerSeat() && Turret.GetGunnerSeat()->GetExposureCamera() == nullptr
+					Check(Turret.GetGunnerSeat() && Turret.GetGunnerSeat()->GetExposureModifier() == nullptr
 						&& FMath::IsNearlyEqual(Camera->PostProcessBlendWeight, PhaseCamWeight, 0.001f)
 						&& Camera->PostProcessSettings.bOverride_AutoExposureMinBrightness == bPhaseCamMinOverride,
 						FString::Printf(TEXT("phases: 1 s after dropping out the exposure is given back: weight %.2f (was %.2f), min override %s (was %s)"),

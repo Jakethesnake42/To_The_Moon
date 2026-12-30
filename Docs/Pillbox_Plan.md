@@ -248,9 +248,17 @@ Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "d
   (`OnStartCrouch`), checked each tick until it stands, never while ragdolled or in another pose.
 - The seated gunner's HUD hides the whole debug line stack (Mission, Manifest, Checks, Arriving, Nav, Field, Hull, Repair,
   Lever and the rest). "Arriving" is one of those debug lines, not a player line, so it goes too.
-- Space exposure: while manned and the exterior is Space, the gunner's own camera gets Histogram, Min = Max =
-  `SpaceExposureEV100` (turret property, start -2: the cabin's -4 plus 2), bias 0, bloom 0.15, blended over 0.3 s in and
-  out. `ttm.Pillbox.SpaceEV <ev>` overrides it live (-99 = the property). Local only.
+- Space exposure: while manned and the exterior is Space, the gunner's view gets Histogram, Min = Max =
+  `SpaceExposureEV100` (turret property: -1.25, measured best in the P1 visual round; the first guess was -2), bias 0,
+  bloom 0.15, blended over 0.3 s in and out. `ttm.Pillbox.SpaceEV <ev>` overrides it live (-99 = the property; not in
+  Shipping). Local only. [Claude, 30 Dec] It is a camera modifier (`UPillboxExposureModifier`) on the gunner's own camera
+  manager, a post-process layer of its own: the camera component's settings and weight are never touched, so a camera
+  with overrides of its own no longer blinks them off during the blend.
+- `ttm.Pillbox.TestRepeaterLamps <bits>` (not in Shipping) forces the repeater lamps for shots: 1 ROCK, 2 COLLISION,
+  4 left, 8 right, 16 high, 32 low, 0 = the scope's own.
+- Seated gunner HUD: the panel stays in the bottom-left corner within the left 26 % of the width (`GunnerCornerWidthShare`),
+  word-wrapping and growing upward; the vitals row goes to the bottom-right corner within the right 26 %, its sections
+  packed into rows that stack upward. The middle of the bottom (the band repeater, about 28-72 %) stays clear.
 - Repeater: `SM_Pillbox_BandRepeater` with the `SM_Pillbox_*` lenses when imported, else the cockpit bar and lenses.
   `RepeaterLensScale` scales all six. COLLISION blinks on its own 1 Hz (50 %) from the moment it is called; ROCK and
   the arrows are steady.

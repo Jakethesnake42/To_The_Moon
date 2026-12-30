@@ -239,10 +239,10 @@ public:
 	FVector SeatPoseFallback = FVector(-2.0f, 0.0f, -18.0f);
 
 	/** Fixed exposure while the Rock-Buster is manned and the exterior is Space (EV100, Min = Max; Docs/Art/Pillbox_Brief.md
-	 *  "Review 2"): local, on the seated gunner's camera. Start: the cabin's space exposure (about -4) plus 2 EV.
-	 *  ttm.Pillbox.SpaceEV overrides it live. */
+	 *  "Review 2"): local, on the seated gunner's camera. -1.25 measured best in the P1 visual round (editor-operator,
+	 *  30 Dec). ttm.Pillbox.SpaceEV overrides it live (not in Shipping). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Exposure")
-	float SpaceExposureEV100 = -2.0f;
+	float SpaceExposureEV100 = -1.25f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Exposure", meta = (ClampMin = "0"))
 	float SpaceBloomIntensity = 0.15f;

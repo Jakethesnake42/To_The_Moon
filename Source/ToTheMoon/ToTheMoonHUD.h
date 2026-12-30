@@ -50,6 +50,12 @@ public:
 	void SetNextStepShown(bool bShow) { bShowNextStep = bShow; }
 	bool IsNextStepShown() const { return bShowNextStep; }
 
+	/** Tests (the pillbox HUD shots): last frame's seated-gunner panel and vitals rects (invalid when not drawn) and canvas size. */
+	const FBox2D& GetLastGunnerPanelRect() const { return LastGunnerPanelRect; }
+	const FBox2D& GetLastGunnerVitalsRect() const { return LastGunnerVitalsRect; }
+	FVector2D GetLastCanvasSize() const { return LastCanvasSize; }
+	float GetGunnerCornerWidthShare() const { return GunnerCornerWidthShare; }
+
 protected:
 
 	/** Draws "[E] Ready to Launch (hold)" (or the hold bar) under the crosshair when the local player looks at something
@@ -97,6 +103,15 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "HUD", meta = (ClampMin = "0.2"))
 	float PilotPanelScaleFactor = 0.7f;
 
+	/** The seated Rock-Buster gunner: the panel (bottom left) and the vitals row (bottom right) each stay within this share
+	 *  of the screen width from their edge, GunnerCornerMarginShare in from it; the dome's band repeater spans the middle
+	 *  (about 28 % to 72 %, Docs/Art/Pillbox_Brief.md). */
+	UPROPERTY(EditAnywhere, Category = "HUD", meta = (ClampMin = "0.1", ClampMax = "0.5"))
+	float GunnerCornerWidthShare = 0.26f;
+
+	UPROPERTY(EditAnywhere, Category = "HUD", meta = (ClampMin = "0", ClampMax = "0.1"))
+	float GunnerCornerMarginShare = 0.015f;
+
 	/** The pilot panel lists the flying keys for this long after sitting down, and for PilotKeysAfterAutoSeconds after
 	 *  each AUTO toggle; otherwise only the status, "[Space] leave the seat" and the hint (AsteroidField_Brief Review 1). */
 	UPROPERTY(EditAnywhere, Category = "HUD", meta = (ClampMin = "0", Units = "Seconds"))
@@ -117,4 +132,8 @@ private:
 	TWeakObjectPtr<const AActor> KeysSeat;
 	double KeysShowUntil = 0.0;
 	bool bKeysLastAuto = false;
+
+	FBox2D LastGunnerPanelRect = FBox2D(ForceInit);
+	FBox2D LastGunnerVitalsRect = FBox2D(ForceInit);
+	FVector2D LastCanvasSize = FVector2D::ZeroVector;
 };

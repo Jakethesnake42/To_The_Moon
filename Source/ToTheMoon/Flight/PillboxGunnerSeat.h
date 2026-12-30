@@ -10,7 +10,8 @@
 
 class APillboxTurret;
 class UAnimInstance;
-class UCameraComponent;
+class UPillboxExposureModifier;
+class APlayerCameraManager;
 
 /**
  *  The Rock-Buster's gunner seat (Pillbox P1, Docs/RewardLoop_Plan.md "Pillbox build spec"; Docs/Pillbox_Plan.md 3): the
@@ -32,7 +33,8 @@ class UCameraComponent;
  *
  *  Server:  who is seated (APilotSeat's replicated state), the capsule size, the drop-out spot.
  *  Every machine: the capsule size and the seated pose of the seated pawn (from the replicated occupant).
- *  Owning client: in space, a fixed exposure on the seated player's camera (APillboxTurret::GetSpaceExposureEV100).
+ *  Owning client: in space, a fixed exposure on the seated player's view (UPillboxExposureModifier on their camera
+ *           manager; APillboxTurret::GetSpaceExposureEV100).
  *  Owning client: camera at the eye, the look limits, the aim sent to the turret (APillboxTurret::SendLocalAim, 20 Hz),
  *           the trigger's dry click (SAFE in P1), the HUD panel line.
  *  The Use target is the turret's pull cord (APillboxTurret), not this seat: its own use zone is off.
@@ -117,9 +119,9 @@ public:
 	/** Tests: the anim class Character's body goes back to when this seat lets it go (null when it is not posed here). */
 	TSubclassOf<UAnimInstance> GetSavedAnimClass(const ACharacter* Character) const;
 
-	/** Tests: the local gunner's exposure override weight (0..1) and the camera it is on. */
+	/** Tests: the local gunner's exposure override weight (0..1) and its camera modifier (null when off). */
 	float GetExposureWeight() const { return ExposureWeight; }
-	const UCameraComponent* GetExposureCamera() const { return ExposureCamera.Get(); }
+	const UPillboxExposureModifier* GetExposureModifier() const { return ExposureModifier.Get(); }
 
 protected:
 
@@ -168,8 +170,7 @@ private:
 	/** Owning client: the fixed space exposure on the seated player's camera (blends in and out, restored on every way out). */
 	void UpdateExposure(float DeltaSeconds);
 	void RestoreExposure();
-	TWeakObjectPtr<UCameraComponent> ExposureCamera;
-	FPostProcessSettings SavedPostProcess;
-	float SavedPostProcessWeight = 0.0f;
+	TWeakObjectPtr<UPillboxExposureModifier> ExposureModifier;
+	TWeakObjectPtr<APlayerCameraManager> ExposureCameraManager;
 	float ExposureWeight = 0.0f;
 };

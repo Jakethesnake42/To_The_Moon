@@ -79,11 +79,13 @@ namespace TTMPillboxLocal
 	/** The bubble's seat point for the gunner's pelvis (Docs/Art/Pillbox_Brief.md, the seat pan). */
 	const FName PillboxSocketSeatPose(TEXT("SeatPose"));
 
+#if !UE_BUILD_SHIPPING
 	/** Live tuning of the gunner's space exposure (EV100); this sentinel or lower = the turret's SpaceExposureEV100. */
 	constexpr float PillboxSpaceEVUnset = -99.0f;
 	float GPillboxSpaceEV = PillboxSpaceEVUnset;
 	FAutoConsoleVariableRef CVarPillboxSpaceEV(TEXT("ttm.Pillbox.SpaceEV"), GPillboxSpaceEV,
 		TEXT("The seated Rock-Buster gunner's fixed exposure in space (EV100, Min = Max). -99 = the turret's SpaceExposureEV100."));
+#endif
 
 	/** Real time on this machine (s): the aim's stamps and arrivals (never paused or dilated). */
 	double PillboxRealNow(const UWorld* World)
@@ -96,6 +98,12 @@ namespace TTMPillboxLocal
 	int32 GPillboxTestDropAimSends = 0;
 	FAutoConsoleVariableRef CVarPillboxTestDropAimSends(TEXT("ttm.Pillbox.TestDropAimSends"), GPillboxTestDropAimSends,
 		TEXT("Test: the local gunner drops its next N pillbox aim sends (as lost packets)."));
+
+	/** Test and shots: the repeater shows these lamps whatever the scope says (bits: 1 ROCK, 2 COLLISION, 4 left, 8 right,
+	 *  16 high, 32 low; 0 = the scope's own). */
+	int32 GPillboxTestRepeaterLamps = 0;
+	FAutoConsoleVariableRef CVarPillboxTestRepeaterLamps(TEXT("ttm.Pillbox.TestRepeaterLamps"), GPillboxTestRepeaterLamps,
+		TEXT("Test: the pillbox repeater lamps forced on (bits 1 ROCK, 2 COLLISION, 4 left, 8 right, 16 high, 32 low; 0 = off)."));
 #endif
 
 	/** The level's parts the fitted pillbox replaces. */
@@ -757,7 +765,13 @@ const TSoftObjectPtr<UStaticMesh>& APillboxTurret::GetRepeaterLensAsset(int32 Ki
 
 float APillboxTurret::GetSpaceExposureEV100() const
 {
-	return TTMPillboxLocal::GPillboxSpaceEV > TTMPillboxLocal::PillboxSpaceEVUnset + 0.5f ? TTMPillboxLocal::GPillboxSpaceEV : SpaceExposureEV100;
+#if !UE_BUILD_SHIPPING
+	if (TTMPillboxLocal::GPillboxSpaceEV > TTMPillboxLocal::PillboxSpaceEVUnset + 0.5f)
+	{
+		return TTMPillboxLocal::GPillboxSpaceEV;
+	}
+#endif
+	return SpaceExposureEV100;
 }
 
 FString APillboxTurret::DescribeState() const
@@ -1036,6 +1050,17 @@ void APillboxTurret::UpdateLook(float DeltaSeconds, bool bSnap)
 		URadarScopeComponent::ForEachScope(this, [this](URadarScopeComponent& Scope) { if (!CachedScope.IsValid()) { CachedScope = &Scope; } });
 	}
 	FRadarThreatLamps Lamps = (bShownFitted && CachedScope.IsValid()) ? CachedScope->GetThreatLamps() : FRadarThreatLamps();
+#if !UE_BUILD_SHIPPING
+	if (const int32 Forced = TTMPillboxLocal::GPillboxTestRepeaterLamps; Forced != 0 && bShownFitted)
+	{
+		Lamps.bRock = (Forced & 1) != 0;
+		Lamps.bCollision = (Forced & 2) != 0;
+		Lamps.bLeft = (Forced & 4) != 0;
+		Lamps.bRight = (Forced & 8) != 0;
+		Lamps.bHigh = (Forced & 16) != 0;
+		Lamps.bLow = (Forced & 32) != 0;
+	}
+#endif
 	// ROCK steady; COLLISION on the repeater's own blink (RepeaterCollisionBlinkHz from the moment it is called), not the
 	// cockpit lamp's klaxon-timed one (Docs/Art/Pillbox_Brief.md "Review 2")
 	if (Lamps.bCollision && !RepeaterLamps.bCollision)

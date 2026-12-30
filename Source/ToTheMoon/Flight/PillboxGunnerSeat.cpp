@@ -3,9 +3,9 @@
 #include "Flight/PillboxGunnerSeat.h"
 #include "Flight/PillboxTurret.h"
 #include "Flight/PillboxSeatedPose.h"
+#include "Flight/PillboxExposureModifier.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Preflight/LaunchSequenceComponent.h"
-#include "ToTheMoonCharacter.h"
-#include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Passengers/PassengerCharacter.h"
 #include "Vitals/CrewVitalsComponent.h"
@@ -30,18 +30,6 @@ namespace TTMPillboxSeatLocal
 
 	/** The pose's pelvis point (turret frame) when the seat has no turret: HF Z 352, as the bubble's SeatPose. */
 	const FVector PillboxSeatPelvisNoTurret(-2.0f, 0.0f, -18.0f);
-
-	UCameraComponent* PillboxSeatPawnCamera(APawn* Pawn)
-	{
-		if (AToTheMoonCharacter* Crew = Cast<AToTheMoonCharacter>(Pawn))
-		{
-			if (UCameraComponent* Camera = Crew->GetFirstPersonCameraComponent())
-			{
-				return Camera;
-			}
-		}
-		return Pawn ? Pawn->FindComponentByClass<UCameraComponent>() : nullptr;
-	}
 
 	FString PillboxSeatPlayerName(const APawn* Pawn)
 	{
@@ -484,29 +472,31 @@ void APillboxGunnerSeat::Tick(float DeltaSeconds)
 void APillboxGunnerSeat::UpdateExposure(float DeltaSeconds)
 {
 	// Local: the seated gunner in space gets a fixed exposure (auto exposure meters the black sky and clips the sunlit
-	// nose and the stars; Docs/Art/Pillbox_Brief.md "Review 2"), blended in and out, all of it given back after
+	// nose and the stars; Docs/Art/Pillbox_Brief.md "Review 2"), blended in and out. A camera modifier of its own: the
+	// camera's own post-process settings are never touched
 	const APillboxTurret* Turret = GetTurret();
 	APawn* Pawn = IsLocalPilot() ? GetSeatedPawn() : nullptr;
-	const ULaunchSequenceComponent* Launch = Pawn ? ULaunchSequenceComponent::Get(this) : nullptr;
-	UCameraComponent* Wanted = (Pawn && Turret && Launch && Launch->IsExteriorSpace()) ? TTMPillboxSeatLocal::PillboxSeatPawnCamera(Pawn) : nullptr;
-	if (!ExposureCamera.IsValid())
+	const APlayerController* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	const ULaunchSequenceComponent* Launch = PC ? ULaunchSequenceComponent::Get(this) : nullptr;
+	APlayerCameraManager* Wanted = (PC && Turret && Launch && Launch->IsExteriorSpace()) ? PC->PlayerCameraManager.Get() : nullptr;
+	if (!ExposureModifier.IsValid() || !ExposureCameraManager.IsValid())
 	{
-		ExposureCamera.Reset();
+		ExposureModifier.Reset();
+		ExposureCameraManager.Reset();
 		ExposureWeight = 0.0f;
 	}
-	if (Wanted && ExposureCamera.IsValid() && ExposureCamera.Get() != Wanted)
+	if (Wanted && ExposureCameraManager.IsValid() && ExposureCameraManager.Get() != Wanted)
 	{
 		RestoreExposure();
 	}
-	if (Wanted && !ExposureCamera.IsValid())
+	if (Wanted && !ExposureModifier.IsValid())
 	{
-		ExposureCamera = Wanted;
-		SavedPostProcess = Wanted->PostProcessSettings;
-		SavedPostProcessWeight = Wanted->PostProcessBlendWeight;
+		ExposureModifier = Cast<UPillboxExposureModifier>(Wanted->AddNewCameraModifier(UPillboxExposureModifier::StaticClass()));
+		ExposureCameraManager = Wanted;
 		ExposureWeight = 0.0f;
 	}
-	UCameraComponent* Camera = ExposureCamera.Get();
-	if (!Camera)
+	UPillboxExposureModifier* Modifier = ExposureModifier.Get();
+	if (!Modifier)
 	{
 		return;
 	}
@@ -520,7 +510,7 @@ void APillboxGunnerSeat::UpdateExposure(float DeltaSeconds)
 	}
 	if (Turret)
 	{
-		FPostProcessSettings Settings = SavedPostProcess;
+		FPostProcessSettings Settings;
 		const float EV100 = Turret->GetSpaceExposureEV100();
 		Settings.bOverride_AutoExposureMethod = true;
 		Settings.AutoExposureMethod = EAutoExposureMethod::AEM_Histogram;
@@ -532,19 +522,23 @@ void APillboxGunnerSeat::UpdateExposure(float DeltaSeconds)
 		Settings.AutoExposureBias = 0.0f;
 		Settings.bOverride_BloomIntensity = true;
 		Settings.BloomIntensity = Turret->SpaceBloomIntensity;
-		Camera->PostProcessSettings = Settings;
+		Modifier->Settings = Settings;
 	}
-	Camera->PostProcessBlendWeight = ExposureWeight;
+	Modifier->Weight = ExposureWeight;
 }
 
 void APillboxGunnerSeat::RestoreExposure()
 {
-	if (UCameraComponent* Camera = ExposureCamera.Get())
+	if (APlayerCameraManager* CameraManager = ExposureCameraManager.Get())
 	{
-		Camera->PostProcessSettings = SavedPostProcess;
-		Camera->PostProcessBlendWeight = SavedPostProcessWeight;
+		if (UPillboxExposureModifier* Modifier = ExposureModifier.Get())
+		{
+			Modifier->Weight = 0.0f;
+			CameraManager->RemoveCameraModifier(Modifier);
+		}
 	}
-	ExposureCamera.Reset();
+	ExposureModifier.Reset();
+	ExposureCameraManager.Reset();
 	ExposureWeight = 0.0f;
 }
 
