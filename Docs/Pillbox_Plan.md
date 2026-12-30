@@ -254,7 +254,9 @@ Setup: place the turret (`Tools/Tests/flight/place_pillbox.py`), then `ttm.Upgra
 - [ ] After leaving, you stand at full height (no walking under things you could not before), and the ladder rolls up after 2 s.
 - [ ] Sit in the pilot and copilot seats: look limits are as before, also right after leaving the gun.
 - [ ] Ride the whole Earth launch, a blowout, rock hits and a roll in the seat: held, full air.
-- [ ] Standing under the hatch: the cockpit ground-control radio should not be audible unless it was before (the gunner seat counts as a flight deck seat).
+- [ ] Standing under the hatch: the cockpit ground-control radio is not audible (the gunner seat is not a flight deck seat).
+- [ ] Look at the collar, dome and barrels from the cabin: no prompt. The cord prompts and works from each side of the hatch.
+- [ ] While seated, `E` still works for nothing but getting down, and the pilot, copilot, jump and docking seats still get you up with `E`.
 
 **2 players**
 - [ ] Each takes the gun in turn; the other sees the bubble, barrels and legs; the aisle stays passable with a trolley.
@@ -267,8 +269,9 @@ Setup: place the turret (`Tools/Tests/flight/place_pillbox.py`), then `ttm.Upgra
 - [ ] Man and drop out quickly, three times: no rubber-banding, no short capsule left on anyone's screen.
 
 **Try to break it**
-- [ ] From outside (magboots or floating, clipped), look at the dome and press `E`: you should not end up in the seat.
-- [ ] Black out on the gun (drain the air), and while the ladder is still dropping: down under the hatch, limp and low on every screen.
+- [ ] From outside (magboots or floating), look at the dome and press `E`: no prompt, no seat. Clipped to a tether inside, pull the cord: "Come in and unclip first".
+- [ ] Clip to the tether during the 0.4 s climb: refused, the ladder rolls up.
+- [ ] Black out on the gun (drain the air), and while the ladder is still dropping: down under the hatch, limp and low on every screen (with lag, check the body is not sunk into the floor on the watcher's screen), and full height on every screen after the revive.
 - [ ] Disconnect while seated, and during the 0.4 s climb: seat free, ladder rolls up.
 - [ ] `ttm.Upgrade.Force pillbox off` while seated and while climbing; restart the mission seated; load a company without the part.
 - [ ] Put a passenger and a crate under the hatch, then drop out: nobody is launched or stuck.
