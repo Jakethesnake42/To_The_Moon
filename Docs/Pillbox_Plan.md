@@ -238,6 +238,25 @@ Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "d
 - P1 is SAFE everywhere: the SAFE lamp is lit, the trigger (LMB or right trigger) only dry-clicks, the heat needle rests at 0.
 - The threat repeater shows the cockpit radar's own lamps on this machine (dark when the scope is dark).
 
+**P1 editor round 2 calls (gameplay-coder) [Claude, 30 Dec 2026]:**
+- Seated pose: no sit animation exists, so a native anim instance (`UPillboxSeatedAnimInstance`) replaces the body's anim
+  class while seated, on every machine: the reference pose with the thighs 60 deg forward and the shins hanging, the root
+  moved so the pelvis sits on the bubble's `SeatPose` socket (HF 352) and turned to the bubble's yaw. Feet bones land at
+  HF 286 (soles about 278). Only bones move; the capsule and the mesh component stay. The body's own anim class comes
+  back on every way out. Tuning on the seat class: `SeatedThighPitchDeg`, `SeatedShinPitchDeg`, `bSeatedPose`.
+- A body let go while crouched (the reviewer's lie-down before the release) gets the engine's crouch mesh offset back
+  (`OnStartCrouch`), checked each tick until it stands, never while ragdolled or in another pose.
+- The seated gunner's HUD hides the whole debug line stack (Mission, Manifest, Checks, Arriving, Nav, Field, Hull, Repair,
+  Lever and the rest). "Arriving" is one of those debug lines, not a player line, so it goes too.
+- Space exposure: while manned and the exterior is Space, the gunner's own camera gets Histogram, Min = Max =
+  `SpaceExposureEV100` (turret property, start -2: the cabin's -4 plus 2), bias 0, bloom 0.15, blended over 0.3 s in and
+  out. `ttm.Pillbox.SpaceEV <ev>` overrides it live (-99 = the property). Local only.
+- Repeater: `SM_Pillbox_BandRepeater` with the `SM_Pillbox_*` lenses when imported, else the cockpit bar and lenses.
+  `RepeaterLensScale` scales all six. COLLISION blinks on its own 1 Hz (50 %) from the moment it is called; ROCK and
+  the arrows are steady.
+- Fit puff: one `NS_PillboxFitPuff` at the collar's `LadderTop` socket, scale 1, when it is imported; else the shared
+  puff at the collar and the hatch as before. The clatter stays.
+
 ## 12. Open questions for Jake
 
 1. Rope ladder and dangling legs: funny or too silly for the crew's own ship?

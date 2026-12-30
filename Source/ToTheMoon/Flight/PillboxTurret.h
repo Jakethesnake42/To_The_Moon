@@ -137,8 +137,18 @@ public:
 	const UStaticMeshComponent* GetBubbleCollision() const { return BubbleCollision; }
 	const UStaticMeshComponent* GetBarrel(bool bRight) const { return bRight ? BarrelRight : BarrelLeft; }
 
-	/** The repeater's lamps as shown on this machine. */
+	/** The repeater's lamps as shown on this machine (bCollisionLit: the repeater's own 1 Hz blink). */
 	const FRadarThreatLamps& GetRepeaterLamps() const { return RepeaterLamps; }
+
+	/** True when the repeater shows on the band strip (SM_Pillbox_BandRepeater imported), false on the cockpit bar fallback. */
+	bool IsRepeaterOnBand() const { return bRepeaterOnBand; }
+
+	/** Any side: where the seated gunner's pelvis goes (world: the bubble's SeatPose socket, else SeatPoseFallback in the
+	 *  turret frame) and the way the body faces (world yaw, deg: the bubble's as shown here). */
+	void GetSeatPose(FVector& OutPelvisWorld, float& OutFacingYawDeg) const;
+
+	/** The fixed exposure for the seated gunner in space (EV100): ttm.Pillbox.SpaceEV when it is set, else SpaceExposureEV100. */
+	float GetSpaceExposureEV100() const;
 
 	/** The barrels' lowest pitch at a yaw (turret frame): the collar stop aft, else the seat's -5. */
 	float GetBarrelPitchFloorDeg(float YawDeg) const;
@@ -224,6 +234,34 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Net", meta = (ClampMin = "0"))
 	float AimExtrapolateMaxSeconds = 0.1f;
 
+	/** The seated gunner's pelvis (turret frame, cm) when the bubble has no SeatPose socket: HF Z 352. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Gunner")
+	FVector SeatPoseFallback = FVector(-2.0f, 0.0f, -18.0f);
+
+	/** Fixed exposure while the Rock-Buster is manned and the exterior is Space (EV100, Min = Max; Docs/Art/Pillbox_Brief.md
+	 *  "Review 2"): local, on the seated gunner's camera. Start: the cabin's space exposure (about -4) plus 2 EV.
+	 *  ttm.Pillbox.SpaceEV overrides it live. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Exposure")
+	float SpaceExposureEV100 = -2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Exposure", meta = (ClampMin = "0"))
+	float SpaceBloomIntensity = 0.15f;
+
+	/** The override blends in and out over this long (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Exposure", meta = (ClampMin = "0"))
+	float SpaceExposureBlendSeconds = 0.3f;
+
+	/** The repeater's COLLISION lens blinks at this rate (Hz) and duty (lit share) while a collision is called; ROCK is steady. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Repeater", meta = (ClampMin = "0.1"))
+	float RepeaterCollisionBlinkHz = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Repeater", meta = (ClampMin = "0.05", ClampMax = "1"))
+	float RepeaterCollisionBlinkDuty = 0.5f;
+
+	/** The repeater's six lens meshes' scale on their sockets (the cockpit lenses on the narrower band strip). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox|Repeater")
+	FVector RepeaterLensScale = FVector(1.0f, 1.0f, 1.0f);
+
 	/** The level's roof cap and closed hatch within this distance of the turret are hidden while fitted (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pillbox", meta = (ClampMin = "10"))
 	float ReplacedPartsRadiusCm = 400.0f;
@@ -239,7 +277,16 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> HotOnMeshAsset;
 	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> LadderRolledMeshAsset;
 	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> LadderDownMeshAsset;
+	/** The repeater strip on the dome band (ThreatRepeater socket); RepeaterBarMeshAsset (the cockpit's bar) until it exists. */
+	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> RepeaterBandMeshAsset;
 	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> RepeaterBarMeshAsset;
+	/** The band strip's own lenses (used with RepeaterBandMeshAsset; the cockpit lenses below go with the bar fallback). */
+	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> BandRockOffMeshAsset;
+	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> BandRockOnMeshAsset;
+	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> BandCollisionOffMeshAsset;
+	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> BandCollisionOnMeshAsset;
+	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> BandArrowOffMeshAsset;
+	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> BandArrowOnMeshAsset;
 	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> RockOffMeshAsset;
 	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> RockOnMeshAsset;
 	UPROPERTY(EditAnywhere, Category = "Pillbox|Art") TSoftObjectPtr<UStaticMesh> CollisionOffMeshAsset;
@@ -293,6 +340,9 @@ private:
 	/** Any side: the meshes on their components and sockets (again once they are imported). */
 	void ApplyMeshes();
 
+	/** The repeater lens mesh for Kind (0 ROCK, 1 COLLISION, 2 an arrow) lit or dark, from the band's set or the bar's. */
+	const TSoftObjectPtr<UStaticMesh>& GetRepeaterLensAsset(int32 Kind, bool bLit) const;
+
 	/** Any side: the parts' visibility and collision, the level's cap and hatch. */
 	void ApplyFitted(bool bFitted, bool bLive);
 	void FindReplacedParts();
@@ -331,6 +381,8 @@ private:
 	bool bLadderShownDown = false;
 	bool bLookInitialised = false;
 	FRadarThreatLamps RepeaterLamps;
+	double RepeaterCollisionSince = 0.0;
+	bool bRepeaterOnBand = false;
 	TWeakObjectPtr<URadarScopeComponent> CachedScope;
 	double NextScopeSearchTime = 0.0;
 	TArray<TWeakObjectPtr<AActor>> ReplacedParts;

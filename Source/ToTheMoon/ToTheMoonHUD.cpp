@@ -1011,8 +1011,10 @@ void AToTheMoonHUD::DrawHUD()
 	}
 
 #if !UE_BUILD_SHIPPING
-	// Debug mission line: compiled out of Shipping builds
-	if (!bShowMissionLine || !Canvas || !GEngine)
+	// Debug mission line: compiled out of Shipping builds. Not for the seated Rock-Buster gunner: the whole stack (Mission,
+	// Manifest, Checks, Arriving, Nav, Field, Hull, Repair, Lever...) crosses the dome view where rocks come in
+	// (Docs/Art/Pillbox_Brief.md "Review 2"); the objective panel, the ROCK-BUSTER panel and the vitals row still show
+	if (!bShowMissionLine || !Canvas || !GEngine || APillboxGunnerSeat::FindGunnerSeatOccupiedBy(GetOwningPawn()) != nullptr)
 	{
 		return;
 	}

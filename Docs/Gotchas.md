@@ -669,3 +669,5 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 - **Editor Python can't spawn actors into a PIE world.** `GameplayStatics` has no deferred spawn in Python. For a free
   camera view, borrow an existing actor as the view target and put it back afterwards (`Tools/Tests/flight/pb_cam.py`
   moves HC_Cam_5_DOCK). Hide it first, or its mesh shows as a ring round the shot.
+- **A character mesh's bones don't update headless.** `ACharacter` sets `AlwaysTickPose`, which refreshes bone transforms only when rendered, so on `-nullrhi` `GetBoneLocation` returns a stale pose. To measure a pose in a headless test, set `VisibilityBasedAnimTickOption = AlwaysTickPoseAndRefreshBones`, then call `TickAnimation(0, false)` and `RefreshBoneTransforms()` before reading (`PillboxTest.cpp` `RefreshedBody`). (gameplay-coder, 30 Dec)
+- **`Check(Measure(Out), Printf(..., *Out))` prints an empty Out.** C++ doesn't fix the order the arguments are evaluated in, so MSVC built the message before `Measure` filled `Out`. Put the result in a local first, then pass it to Check. (gameplay-coder, 30 Dec)

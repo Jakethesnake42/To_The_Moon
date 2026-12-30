@@ -4,9 +4,13 @@
 
 #include "CoreMinimal.h"
 #include "Flight/PilotSeat.h"
+#include "Flight/PillboxSeatedPose.h"
+#include "Engine/Scene.h"
 #include "PillboxGunnerSeat.generated.h"
 
 class APillboxTurret;
+class UAnimInstance;
+class UCameraComponent;
 
 /**
  *  The Rock-Buster's gunner seat (Pillbox P1, Docs/RewardLoop_Plan.md "Pillbox build spec"; Docs/Pillbox_Plan.md 3): the
@@ -20,8 +24,15 @@ class APillboxTurret;
  *  Getting down (Space, Use, a blackout, Force off, a restart) lands you on the cabin floor under the hatch, or 60 cm
  *  along the aisle either way if someone stands there; a standing passenger there is asked to step aside.
  *
+ *  The body sits on the bubble's seat pan (UPillboxSeatedAnimInstance, a placeholder pose: pelvis on the SeatPose socket,
+ *  thighs forward, the shins and boots hanging in the hatch, facing the bubble's yaw). Only the bones move: the capsule
+ *  and the mesh component stay put. The body's own anim class comes back on every way out, and a crouched body gets
+ *  the engine's crouch mesh offset back (a limp body lying down while still seated: equal half heights, so the engine's
+ *  own crouch skipped it).
+ *
  *  Server:  who is seated (APilotSeat's replicated state), the capsule size, the drop-out spot.
- *  Every machine: the capsule size of the seated pawn (from the replicated occupant).
+ *  Every machine: the capsule size and the seated pose of the seated pawn (from the replicated occupant).
+ *  Owning client: in space, a fixed exposure on the seated player's camera (APillboxTurret::GetSpaceExposureEV100).
  *  Owning client: camera at the eye, the look limits, the aim sent to the turret (APillboxTurret::SendLocalAim, 20 Hz),
  *           the trigger's dry click (SAFE in P1), the HUD panel line.
  *  The Use target is the turret's pull cord (APillboxTurret), not this seat: its own use zone is off.
@@ -88,6 +99,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gunner", meta = (ClampMin = "0"))
 	float DropOutNudgeRadiusCm = 60.0f;
 
+	/** The seated pose (placeholder until an AnimBP sit): on/off, the thighs' pitch forward from hanging (deg) and the
+	 *  shins' (0 = hanging straight down), the bones it bends. At 60 / 0 the mannequin's soles sit about 72 cm under the
+	 *  pelvis: HF Z 280 under the seat pan's 352. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gunner|Pose")
+	bool bSeatedPose = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gunner|Pose", meta = (ClampMin = "0", ClampMax = "120"))
+	float SeatedThighPitchDeg = 60.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gunner|Pose", meta = (ClampMin = "-45", ClampMax = "90"))
+	float SeatedShinPitchDeg = 0.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Gunner|Pose")
+	FPillboxSeatedPoseBones SeatedPoseBones;
+
+	/** Tests: the anim class Character's body goes back to when this seat lets it go (null when it is not posed here). */
+	TSubclassOf<UAnimInstance> GetSavedAnimClass(const ACharacter* Character) const;
+
+	/** Tests: the local gunner's exposure override weight (0..1) and the camera it is on. */
+	float GetExposureWeight() const { return ExposureWeight; }
+	const UCameraComponent* GetExposureCamera() const { return ExposureCamera.Get(); }
+
 protected:
 
 	virtual bool BuildOwnPanelLines(const APlayerController* PC, TArray<FString>& OutLines, bool& bOutHintAmber, bool bShowKeys) const override;
@@ -114,4 +147,29 @@ private:
 	void ApplyCapsuleFor(ACharacter* Character, bool bShrunk);
 	void ReconcileCapsules();
 	bool WantsShrunk(const APawn* Pawn) const;
+
+	/** Every machine: the seated pose on Character's body (its anim class saved) or off (the saved class back). */
+	void ApplyPoseFor(ACharacter* Character, bool bPosed);
+	/** Every machine, each tick: the posed body follows the seat pan and the bubble's yaw. */
+	void UpdatePoseTarget(ACharacter* Character) const;
+	/** Every machine: a crouched body this seat let go gets the engine's crouch mesh offset back (see the class note). */
+	void FixCrouchMeshOffset(ACharacter* Character) const;
+
+	struct FPillboxPosedBody
+	{
+		TSubclassOf<UAnimInstance> AnimClass;
+		uint8 AnimationMode = 0;	// EAnimationMode::Type
+	};
+	TMap<TWeakObjectPtr<ACharacter>, FPillboxPosedBody> PosedPawns;
+
+	/** Bodies let go while crouched, checked each tick until they stand (a ragdoll may still hold the mesh at the release). */
+	TArray<TWeakObjectPtr<ACharacter>> CrouchWatch;
+
+	/** Owning client: the fixed space exposure on the seated player's camera (blends in and out, restored on every way out). */
+	void UpdateExposure(float DeltaSeconds);
+	void RestoreExposure();
+	TWeakObjectPtr<UCameraComponent> ExposureCamera;
+	FPostProcessSettings SavedPostProcess;
+	float SavedPostProcessWeight = 0.0f;
+	float ExposureWeight = 0.0f;
 };

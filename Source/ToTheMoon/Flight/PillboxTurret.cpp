@@ -30,6 +30,9 @@
 #include "Sound/SoundBase.h"
 #include "HAL/IConsoleManager.h"
 #include "TimerManager.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "Vitals/VitalsFx.h"
 
 DEFINE_LOG_CATEGORY(LogPillbox);
 
@@ -73,6 +76,15 @@ namespace TTMPillboxLocal
 	 *  pause is not a velocity. */
 	constexpr double PillboxAimVelocityGapSeconds = 0.2;
 
+	/** The bubble's seat point for the gunner's pelvis (Docs/Art/Pillbox_Brief.md, the seat pan). */
+	const FName PillboxSocketSeatPose(TEXT("SeatPose"));
+
+	/** Live tuning of the gunner's space exposure (EV100); this sentinel or lower = the turret's SpaceExposureEV100. */
+	constexpr float PillboxSpaceEVUnset = -99.0f;
+	float GPillboxSpaceEV = PillboxSpaceEVUnset;
+	FAutoConsoleVariableRef CVarPillboxSpaceEV(TEXT("ttm.Pillbox.SpaceEV"), GPillboxSpaceEV,
+		TEXT("The seated Rock-Buster gunner's fixed exposure in space (EV100, Min = Max). -99 = the turret's SpaceExposureEV100."));
+
 	/** Real time on this machine (s): the aim's stamps and arrivals (never paused or dilated). */
 	double PillboxRealNow(const UWorld* World)
 	{
@@ -92,6 +104,8 @@ namespace TTMPillboxLocal
 
 	/** The Fit-Out puff's size at the collar and at the hatch. */
 	constexpr float PillboxPuffScale = 1.5f;
+	/** The Rock-Buster's own fit puff (/Game/Art/FirstPlayable/FX, cooked), scale 1, when it is imported. */
+	const TCHAR* const PillboxFitPuffName = TEXT("NS_PillboxFitPuff");
 
 	/** GunnerEye in the turret frame: the collar's Bubble socket plus the bubble's GunnerEye (on the yaw axis). */
 	FVector PillboxEyeLocal(const UStaticMeshComponent* Collar, const UStaticMeshComponent* Bubble)
@@ -317,7 +331,14 @@ APillboxTurret::APillboxTurret()
 	HotOnMeshAsset = Kit(TEXT("SM_Pillbox_Lamp_Hot_On"));
 	LadderRolledMeshAsset = Kit(TEXT("SM_Pillbox_RopeLadder_Rolled"));
 	LadderDownMeshAsset = Kit(TEXT("SM_Pillbox_RopeLadder_Down"));
+	RepeaterBandMeshAsset = Kit(TEXT("SM_Pillbox_BandRepeater"));
 	RepeaterBarMeshAsset = Kit(TEXT("SM_FlightDeck_ThreatBar"));
+	BandRockOffMeshAsset = Kit(TEXT("SM_Pillbox_RockLamp_Off"));
+	BandRockOnMeshAsset = Kit(TEXT("SM_Pillbox_RockLamp_On"));
+	BandCollisionOffMeshAsset = Kit(TEXT("SM_Pillbox_CollisionLamp_Off"));
+	BandCollisionOnMeshAsset = Kit(TEXT("SM_Pillbox_CollisionLamp_On"));
+	BandArrowOffMeshAsset = Kit(TEXT("SM_Pillbox_ThreatArrow_Off"));
+	BandArrowOnMeshAsset = Kit(TEXT("SM_Pillbox_ThreatArrow_On"));
 	RockOffMeshAsset = Kit(TEXT("SM_FlightDeck_RockLamp_Off"));
 	RockOnMeshAsset = Kit(TEXT("SM_FlightDeck_RockLamp_On"));
 	CollisionOffMeshAsset = Kit(TEXT("SM_FlightDeck_CollisionLamp_Off"));
@@ -430,13 +451,17 @@ void APillboxTurret::ApplyMeshes()
 	Put(SafeLamp, SafeOnMeshAsset);
 	Put(HotLamp, HotOffMeshAsset);
 	Put(LadderMesh, bLadderShownDown ? LadderDownMeshAsset : LadderRolledMeshAsset);
-	Put(RepeaterBar, RepeaterBarMeshAsset);
-	Put(RepeaterRock, RockOffMeshAsset);
-	Put(RepeaterCollision, CollisionOffMeshAsset);
-	for (UStaticMeshComponent* Arrow : { RepeaterLeft.Get(), RepeaterRight.Get(), RepeaterHigh.Get(), RepeaterLow.Get() })
-	{
-		Put(Arrow, ArrowOffMeshAsset);
-	}
+	// The repeater: the dome band's strip once it is imported, else the cockpit's threat bar (same socket and lens names)
+	UStaticMesh* BandStrip = RepeaterBar ? TTMFlightDeckAssets::LoadMeshIfPresent(RepeaterBandMeshAsset) : nullptr;
+	bRepeaterOnBand = BandStrip != nullptr;
+	Put(RepeaterBar, BandStrip ? RepeaterBandMeshAsset : RepeaterBarMeshAsset);
+	// The lenses as last shown (dark until UpdateLook lights them), in the strip's own set on the band
+	Put(RepeaterRock, GetRepeaterLensAsset(0, RepeaterLamps.bRock));
+	Put(RepeaterCollision, GetRepeaterLensAsset(1, RepeaterLamps.bCollisionLit));
+	Put(RepeaterLeft, GetRepeaterLensAsset(2, RepeaterLamps.bLeft));
+	Put(RepeaterRight, GetRepeaterLensAsset(2, RepeaterLamps.bRight));
+	Put(RepeaterHigh, GetRepeaterLensAsset(2, RepeaterLamps.bHigh));
+	Put(RepeaterLow, GetRepeaterLensAsset(2, RepeaterLamps.bLow));
 
 	On(BubbleMesh, CollarMesh, PillboxSocketBubble, PillboxBubbleFallback);
 	On(BubbleCollision, CollarMesh, PillboxSocketBubble, PillboxBubbleFallback);
@@ -446,13 +471,34 @@ void APillboxTurret::ApplyMeshes()
 	On(NeedleMesh, BubbleMesh, PillboxSocketNeedle, FVector(39.0f, 0.0f, 25.5f));
 	On(SafeLamp, BubbleMesh, PillboxSocketSafe, FVector(38.8f, -10.0f, 25.0f));
 	On(HotLamp, BubbleMesh, PillboxSocketHot, FVector(38.8f, 10.0f, 25.0f));
-	On(RepeaterBar, BubbleMesh, PillboxSocketRepeater, FVector(44.5f, 2.5f, 20.0f));
-	On(RepeaterRock, RepeaterBar, PillboxSocketRock, FVector(0.0f, -7.5f, 2.0f));
-	On(RepeaterCollision, RepeaterBar, PillboxSocketCollision, FVector(0.0f, 1.5f, 2.0f));
-	On(RepeaterLeft, RepeaterBar, PillboxSocketLeft, FVector(0.0f, -14.5f, 2.0f));
-	On(RepeaterRight, RepeaterBar, PillboxSocketRight, FVector(0.0f, 14.5f, 2.0f));
-	On(RepeaterHigh, RepeaterBar, PillboxSocketHigh, FVector(0.0f, 9.5f, 3.5f));
-	On(RepeaterLow, RepeaterBar, PillboxSocketLow, FVector(0.0f, 9.5f, 0.5f));
+	if (bRepeaterOnBand)
+	{
+		// The band strip (pipeline-artist, Review 2): its own sockets, these offsets only if a socket is missing
+		On(RepeaterBar, BubbleMesh, PillboxSocketRepeater, FVector(56.0f, 0.0f, 25.4f));
+		On(RepeaterRock, RepeaterBar, PillboxSocketRock, FVector(0.0f, -12.5f, 0.0f));
+		On(RepeaterCollision, RepeaterBar, PillboxSocketCollision, FVector(-0.23f, 0.0f, -0.5f));
+		On(RepeaterLeft, RepeaterBar, PillboxSocketLeft, FVector(0.0f, -21.0f, 0.0f));
+		On(RepeaterRight, RepeaterBar, PillboxSocketRight, FVector(0.0f, 21.0f, 0.0f));
+		On(RepeaterHigh, RepeaterBar, PillboxSocketHigh, FVector(0.57f, 12.5f, 1.22f));
+		On(RepeaterLow, RepeaterBar, PillboxSocketLow, FVector(-0.57f, 12.5f, -1.22f));
+	}
+	else
+	{
+		On(RepeaterBar, BubbleMesh, PillboxSocketRepeater, FVector(44.5f, 2.5f, 20.0f));
+		On(RepeaterRock, RepeaterBar, PillboxSocketRock, FVector(0.0f, -7.5f, 2.0f));
+		On(RepeaterCollision, RepeaterBar, PillboxSocketCollision, FVector(0.0f, 1.5f, 2.0f));
+		On(RepeaterLeft, RepeaterBar, PillboxSocketLeft, FVector(0.0f, -14.5f, 2.0f));
+		On(RepeaterRight, RepeaterBar, PillboxSocketRight, FVector(0.0f, 14.5f, 2.0f));
+		On(RepeaterHigh, RepeaterBar, PillboxSocketHigh, FVector(0.0f, 9.5f, 3.5f));
+		On(RepeaterLow, RepeaterBar, PillboxSocketLow, FVector(0.0f, 9.5f, 0.5f));
+	}
+	for (UStaticMeshComponent* RepeaterLens : { RepeaterRock.Get(), RepeaterCollision.Get(), RepeaterLeft.Get(), RepeaterRight.Get(), RepeaterHigh.Get(), RepeaterLow.Get() })
+	{
+		if (RepeaterLens)
+		{
+			RepeaterLens->SetRelativeScale3D(RepeaterLensScale);
+		}
+	}
 
 	// The cord's Use zone on the rolled ladder's handle (HF 187)
 	if (CordUseZone && LadderMesh)
@@ -680,6 +726,40 @@ float APillboxTurret::GetBarrelPitchFloorDeg(float YawDeg) const
 	return FromAft <= CollarHalfArcDeg ? FMath::Max(SeatMin, CollarMinPitchDeg) : SeatMin;
 }
 
+void APillboxTurret::GetSeatPose(FVector& OutPelvisWorld, float& OutFacingYawDeg) const
+{
+	using namespace TTMPillboxLocal;
+	// The bubble turns with the aim as shown here, so its socket and its forward carry the yaw
+	if (BubbleMesh && BubbleMesh->DoesSocketExist(PillboxSocketSeatPose))
+	{
+		OutPelvisWorld = BubbleMesh->GetSocketLocation(PillboxSocketSeatPose);
+	}
+	else
+	{
+		OutPelvisWorld = GetActorTransform().TransformPosition(FRotator(0.0f, ShownYawDeg, 0.0f).RotateVector(SeatPoseFallback));
+	}
+	OutFacingYawDeg = BubbleMesh ? BubbleMesh->GetComponentRotation().Yaw : GetActorRotation().Yaw + ShownYawDeg;
+}
+
+const TSoftObjectPtr<UStaticMesh>& APillboxTurret::GetRepeaterLensAsset(int32 Kind, bool bLit) const
+{
+	// Kind 0 ROCK, 1 COLLISION, 2 an arrow; the band strip's own set, or the cockpit's on the bar fallback
+	if (bRepeaterOnBand)
+	{
+		return Kind == 0 ? (bLit ? BandRockOnMeshAsset : BandRockOffMeshAsset)
+			: Kind == 1 ? (bLit ? BandCollisionOnMeshAsset : BandCollisionOffMeshAsset)
+			: (bLit ? BandArrowOnMeshAsset : BandArrowOffMeshAsset);
+	}
+	return Kind == 0 ? (bLit ? RockOnMeshAsset : RockOffMeshAsset)
+		: Kind == 1 ? (bLit ? CollisionOnMeshAsset : CollisionOffMeshAsset)
+		: (bLit ? ArrowOnMeshAsset : ArrowOffMeshAsset);
+}
+
+float APillboxTurret::GetSpaceExposureEV100() const
+{
+	return TTMPillboxLocal::GPillboxSpaceEV > TTMPillboxLocal::PillboxSpaceEVUnset + 0.5f ? TTMPillboxLocal::GPillboxSpaceEV : SpaceExposureEV100;
+}
+
 FString APillboxTurret::DescribeState() const
 {
 	float AimYaw = 0.0f;
@@ -819,8 +899,20 @@ void APillboxTurret::ApplyFitted(bool bFitted, bool bLive)
 
 	if (bChanged && bLive)
 	{
-		UUpgradeFitSubsystem::PlayFitOutPuff(this, CollarMesh ? CollarMesh->GetComponentLocation() : GetActorLocation(), PillboxPuffScale);
-		UUpgradeFitSubsystem::PlayFitOutPuff(this, LadderMesh ? LadderMesh->GetComponentLocation() : GetActorLocation(), PillboxPuffScale);
+		// Review 2: one NS_PillboxFitPuff at the hatch (the collar's LadderTop socket), else the shared puff twice as before
+		UNiagaraSystem* OwnPuff = GetNetMode() != NM_DedicatedServer
+			? Cast<UNiagaraSystem>(TTMVitalsFx::FindAsset(PillboxFitPuffName, TEXT("/Game/Art/FirstPlayable/FX"))) : nullptr;
+		if (OwnPuff)
+		{
+			const FVector PuffAt = (CollarMesh && CollarMesh->DoesSocketExist(PillboxSocketLadderTop)) ? CollarMesh->GetSocketLocation(PillboxSocketLadderTop)
+				: (LadderMesh ? LadderMesh->GetComponentLocation() : GetActorLocation());
+			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, OwnPuff, PuffAt, FRotator::ZeroRotator, FVector(1.0f));
+		}
+		else
+		{
+			UUpgradeFitSubsystem::PlayFitOutPuff(this, CollarMesh ? CollarMesh->GetComponentLocation() : GetActorLocation(), PillboxPuffScale);
+			UUpgradeFitSubsystem::PlayFitOutPuff(this, LadderMesh ? LadderMesh->GetComponentLocation() : GetActorLocation(), PillboxPuffScale);
+		}
 		UUpgradeFitSubsystem::PlayFitOutClatter(this, CollarMesh ? CollarMesh->GetComponentLocation() : GetActorLocation());
 	}
 	if (bChanged)
@@ -943,23 +1035,31 @@ void APillboxTurret::UpdateLook(float DeltaSeconds, bool bSnap)
 		NextScopeSearchTime = Now + 2.0;
 		URadarScopeComponent::ForEachScope(this, [this](URadarScopeComponent& Scope) { if (!CachedScope.IsValid()) { CachedScope = &Scope; } });
 	}
-	const FRadarThreatLamps Lamps = (bShownFitted && CachedScope.IsValid()) ? CachedScope->GetThreatLamps() : FRadarThreatLamps();
-	auto Lens = [](UStaticMeshComponent* Comp, const TSoftObjectPtr<UStaticMesh>& Off, const TSoftObjectPtr<UStaticMesh>& On, bool bLit, bool bWas, bool bForce)
+	FRadarThreatLamps Lamps = (bShownFitted && CachedScope.IsValid()) ? CachedScope->GetThreatLamps() : FRadarThreatLamps();
+	// ROCK steady; COLLISION on the repeater's own blink (RepeaterCollisionBlinkHz from the moment it is called), not the
+	// cockpit lamp's klaxon-timed one (Docs/Art/Pillbox_Brief.md "Review 2")
+	if (Lamps.bCollision && !RepeaterLamps.bCollision)
+	{
+		RepeaterCollisionSince = Now;
+	}
+	Lamps.bCollisionLit = Lamps.bCollision
+		&& FMath::Frac((Now - RepeaterCollisionSince) * FMath::Max(RepeaterCollisionBlinkHz, 0.1f)) < FMath::Clamp(RepeaterCollisionBlinkDuty, 0.05f, 1.0f);
+	auto Lens = [this](UStaticMeshComponent* Comp, int32 Kind, bool bLit, bool bWas, bool bForce)
 	{
 		if (Comp && (bForce || bLit != bWas))
 		{
-			if (UStaticMesh* Mesh = TTMFlightDeckAssets::LoadMeshIfPresent(bLit ? On : Off))
+			if (UStaticMesh* Mesh = TTMFlightDeckAssets::LoadMeshIfPresent(GetRepeaterLensAsset(Kind, bLit)))
 			{
 				Comp->SetStaticMesh(Mesh);
 			}
 		}
 	};
-	Lens(RepeaterRock, RockOffMeshAsset, RockOnMeshAsset, Lamps.bRock, RepeaterLamps.bRock, bSnap);
-	Lens(RepeaterCollision, CollisionOffMeshAsset, CollisionOnMeshAsset, Lamps.bCollisionLit, RepeaterLamps.bCollisionLit, bSnap);
-	Lens(RepeaterLeft, ArrowOffMeshAsset, ArrowOnMeshAsset, Lamps.bLeft, RepeaterLamps.bLeft, bSnap);
-	Lens(RepeaterRight, ArrowOffMeshAsset, ArrowOnMeshAsset, Lamps.bRight, RepeaterLamps.bRight, bSnap);
-	Lens(RepeaterHigh, ArrowOffMeshAsset, ArrowOnMeshAsset, Lamps.bHigh, RepeaterLamps.bHigh, bSnap);
-	Lens(RepeaterLow, ArrowOffMeshAsset, ArrowOnMeshAsset, Lamps.bLow, RepeaterLamps.bLow, bSnap);
+	Lens(RepeaterRock, 0, Lamps.bRock, RepeaterLamps.bRock, bSnap);
+	Lens(RepeaterCollision, 1, Lamps.bCollisionLit, RepeaterLamps.bCollisionLit, bSnap);
+	Lens(RepeaterLeft, 2, Lamps.bLeft, RepeaterLamps.bLeft, bSnap);
+	Lens(RepeaterRight, 2, Lamps.bRight, RepeaterLamps.bRight, bSnap);
+	Lens(RepeaterHigh, 2, Lamps.bHigh, RepeaterLamps.bHigh, bSnap);
+	Lens(RepeaterLow, 2, Lamps.bLow, RepeaterLamps.bLow, bSnap);
 	RepeaterLamps = Lamps;
 }
 

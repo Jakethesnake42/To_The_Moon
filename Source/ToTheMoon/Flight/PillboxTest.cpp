@@ -43,6 +43,10 @@
 #include "Company/CompanyComponent.h"
 #include "Company/CompanyTypes.h"
 #include "Flight/PillboxGunnerSeat.h"
+#include "Flight/PillboxSeatedPose.h"
+#include "Camera/CameraComponent.h"
+#include "ToTheMoonCharacter.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Flight/CopilotSeat.h"
 #include "Flight/PilotSeat.h"
 #include "Flight/CrewJumpSeat.h"
@@ -594,6 +598,77 @@ namespace TTMPillboxTestLocal
 		// ---- use / usehost / useclient (gameplay-coder, the P1 review fixes) ----
 
 		double UseMark = 0.0;
+		bool bUseBodyChecked = false;
+		int32 UsePass = 0;
+
+		/** The body's bones now (headless: no render, so the pose is evaluated here). */
+		static USkeletalMeshComponent* RefreshedBody(const APawn* Pawn)
+		{
+			const ACharacter* Character = Cast<ACharacter>(Pawn);
+			USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
+			if (Mesh && Mesh->GetSkinnedAsset())
+			{
+				Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+				Mesh->TickAnimation(0.0f, false);
+				Mesh->RefreshBoneTransforms();
+			}
+			return Mesh;
+		}
+
+		/** The seated pose: the pelvis on the bubble's SeatPose (within 8 cm), the feet bones at HF Z 272-300 (boots in the
+		 *  hatch), the thighs pointing the bubble's way (within 20 deg). OutLine has the numbers either way. */
+		static bool IsSeatedBody(const APillboxTurret& Turret, const APawn* Pawn, FString& OutLine)
+		{
+			USkeletalMeshComponent* Mesh = RefreshedBody(Pawn);
+			const UPillboxSeatedAnimInstance* Pose = Mesh ? Cast<UPillboxSeatedAnimInstance>(Mesh->GetAnimInstance()) : nullptr;
+			if (!Pose || !Pose->HasPose())
+			{
+				OutLine = FString::Printf(TEXT("not on the seated pose (anim %s)"), Mesh ? *GetNameSafe(Mesh->GetAnimInstance()) : TEXT("no mesh"));
+				return false;
+			}
+			FVector SeatAt;
+			float FacingYaw = 0.0f;
+			Turret.GetSeatPose(SeatAt, FacingYaw);
+			const FTransform Frame = Turret.GetActorTransform();
+			auto HeightHF = [&Frame](const FVector& World) { return static_cast<float>(Frame.InverseTransformPosition(World).Z) + 370.0f; };
+			const FVector Pelvis = Mesh->GetBoneLocation(TEXT("pelvis"));
+			const FVector FootL = Mesh->GetBoneLocation(TEXT("foot_l"));
+			const FVector FootR = Mesh->GetBoneLocation(TEXT("foot_r"));
+			const FVector Thigh = (Mesh->GetBoneLocation(TEXT("calf_l")) + Mesh->GetBoneLocation(TEXT("calf_r")))
+				- (Mesh->GetBoneLocation(TEXT("thigh_l")) + Mesh->GetBoneLocation(TEXT("thigh_r")));
+			const float ThighYaw = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Thigh.Y, Thigh.X)));
+			const float YawOff = FMath::Abs(FMath::FindDeltaAngleDegrees(ThighYaw, FacingYaw));
+			const float PelvisOff = static_cast<float>(FVector::Dist(Pelvis, SeatAt));
+			const float FootLow = FMath::Min(HeightHF(FootL), HeightHF(FootR));
+			const float FootHigh = FMath::Max(HeightHF(FootL), HeightHF(FootR));
+			OutLine = FString::Printf(TEXT("pelvis HF %.0f (%.1f cm off SeatPose HF %.0f), feet HF %.0f-%.0f, thighs %.0f deg off the bubble's %.0f"),
+				HeightHF(Pelvis), PelvisOff, HeightHF(SeatAt), FootLow, FootHigh, YawOff, FacingYaw);
+			return PelvisOff < 8.0f && FootLow >= 272.0f && FootHigh <= 300.0f && YawOff < 20.0f;
+		}
+
+		/** A released body: its own anim class back, and (not ragdolled) the mesh where the engine puts it on this capsule:
+		 *  the class's mesh Z plus the class half height minus the half height now (the crouch offset). */
+		static bool IsReleasedBody(const APawn* Pawn, FString& OutLine)
+		{
+			const ACharacter* Character = Cast<ACharacter>(Pawn);
+			const ACharacter* Defaults = Character ? Character->GetClass()->GetDefaultObject<ACharacter>() : nullptr;
+			const USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
+			const USkeletalMeshComponent* DefaultMesh = Defaults ? Defaults->GetMesh() : nullptr;
+			if (!Mesh || !DefaultMesh || !Defaults->GetCapsuleComponent())
+			{
+				OutLine = TEXT("no body mesh");
+				return false;
+			}
+			const bool bOwnAnim = Mesh->AnimClass == DefaultMesh->AnimClass
+				&& !(Mesh->GetAnimInstance() && Mesh->GetAnimInstance()->IsA<UPillboxSeatedAnimInstance>());
+			const double WantZ = DefaultMesh->GetRelativeLocation().Z + Defaults->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() - CapsuleHalf(Pawn);
+			// The base offset the mesh rests on (a proxy's network smoothing moves the mesh itself for a moment after a teleport)
+			const double Z = Character->GetBaseTranslationOffset().Z;
+			const bool bRagdoll = Mesh->IsSimulatingPhysics();
+			OutLine = FString::Printf(TEXT("anim %s (own %s), mesh base z %.0f (want %.0f; mesh now %.0f%s)"), *GetNameSafe(Mesh->AnimClass.Get()),
+				bOwnAnim ? TEXT("yes") : TEXT("no"), Z, WantZ, Mesh->GetRelativeLocation().Z, bRagdoll ? TEXT(", ragdolled: not checked") : TEXT(""));
+			return bOwnAnim && (bRagdoll || FMath::Abs(Z - WantZ) < 1.5);
+		}
 
 		/** Server: Pawn on the cabin floor under the cord, OffsetCm along the turret's X (fore +, aft -). */
 		static void PutUnderCord(APillboxTurret& Turret, APawn* Pawn, float OffsetCm)
@@ -724,6 +799,11 @@ namespace TTMPillboxTestLocal
 			case 4:
 				Check(Turret.GetGunner() == Me && Seat->IsLocalPilot() && FMath::IsNearlyEqual(CapsuleHalf(Me), Seat->SeatedCapsuleHalfHeight, 0.5f),
 					FString::Printf(TEXT("use: E on the cord manned it: %s, capsule %.0f"), *Turret.DescribeState(), CapsuleHalf(Me)));
+				{
+					FString Body;
+					const bool bBodyOk1 = IsSeatedBody(Turret, Me, Body);
+					Check(bBodyOk1, FString::Printf(TEXT("use: manned: the body sits on the seat pan: %s"), *Body));
+				}
 				Check(TTMPC->GetUseFocusActor() == Seat && PromptOf(Seat, &PC) == TEXT("Drop out of the Rock-Buster"),
 					FString::Printf(TEXT("use: seated, the focus is the own seat (%s), prompt \"%s\""), *GetNameSafe(TTMPC->GetUseFocusActor()),
 						*PromptOf(TTMPC->GetUseFocusActor(), &PC)));
@@ -738,6 +818,11 @@ namespace TTMPillboxTestLocal
 				Check(Turret.GetGunner() == nullptr && !Seat->IsLocalPilot() && FMath::Abs(FloorGapCm(Turret, Me)) < 15.0f && IsReleasedCapsule(Me),
 					FString::Printf(TEXT("use: E seated dropped out: gunner %s, %.0f cm off the floor, capsule %.0f"), *PillboxNameOf(Turret.GetGunner()),
 						FloorGapCm(Turret, Me), CapsuleHalf(Me)));
+				{
+					FString Body;
+					const bool bBodyOk2 = IsReleasedBody(Me, Body);
+					Check(bBodyOk2, FString::Printf(TEXT("use: dropped out: the body is back: %s"), *Body));
+				}
 				Exec(W, TEXT("Pillbox man"));
 				Next(Now, 1.2);
 				return true;
@@ -751,6 +836,11 @@ namespace TTMPillboxTestLocal
 					FString::Printf(TEXT("use: blacked out seated: down %s, crouched %s, capsule r%.0f hh%.0f (want the released r, hh %.0f; crouched hh %.0f)"),
 						Vitals->IsDown() ? TEXT("yes") : TEXT("no"), MeChar->bIsCrouched ? TEXT("yes") : TEXT("no"), CapsuleRadius(Me), CapsuleHalf(Me), ReleasedHalf(Me),
 						Movement->GetCrouchedHalfHeight()));
+				{
+					FString Body;
+					const bool bBodyOk3 = IsReleasedBody(Me, Body);
+					Check(bBodyOk3, FString::Printf(TEXT("use: blacked out seated: the body is back: %s"), *Body));
+				}
 				Next(Now, 0.6);
 				return true;
 			case 8:
@@ -761,6 +851,11 @@ namespace TTMPillboxTestLocal
 			case 9:
 				Check(!Vitals->IsDown() && IsReleasedCapsule(Me),
 					FString::Printf(TEXT("use: revived: crouched %s, capsule %.0f"), MeChar->bIsCrouched ? TEXT("yes") : TEXT("no"), CapsuleHalf(Me)));
+				{
+					FString Body;
+					const bool bBodyOk4 = IsReleasedBody(Me, Body);
+					Check(bBodyOk4, FString::Printf(TEXT("use: revived: the body: %s"), *Body));
+				}
 				// The aim after a 40 s quiet: every send dropped for 40 s, then the next aim must be taken at once
 				Exec(W, TEXT("Pillbox man"));
 				Next(Now, 1.2);
@@ -792,11 +887,22 @@ namespace TTMPillboxTestLocal
 				Turret.GetLatestAimDeg(Yaw, Pitch);
 				Check(FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, 250.0f)) < 0.5f && FMath::IsNearlyEqual(Pitch, 30.0f, 0.5f),
 					FString::Printf(TEXT("use: gap: %.0f s with no aim, then the next aim is taken within 1 s: %.1f/%.1f (want 250/30)"), Now - UseMark - 1.0, Yaw, Pitch));
+				{
+					FString Body;
+					const bool bBodyOk5 = IsSeatedBody(Turret, Me, Body);
+					Check(bBodyOk5, FString::Printf(TEXT("use: aimed at 250: the body follows the bubble (shown %.0f): %s"),
+						Turret.GetShownBubbleYawDeg(), *Body));
+				}
 				Exec(W, TEXT("Pillbox drop"));
 				Next(Now, 1.0);
 				return true;
 			}
 			case 14:
+			{
+				FString Body;
+				const bool bBodyOk6 = IsReleasedBody(Me, Body);
+				Check(bBodyOk6, FString::Printf(TEXT("use: Pillbox drop: the body is back: %s"), *Body));
+			}
 				// A spacewalker at the dome: no prompt, E does nothing, and the server refuses even a forged Use
 				Exec(W, TEXT("EvaOut"));
 				Next(Now, 1.0);
@@ -926,7 +1032,7 @@ namespace TTMPillboxTestLocal
 				{
 					Check(FMath::IsNearlyEqual(CapsuleHalf(Gunner), Seat->SeatedCapsuleHalfHeight, 0.5f),
 						FString::Printf(TEXT("usehost: the client's E manned it: capsule %.0f on the host"), CapsuleHalf(Gunner)));
-					Next(Now);
+					Next(Now, 0.5);
 				}
 				else if (Now - StepStart > 40.0)
 				{
@@ -935,10 +1041,22 @@ namespace TTMPillboxTestLocal
 				}
 				return true;
 			case 2:
+				if (Gunner && !bUseBodyChecked)
+				{
+					bUseBodyChecked = true;
+					FString Body;
+					const bool bBodyOk7 = IsSeatedBody(Turret, Gunner, Body);
+					Check(bBodyOk7, FString::Printf(TEXT("usehost: the client's body sits on the seat pan here: %s"), *Body));
+				}
 				if (!Gunner)
 				{
 					Check(ClientPawn && IsReleasedCapsule(ClientPawn),
 						FString::Printf(TEXT("usehost: the client's E dropped it out: capsule %.0f on the host"), ClientPawn ? CapsuleHalf(ClientPawn) : -1.0f));
+					{
+						FString Body;
+						const bool bBodyOk8 = ClientPawn && IsReleasedBody(ClientPawn, Body);
+						Check(bBodyOk8, FString::Printf(TEXT("usehost: the client's body is back here: %s"), *Body));
+					}
 					PutUnderCord(Turret, Me, -70.0f);
 					Next(Now, 0.3);
 				}
@@ -978,6 +1096,23 @@ namespace TTMPillboxTestLocal
 				Next(Now, 5.0);
 				return true;
 			case 9:
+				// Order A twice on the client (it lays its copy of the host down first): a plain drop out (no ragdoll), then a
+				// blackout. The drop and the second man first
+				if (UsePass == 0)
+				{
+					Exec(W, TEXT("Pillbox drop"));
+					UsePass = 1;
+					WaitUntil = Now + 3.0;
+					return true;
+				}
+				if (UsePass == 1)
+				{
+					Check(Turret.GetGunner() == nullptr, TEXT("usehost: dropped out for the client's order A without a ragdoll"));
+					Exec(W, TEXT("Pillbox man"));
+					UsePass = 2;
+					WaitUntil = Now + 2.5;
+					return true;
+				}
 				// The host blacks out seated (the client lay its copy of the host down first: order A there)
 				if (UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Me))
 				{
@@ -1061,6 +1196,11 @@ namespace TTMPillboxTestLocal
 			case 4:
 				Check(Seat->IsLocalPilot() && FMath::IsNearlyEqual(CapsuleHalf(Me), Seat->SeatedCapsuleHalfHeight, 0.5f),
 					FString::Printf(TEXT("useclient: E on the cord manned it: seated %s, capsule %.0f"), Seat->IsLocalPilot() ? TEXT("yes") : TEXT("no"), CapsuleHalf(Me)));
+				{
+					FString Body;
+					const bool bBodyOk9 = IsSeatedBody(Turret, Me, Body);
+					Check(bBodyOk9, FString::Printf(TEXT("useclient: manned: the body sits on the seat pan: %s"), *Body));
+				}
 				Check(TTMPC->GetUseFocusActor() == Seat && PromptOf(Seat, &PC) == TEXT("Drop out of the Rock-Buster"),
 					FString::Printf(TEXT("useclient: seated, the focus is the own seat: %s"), *GetNameSafe(TTMPC->GetUseFocusActor())));
 				TTMPC->TestPressUse();
@@ -1073,6 +1213,11 @@ namespace TTMPillboxTestLocal
 			case 6:
 				Check(!Seat->IsLocalPilot() && FMath::Abs(FloorGapCm(Turret, Me)) < 20.0f && IsReleasedCapsule(Me),
 					FString::Printf(TEXT("useclient: E seated dropped out: %.0f cm off the floor, capsule %.0f"), FloorGapCm(Turret, Me), CapsuleHalf(Me)));
+				{
+					FString Body;
+					const bool bBodyOk10 = IsReleasedBody(Me, Body);
+					Check(bBodyOk10, FString::Printf(TEXT("useclient: dropped out: the body is back: %s"), *Body));
+				}
 				Next(Now);
 				return true;
 			case 7:
@@ -1112,7 +1257,7 @@ namespace TTMPillboxTestLocal
 					HostChar->bIsCrouched = true;
 					Next(Now, 0.3);
 				}
-				else
+				else if (UsePass == 0 || Now - StepStart > 20.0)
 				{
 					Check(false, TEXT("useclient: order A: the host was no longer seated here"));
 					Next(Now);
@@ -1124,6 +1269,9 @@ namespace TTMPillboxTestLocal
 					Check(IsSeatedCapsule(*Seat, Host),
 						FString::Printf(TEXT("useclient: order A: the host's copy lies down while seated: capsule r%.0f hh%.0f (want the seated r%.0f hh%.0f), crouched %s"),
 							CapsuleRadius(Host), CapsuleHalf(Host), Seat->SeatedCapsuleRadius, Seat->SeatedCapsuleHalfHeight, HostChar->bIsCrouched ? TEXT("yes") : TEXT("no")));
+					FString Body;
+					const bool bBodyOk11 = IsSeatedBody(Turret, Host, Body);
+					Check(bBodyOk11, FString::Printf(TEXT("useclient: the host's copy sits on the seat pan here (bubble at 250): %s"), *Body));
 				}
 				Next(Now);
 				return true;
@@ -1131,6 +1279,25 @@ namespace TTMPillboxTestLocal
 				// The host's real blackout: the seat lets go here after the copy already lay down
 				if (!Gunner)
 				{
+					// The frame the seat lets go here: a copy still lying down must sit on its crouched capsule, not 56 cm under it
+					FString Body;
+					const bool bBodyOkRelease = Host && IsReleasedBody(Host, Body);
+					Check(bBodyOkRelease, FString::Printf(TEXT("useclient: order A (%s): the host's copy's body the frame the seat let go (crouched %s, capsule hh%.0f): %s"),
+						UsePass == 0 ? TEXT("drop out") : TEXT("blackout"), (HostChar && HostChar->bIsCrouched) ? TEXT("yes") : TEXT("no"), Host ? CapsuleHalf(Host) : -1.0f, *Body));
+					if (UsePass == 0)
+					{
+						// The drop-out pass: stand the copy up and wait for the host to man it again
+						if (HostChar && HostChar->bIsCrouched && HostChar->GetCharacterMovement())
+						{
+							HostChar->GetCharacterMovement()->UnCrouch(true);
+							HostChar->bIsCrouched = false;
+						}
+						UsePass = 1;
+						Step = 9;
+						StepStart = Now;
+						WaitUntil = Now;
+						return true;
+					}
 					Next(Now, 1.0);
 				}
 				return true;
@@ -1138,6 +1305,12 @@ namespace TTMPillboxTestLocal
 				Check(Host && IsReleasedCapsule(Host),
 					FString::Printf(TEXT("useclient: order A: the host's copy 1 s after the seat let go: capsule r%.0f hh%.0f (want hh %.0f, crouched %s)"), CapsuleRadius(Host), Host ? CapsuleHalf(Host) : -1.0f,
 						Host ? ReleasedHalf(Host) : -1.0f, (HostChar && HostChar->bIsCrouched) ? TEXT("yes") : TEXT("no")));
+				{
+					FString Body;
+					const bool bBodyOk12 = Host && IsReleasedBody(Host, Body);
+					Check(bBodyOk12, FString::Printf(TEXT("useclient: order A: the host's copy's body on its capsule (crouched %s): %s"),
+						(HostChar && HostChar->bIsCrouched) ? TEXT("yes") : TEXT("no"), *Body));
+				}
 				// The forced lie-down is this machine's alone (the host never lay down): stand the copy up again
 				if (HostChar && HostChar->bIsCrouched && HostChar->GetCharacterMovement())
 				{
@@ -1176,6 +1349,11 @@ namespace TTMPillboxTestLocal
 			case 17:
 				Check(IsReleasedCapsule(Me),
 					FString::Printf(TEXT("useclient: this machine's copy of the seat went away: capsule %.0f (want %.0f)"), CapsuleHalf(Me), ReleasedHalf(Me)));
+				{
+					FString Body;
+					const bool bBodyOk13 = IsReleasedBody(Me, Body);
+					Check(bBodyOk13, FString::Printf(TEXT("useclient: the seat's copy went away: the body is back: %s"), *Body));
+				}
 				return Finish();
 			default:
 				return Finish();
@@ -1446,6 +1624,32 @@ namespace TTMPillboxTestLocal
 		FAimWatch AimWatch;
 		bool bAimDropArmed = false;
 		double PhaseMark = 0.0;
+		float PhaseCamWeight = -1.0f;
+		bool bPhaseCamMinOverride = false;
+
+		static UCameraComponent* PhaseCamera(APawn* Pawn)
+		{
+			AToTheMoonCharacter* Crew = Cast<AToTheMoonCharacter>(Pawn);
+			return Crew ? Crew->GetFirstPersonCameraComponent() : (Pawn ? Pawn->FindComponentByClass<UCameraComponent>() : nullptr);
+		}
+
+		/** The gunner's space exposure on Camera: Min = Max = EV, bloom, at full weight. */
+		static bool IsSpaceExposure(const UCameraComponent* Camera, const APillboxTurret& Turret, float EV, FString& OutLine)
+		{
+			if (!Camera)
+			{
+				OutLine = TEXT("no camera");
+				return false;
+			}
+			const FPostProcessSettings& Post = Camera->PostProcessSettings;
+			OutLine = FString::Printf(TEXT("weight %.2f, EV100 min %s%.2f max %s%.2f, bloom %s%.2f (want %.2f / %.2f)"), Camera->PostProcessBlendWeight,
+				Post.bOverride_AutoExposureMinBrightness ? TEXT("") : TEXT("(off) "), Post.AutoExposureMinBrightness,
+				Post.bOverride_AutoExposureMaxBrightness ? TEXT("") : TEXT("(off) "), Post.AutoExposureMaxBrightness,
+				Post.bOverride_BloomIntensity ? TEXT("") : TEXT("(off) "), Post.BloomIntensity, EV, Turret.SpaceBloomIntensity);
+			return FMath::IsNearlyEqual(Camera->PostProcessBlendWeight, 1.0f, 0.01f) && Post.bOverride_AutoExposureMinBrightness && Post.bOverride_AutoExposureMaxBrightness
+				&& FMath::IsNearlyEqual(Post.AutoExposureMinBrightness, EV, 0.01f) && FMath::IsNearlyEqual(Post.AutoExposureMaxBrightness, EV, 0.01f)
+				&& Post.bOverride_BloomIntensity && FMath::IsNearlyEqual(Post.BloomIntensity, Turret.SpaceBloomIntensity, 0.01f);
+		}
 		double ScriptStart = 0.0;
 
 		/** One sweep's smoothness: frames whose rate is under half or over 1.6x the script's, the largest step past the
@@ -1718,6 +1922,18 @@ namespace TTMPillboxTestLocal
 				return true;
 			case 2:
 				Check(Turret.GetGunner() == Me, FString::Printf(TEXT("phases: manned at Boarding: %s"), *Turret.DescribeState()));
+				if (const UCameraComponent* Camera = PhaseCamera(Me))
+				{
+					PhaseCamWeight = Camera->PostProcessBlendWeight;
+					bPhaseCamMinOverride = Camera->PostProcessSettings.bOverride_AutoExposureMinBrightness;
+				}
+				Check(Turret.GetGunnerSeat() && Turret.GetGunnerSeat()->GetExposureCamera() == nullptr,
+					FString::Printf(TEXT("phases: on the ground, no space exposure on the gunner (camera weight %.2f)"), PhaseCamWeight));
+				{
+					FString Body;
+					const bool bBodyOk14 = IsSeatedBody(Turret, Me, Body);
+					Check(bBodyOk14, FString::Printf(TEXT("phases: manned at Boarding: the body on the seat pan: %s"), *Body));
+				}
 				BeginAudit(TEXT("Boarding, the off-block, the taxi, the takeoff roll, the climb and the white-out"));
 				Exec(W, TEXT("MissionJump Launch"));
 				Next(Now);
@@ -1733,6 +1949,12 @@ namespace TTMPillboxTestLocal
 					}
 					if (Now - PhaseMark > 5.0)
 					{
+						FString Exposure;
+						const bool bExposureOk = IsSpaceExposure(PhaseCamera(Me), Turret, Turret.GetSpaceExposureEV100(), Exposure);
+						Check(bExposureOk,
+							FString::Printf(TEXT("phases: in Space the gunner's camera has the fixed exposure: %s"), *Exposure));
+						// Live tuning: the cvar wins over the property at once
+						Exec(W, TEXT("ttm.Pillbox.SpaceEV -1.25"));
 						EndAudit(true);
 						BeginAudit(TEXT("a door blowout (the decompression draft)"));
 						Exec(W, TEXT("EventBlowout"));
@@ -1750,6 +1972,13 @@ namespace TTMPillboxTestLocal
 			case 4:
 				if (Now - StepStart > 12.0)
 				{
+					{
+						FString Exposure;
+						const bool bExposureOk = IsSpaceExposure(PhaseCamera(Me), Turret, -1.25f, Exposure);
+						Check(bExposureOk,
+							FString::Printf(TEXT("phases: ttm.Pillbox.SpaceEV -1.25 takes over: %s"), *Exposure));
+						Exec(W, TEXT("ttm.Pillbox.SpaceEV -99"));
+					}
 					EndAudit(false);
 					BeginAudit(TEXT("rock hits (ShipHit Antenna heavy, Nose, CabinPort)"));
 					Exec(W, TEXT("ShipHit Antenna heavy"));
@@ -1779,6 +2008,20 @@ namespace TTMPillboxTestLocal
 			case 7:
 				Check(Turret.GetGunner() == nullptr && FMath::Abs(FloorGapCm(Turret, Me)) < 20.0f,
 					FString::Printf(TEXT("phases: dropped out in flight: %.0f cm off the floor, capsule %.0f"), FloorGapCm(Turret, Me), CapsuleHalf(Me)));
+				if (const UCameraComponent* Camera = PhaseCamera(Me))
+				{
+					Check(Turret.GetGunnerSeat() && Turret.GetGunnerSeat()->GetExposureCamera() == nullptr
+						&& FMath::IsNearlyEqual(Camera->PostProcessBlendWeight, PhaseCamWeight, 0.001f)
+						&& Camera->PostProcessSettings.bOverride_AutoExposureMinBrightness == bPhaseCamMinOverride,
+						FString::Printf(TEXT("phases: 1 s after dropping out the exposure is given back: weight %.2f (was %.2f), min override %s (was %s)"),
+							Camera->PostProcessBlendWeight, PhaseCamWeight, Camera->PostProcessSettings.bOverride_AutoExposureMinBrightness ? TEXT("on") : TEXT("off"),
+							bPhaseCamMinOverride ? TEXT("on") : TEXT("off")));
+				}
+				{
+					FString Body;
+					const bool bBodyOk15 = IsReleasedBody(Me, Body);
+					Check(bBodyOk15, FString::Printf(TEXT("phases: dropped out in flight: the body is back: %s"), *Body));
+				}
 				return Finish();
 			default:
 				return Finish();

@@ -2,6 +2,11 @@
 
 #include "Flight/PillboxGunnerSeat.h"
 #include "Flight/PillboxTurret.h"
+#include "Flight/PillboxSeatedPose.h"
+#include "Preflight/LaunchSequenceComponent.h"
+#include "ToTheMoonCharacter.h"
+#include "Camera/CameraComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Passengers/PassengerCharacter.h"
 #include "Vitals/CrewVitalsComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
@@ -22,6 +27,21 @@ namespace TTMPillboxSeatLocal
 {
 	/** The stand-up spot: this far above the floor point the capsule's bottom goes (cm), as the pilot seat. */
 	constexpr float PillboxSeatExitLiftCm = 2.0f;
+
+	/** The pose's pelvis point (turret frame) when the seat has no turret: HF Z 352, as the bubble's SeatPose. */
+	const FVector PillboxSeatPelvisNoTurret(-2.0f, 0.0f, -18.0f);
+
+	UCameraComponent* PillboxSeatPawnCamera(APawn* Pawn)
+	{
+		if (AToTheMoonCharacter* Crew = Cast<AToTheMoonCharacter>(Pawn))
+		{
+			if (UCameraComponent* Camera = Crew->GetFirstPersonCameraComponent())
+			{
+				return Camera;
+			}
+		}
+		return Pawn ? Pawn->FindComponentByClass<UCameraComponent>() : nullptr;
+	}
 
 	FString PillboxSeatPlayerName(const APawn* Pawn)
 	{
@@ -196,14 +216,18 @@ void APillboxGunnerSeat::ApplyCapsuleFor(ACharacter* Character, bool bShrunk)
 	if (bShrunk)
 	{
 		ShrunkPawns.AddUnique(Character);
+		CrouchWatch.Remove(Character);
 		if (!FMath::IsNearlyEqual(Capsule->GetUnscaledCapsuleHalfHeight(), SeatedCapsuleHalfHeight)
 			|| !FMath::IsNearlyEqual(Capsule->GetUnscaledCapsuleRadius(), SeatedCapsuleRadius))
 		{
 			Capsule->SetCapsuleSize(SeatedCapsuleRadius, SeatedCapsuleHalfHeight, true);
 		}
+		// The body on the seat pan (bones only: the capsule above and the mesh component stay where they are)
+		ApplyPoseFor(Character, bSeatedPose);
 		return;
 	}
 	ShrunkPawns.Remove(Character);
+	ApplyPoseFor(Character, false);
 	// Back to the class's own size (never a size this seat made): crouched while it is crouched (a limp body lies down,
 	// and its later stand-up grows it from there)
 	const ACharacter* Defaults = Character->GetClass()->GetDefaultObject<ACharacter>();
@@ -219,6 +243,113 @@ void APillboxGunnerSeat::ApplyCapsuleFor(ACharacter* Character, bool bShrunk)
 	{
 		Capsule->SetCapsuleSize(DefaultCapsule->GetUnscaledCapsuleRadius(), HalfHeight, true);
 	}
+	// And the body on the capsule: crouched, the engine's crouch mesh offset (watched until they stand: a ragdoll may
+	// put its own saved place back after this)
+	if (Character->bIsCrouched)
+	{
+		CrouchWatch.AddUnique(Character);
+		FixCrouchMeshOffset(Character);
+	}
+}
+
+void APillboxGunnerSeat::FixCrouchMeshOffset(ACharacter* Character) const
+{
+	USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
+	UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
+	const UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr;
+	const ACharacter* Defaults = Character ? Character->GetClass()->GetDefaultObject<ACharacter>() : nullptr;
+	const USkeletalMeshComponent* DefaultMesh = Defaults ? Defaults->GetMesh() : nullptr;
+	const UCapsuleComponent* DefaultCapsule = Defaults ? Defaults->GetCapsuleComponent() : nullptr;
+	if (!Mesh || !Capsule || !Movement || !DefaultMesh || !DefaultCapsule || !Character->bIsCrouched
+		|| Mesh->IsSimulatingPhysics() || Mesh->GetAttachParent() != Capsule
+		|| !FMath::IsNearlyEqual(Capsule->GetUnscaledCapsuleHalfHeight(), Movement->GetCrouchedHalfHeight()))
+	{
+		return;
+	}
+	// The engine's crouch at an already crouch-sized capsule (the seated one is the same height) sets no offset: the body
+	// would hang the difference under the capsule until the stand-up. Read from the base offset the engine keeps for the
+	// mesh (a proxy's network smoothing adds its own offset on the mesh after the drop-out teleport), and only that exact
+	// case (the standing offset): never while ragdolled (above)
+	const float Adjust = DefaultCapsule->GetUnscaledCapsuleHalfHeight() - Movement->GetCrouchedHalfHeight();
+	const double StandingZ = DefaultMesh->GetRelativeLocation().Z;
+	const double Z = Character->GetBaseTranslationOffset().Z;
+	if (FMath::Abs(Adjust) < 0.5f || FMath::IsNearlyEqual(Z, StandingZ + Adjust, 1.0) || !FMath::IsNearlyEqual(Z, StandingZ, 1.0))
+	{
+		return;
+	}
+	Character->OnStartCrouch(Adjust, Adjust * Capsule->GetShapeScale());
+	Mesh->UpdateComponentToWorld();
+	UE_LOG(LogPillbox, Log, TEXT("[Pillbox] %s: crouched off the gun, the body back on its crouched capsule (+%.0f cm)."),
+		*TTMPillboxSeatLocal::PillboxSeatPlayerName(Character), Adjust);
+}
+
+void APillboxGunnerSeat::ApplyPoseFor(ACharacter* Character, bool bPosed)
+{
+	USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	if (!bPosed)
+	{
+		FPillboxPosedBody Saved;
+		if (PosedPawns.RemoveAndCopyValue(Character, Saved))
+		{
+			if (Saved.AnimationMode == static_cast<uint8>(EAnimationMode::AnimationBlueprint))
+			{
+				Mesh->SetAnimInstanceClass(Saved.AnimClass);
+			}
+			else
+			{
+				Mesh->SetAnimInstanceClass(nullptr);
+				Mesh->SetAnimationMode(static_cast<EAnimationMode::Type>(Saved.AnimationMode));
+			}
+		}
+		return;
+	}
+	if (!Mesh->GetSkinnedAsset())
+	{
+		return;
+	}
+	if (!PosedPawns.Contains(Character))
+	{
+		FPillboxPosedBody Saved;
+		Saved.AnimClass = Mesh->GetAnimClass();
+		Saved.AnimationMode = static_cast<uint8>(Mesh->GetAnimationMode());
+		if (Saved.AnimClass && Saved.AnimClass->IsChildOf(UPillboxSeatedAnimInstance::StaticClass()))
+		{
+			// Never save our own pose as the body's: the class's own instead
+			const ACharacter* Defaults = Character->GetClass()->GetDefaultObject<ACharacter>();
+			Saved.AnimClass = (Defaults && Defaults->GetMesh()) ? Defaults->GetMesh()->GetAnimClass() : nullptr;
+			Saved.AnimationMode = static_cast<uint8>(EAnimationMode::AnimationBlueprint);
+		}
+		PosedPawns.Add(Character, Saved);
+		Mesh->SetAnimInstanceClass(UPillboxSeatedAnimInstance::StaticClass());
+	}
+	UpdatePoseTarget(Character);
+}
+
+void APillboxGunnerSeat::UpdatePoseTarget(ACharacter* Character) const
+{
+	USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
+	UPillboxSeatedAnimInstance* Pose = Mesh ? Cast<UPillboxSeatedAnimInstance>(Mesh->GetAnimInstance()) : nullptr;
+	if (!Pose)
+	{
+		return;
+	}
+	FVector Pelvis = GetActorTransform().TransformPosition(TTMPillboxSeatLocal::PillboxSeatPelvisNoTurret);
+	float Yaw = GetActorRotation().Yaw;
+	if (const APillboxTurret* Turret = GetTurret())
+	{
+		Turret->GetSeatPose(Pelvis, Yaw);
+	}
+	Pose->SetSeatedTarget(Pelvis, Yaw, SeatedThighPitchDeg, SeatedShinPitchDeg, SeatedPoseBones);
+}
+
+TSubclassOf<UAnimInstance> APillboxGunnerSeat::GetSavedAnimClass(const ACharacter* Character) const
+{
+	const FPillboxPosedBody* Saved = PosedPawns.Find(const_cast<ACharacter*>(Character));
+	return Saved ? Saved->AnimClass : nullptr;
 }
 
 void APillboxGunnerSeat::ReconcileCapsules()
@@ -233,11 +364,25 @@ void APillboxGunnerSeat::ReconcileCapsules()
 		ACharacter* Character = ShrunkPawns[Index].Get();
 		if (!IsValid(Character))
 		{
+			PosedPawns.Remove(ShrunkPawns[Index]);
 			ShrunkPawns.RemoveAt(Index);
 		}
 		else if (!WantsShrunk(Character))
 		{
 			ApplyCapsuleFor(Character, false);
+		}
+	}
+	// Bodies let go crouched: the crouch mesh offset until they stand
+	for (int32 Index = CrouchWatch.Num() - 1; Index >= 0; --Index)
+	{
+		ACharacter* Character = CrouchWatch[Index].Get();
+		if (!IsValid(Character) || !Character->bIsCrouched)
+		{
+			CrouchWatch.RemoveAt(Index);
+		}
+		else
+		{
+			FixCrouchMeshOffset(Character);
 		}
 	}
 }
@@ -254,6 +399,15 @@ void APillboxGunnerSeat::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		}
 	}
 	ShrunkPawns.Reset();
+	TArray<TWeakObjectPtr<ACharacter>> Posed;
+	PosedPawns.GetKeys(Posed);
+	for (const TWeakObjectPtr<ACharacter>& Weak : Posed)
+	{
+		ApplyPoseFor(Weak.Get(), false);
+	}
+	PosedPawns.Reset();
+	CrouchWatch.Reset();
+	RestoreExposure();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -316,6 +470,7 @@ void APillboxGunnerSeat::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	ReconcileCapsules();
+	UpdateExposure(DeltaSeconds);
 	if (IsLocalPilot())
 	{
 		UpdateLocalGunner(DeltaSeconds);
@@ -324,6 +479,73 @@ void APillboxGunnerSeat::Tick(float DeltaSeconds)
 	{
 		bTriggerWasDown = false;
 	}
+}
+
+void APillboxGunnerSeat::UpdateExposure(float DeltaSeconds)
+{
+	// Local: the seated gunner in space gets a fixed exposure (auto exposure meters the black sky and clips the sunlit
+	// nose and the stars; Docs/Art/Pillbox_Brief.md "Review 2"), blended in and out, all of it given back after
+	const APillboxTurret* Turret = GetTurret();
+	APawn* Pawn = IsLocalPilot() ? GetSeatedPawn() : nullptr;
+	const ULaunchSequenceComponent* Launch = Pawn ? ULaunchSequenceComponent::Get(this) : nullptr;
+	UCameraComponent* Wanted = (Pawn && Turret && Launch && Launch->IsExteriorSpace()) ? TTMPillboxSeatLocal::PillboxSeatPawnCamera(Pawn) : nullptr;
+	if (!ExposureCamera.IsValid())
+	{
+		ExposureCamera.Reset();
+		ExposureWeight = 0.0f;
+	}
+	if (Wanted && ExposureCamera.IsValid() && ExposureCamera.Get() != Wanted)
+	{
+		RestoreExposure();
+	}
+	if (Wanted && !ExposureCamera.IsValid())
+	{
+		ExposureCamera = Wanted;
+		SavedPostProcess = Wanted->PostProcessSettings;
+		SavedPostProcessWeight = Wanted->PostProcessBlendWeight;
+		ExposureWeight = 0.0f;
+	}
+	UCameraComponent* Camera = ExposureCamera.Get();
+	if (!Camera)
+	{
+		return;
+	}
+	const float BlendSeconds = Turret ? Turret->SpaceExposureBlendSeconds : 0.3f;
+	const float Step = BlendSeconds > UE_KINDA_SMALL_NUMBER ? DeltaSeconds / BlendSeconds : 1.0f;
+	ExposureWeight = FMath::Clamp(ExposureWeight + (Wanted ? Step : -Step), 0.0f, 1.0f);
+	if (!Wanted && ExposureWeight <= 0.0f)
+	{
+		RestoreExposure();
+		return;
+	}
+	if (Turret)
+	{
+		FPostProcessSettings Settings = SavedPostProcess;
+		const float EV100 = Turret->GetSpaceExposureEV100();
+		Settings.bOverride_AutoExposureMethod = true;
+		Settings.AutoExposureMethod = EAutoExposureMethod::AEM_Histogram;
+		Settings.bOverride_AutoExposureMinBrightness = true;
+		Settings.AutoExposureMinBrightness = EV100;
+		Settings.bOverride_AutoExposureMaxBrightness = true;
+		Settings.AutoExposureMaxBrightness = EV100;
+		Settings.bOverride_AutoExposureBias = true;
+		Settings.AutoExposureBias = 0.0f;
+		Settings.bOverride_BloomIntensity = true;
+		Settings.BloomIntensity = Turret->SpaceBloomIntensity;
+		Camera->PostProcessSettings = Settings;
+	}
+	Camera->PostProcessBlendWeight = ExposureWeight;
+}
+
+void APillboxGunnerSeat::RestoreExposure()
+{
+	if (UCameraComponent* Camera = ExposureCamera.Get())
+	{
+		Camera->PostProcessSettings = SavedPostProcess;
+		Camera->PostProcessBlendWeight = SavedPostProcessWeight;
+	}
+	ExposureCamera.Reset();
+	ExposureWeight = 0.0f;
 }
 
 void APillboxGunnerSeat::UpdateLocalGunner(float DeltaSeconds)
