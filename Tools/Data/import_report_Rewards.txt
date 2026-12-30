@@ -1,0 +1,4 @@
+CSV C:/Users/Mulli/Projects/To_the_Moon/Data/Milestone5_Rewards.csv: 35 rows
+/Game/Data/DT_Milestone5_Rewards: fill from CSV True, 35 rows (kept 35)
+Pillbox rows in the table: ['Pillbox.TargetHitShareBusyGunner=0.500000', 'Pillbox.BoltsPerSecond=5.000000', 'Pillbox.BoltSpeedMs=600.000000', 'Pillbox.BoltRangeM=450.000000', 'Pillbox.AimHelpM=1.500000', 'Pillbox.MediumHits=3.000000', 'Pillbox.HeatPerBolt=0.070000', 'Pillbox.CoolPerSecond=0.350000', 'Pillbox.CoolDelaySeconds=0.500000', 'Pillbox.OverheatLockSeconds=4.000000', 'Pillbox.HeatAfterLock=0.400000', 'Pillbox.RewindMaxSeconds=0.650000', 'Pillbox.SplitSpeedMs=10.000000', 'Pillbox.FragmentOffsetM=2.000000']
+saved True
