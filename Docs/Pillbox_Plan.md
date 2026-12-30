@@ -282,6 +282,7 @@ Setup: place the turret (`Tools/Tests/flight/place_pillbox.py`), then `ttm.Upgra
 - [ ] Both pull the cord together: one gets it, one reads "Rock-Buster occupied".
 - [ ] Watcher stands on the dome from outside while the gunner spins it: not carried round.
 - [ ] Join late while someone is on the gun: bubble at their aim, legs in the right place, ladder down.
+- [ ] Watch the gunner from the cabin and from outside: seated on the pan, facing with the bubble, no legs through the collar; walking and idle animation back to normal after they leave (Space, blackout, Force off).
 
 **With lag (100 and 200 ms, 2% loss)**
 - [ ] Spin and stop sharply: the watcher's bubble is smooth and ends on the gunner's aim.
@@ -296,3 +297,7 @@ Setup: place the turret (`Tools/Tests/flight/place_pillbox.py`), then `ttm.Upgra
 - [ ] Put a passenger and a crate under the hatch, then drop out: nobody is launched or stuck.
 - [ ] Freeze the gunner's game for 40 s (drag the window), then aim: the watcher's bubble follows again at once.
 - [ ] Spacewalk past the pillbox with the tether: the line goes round it and never through, no sudden length jumps.
+- [ ] With lag, black out on the gun and watch from the other machine: no twitching or stretched ragdoll, then a normal stand-up with normal animation.
+- [ ] In space, man and leave the gun: the view's brightness blends in and out, and the cabin view afterwards looks exactly as before (also after a blackout on the gun and after the ship arrives while manned).
+- [ ] Field warning while manned: ROCK steady, COLLISION blinks, arrows match the cockpit; all dark with the antenna broken.
+- [ ] Fit and remove live (`ttm.Upgrade.Force`): a puff at the hatch either way.
