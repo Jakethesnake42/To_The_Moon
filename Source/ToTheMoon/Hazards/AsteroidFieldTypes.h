@@ -691,6 +691,13 @@ struct FAsteroidBust
 	UPROPERTY()
 	uint8 FragmentsDue = 0;
 
+	/** The run's RocksBusted and RocksSaved right after this bust (the event's own totals, so busts shown together each
+	 *  know their place: the first bust of a run says 1 even when a later one arrives in the same update). */
+	UPROPERTY()
+	uint8 RunBusted = 0;
+	UPROPERTY()
+	uint8 RunSaved = 0;
+
 	/** The bust's server time (the bolt's contact). */
 	UPROPERTY(BlueprintReadOnly, Category = "Asteroid")
 	double ServerTime = 0.0;

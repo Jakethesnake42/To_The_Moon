@@ -1808,8 +1808,9 @@ void UAsteroidFieldComponent::FlushPendingCosmetics()
 			}
 			Event.WorldLocation = RockWorld;
 			Event.DrawScale = DrawScale;
-			Event.RocksBusted = NetState.RocksBusted;
-			Event.RocksSaved = NetState.RocksSaved;
+			// This bust's own totals (not the state's now: two busts shown in one update would both read the later)
+			Event.RocksBusted = Bust->RunBusted;
+			Event.RocksSaved = Bust->RunSaved;
 			UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s: bust serial %d #%d (%s%s) shown at %.2f s (render %.2f)."),
 				HasServerAuthority() ? TEXT("Server") : TEXT("Client"), Bust->Serial, Event.RockIndex,
 				Bust->Kind == EAsteroidBustKind::Split ? TEXT("split") : TEXT("shatter"), Bust->bSave ? TEXT(", SAVE") : TEXT(""),
@@ -2006,7 +2007,8 @@ void UAsteroidFieldComponent::RefreshBusts()
 
 	const TArray<FAsteroidBust>& Busts = NetState.Busts;
 	const uint16 LastSerial = Busts.Num() > 0 ? Busts.Last().Serial : 0;
-	if (FragmentsBuiltFrom != Busts.Num() || FragmentsBuiltSerial != LastSerial)
+	if (FragmentsBuiltFrom != Busts.Num() || FragmentsBuiltSerial != LastSerial || FragmentsBuiltSpeedMs != PillboxSplitSpeedMs
+		|| FragmentsBuiltOffsetM != PillboxFragmentOffsetM)
 	{
 		if (BustLookup.Num() != AsteroidField::MaxRockIndex)
 		{
@@ -2052,6 +2054,8 @@ void UAsteroidFieldComponent::RefreshBusts()
 		}
 		FragmentsBuiltFrom = bMissingParent ? -1 : Busts.Num();
 		FragmentsBuiltSerial = LastSerial;
+		FragmentsBuiltSpeedMs = PillboxSplitSpeedMs;
+		FragmentsBuiltOffsetM = PillboxFragmentOffsetM;
 	}
 
 	// The events: once per serial per machine; a client's first copy of the list (a late joiner) is taken silently
@@ -2256,13 +2260,14 @@ bool UAsteroidFieldComponent::ServerApplyBoltHit(const FAsteroidShotHit& Hit, co
 		bBust = true;
 		OutKind = EAsteroidBustKind::Split;
 	}
-	if (bBust && NetState.Busts.Num() >= MaxReplicatedBusts)
+	const int32 BustCap = DebugBustCapForTest >= 0 ? DebugBustCapForTest : MaxReplicatedBusts;
+	if (bBust && NetState.Busts.Num() >= BustCap)
 	{
 		// The list is full: no bust, so the rock stays whole and solid on every machine (drawn, on radar and hitting
 		// alike); the bolt only chips it
 		bBust = false;
 		OutKind = EAsteroidBustKind::Shatter;
-		UE_LOG(LogAsteroidField, Warning, TEXT("[Field] Bust list full (%d): #%d stays whole (chipped only)."), MaxReplicatedBusts, Hit.RockIndex);
+		UE_LOG(LogAsteroidField, Warning, TEXT("[Field] Bust list full (%d): #%d stays whole (chipped only)."), BustCap, Hit.RockIndex);
 	}
 	if (!bBust)
 	{
@@ -2356,6 +2361,8 @@ bool UAsteroidFieldComponent::ServerApplyBoltHit(const FAsteroidShotHit& Hit, co
 	{
 		NetState.RocksSaved = static_cast<uint8>(FMath::Min(NetState.RocksSaved + 1, 255));
 	}
+	Bust.RunBusted = NetState.RocksBusted;
+	Bust.RunSaved = NetState.RocksSaved;
 	NetState.Busts.Add(Bust);
 	RefreshBusts();
 	MarkNetDirty();

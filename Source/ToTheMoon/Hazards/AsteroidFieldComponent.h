@@ -240,6 +240,9 @@ public:
 	bool ServerApplyBoltHit(const FAsteroidShotHit& Hit, const FAsteroidShipPose& ShotPose, double ShotServerTime, int32 MediumHits,
 		EAsteroidBustKind& OutKind, bool& bOutSave);
 
+	/** Tests only: the bust cap in use when >= 0 (MaxReplicatedBusts otherwise), so a headless test reaches the cap. */
+	int32 DebugBustCapForTest = -1;
+
 	/** Pillbox P2 (Data/Milestone5_Rewards.csv Pillbox.SplitSpeedMs, Pillbox.FragmentOffsetM): a split's two small rocks
 	 *  leave at the parent's velocity plus and minus this along the split axis (m/s), starting this far either side of
 	 *  its centre (m). Every machine builds the fragments with them: change them on the class, not per instance. */
@@ -498,6 +501,10 @@ private:
 	/** Which bust records FragmentRocks was built from (count and the last serial). */
 	int32 FragmentsBuiltFrom = -1;
 	uint16 FragmentsBuiltSerial = 0;
+	/** The split numbers the fragments were built with: a change (the server's tuning reaching a late joiner after its
+	 *  first copy) builds them again, so every machine draws the same paths. */
+	float FragmentsBuiltSpeedMs = -1.0f;
+	float FragmentsBuiltOffsetM = -1.0f;
 	/** The last bust serial whose event this machine queued, and whether the list was seen at all (a late joiner's first
 	 *  copy is taken silently). */
 	uint16 BustSerialSeen = 0;
