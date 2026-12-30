@@ -71,6 +71,7 @@ namespace TTMPillboxGunTestLocal
 		AimedSpawn, AimedApproach, AimedResult,
 		SwerveWait, SwerveSpawn, SwerveApproach, SwerveResult,
 		FragShoot, FragResult, RateHammer, RateTap, RateWait,
+		UnitSplitSpawn, UnitSplit, UnitCapSpawn, UnitCapFind, UnitCapWait, UnitSparkSpawn, UnitSparkSkip, UnitSparkAgain, UnitSparkResult,
 		Overheat, OverheatLock, OverheatEvents, Cheats, CheatsWait,
 		ForceOffFire, ForceOffWait, ForceOnMan,
 		RestartFire, RestartWait,
@@ -133,6 +134,19 @@ namespace TTMPillboxGunTestLocal
 		int32 TapFired = 0;
 		int32 RateRefusedMark = 0;
 		double NextTapAt = 0.0;
+		/** The split speed this test puts on every machine's field each tick (the deterministic split check sets 0). */
+		float TestSplitSpeedMs = GunTestSplitSpeedMs;
+		float SavedFragmentOffsetM = 2.0f;
+		/** The solo server checks: the rock, and marks taken before each step. */
+		int32 UnitRock = INDEX_NONE;
+		int32 UnitHitsMark = 0;
+		int32 UnitBoltHitsMark = 0;
+		int32 UnitSkippedMark = 0;
+		int32 UnitPredictedMark = 0;
+		int32 UnitShotFiredMark = 0;
+		int32 UnitStaleMark = 0;
+		float SavedRewindMaxSeconds = 0.65f;
+		float SavedStaleSlackSeconds = 0.3f;
 		/** The rate window's start here (-1: not begun; the phase's own wait comes first). */
 		double RatePhaseAt = -1.0;
 		int32 ChipChecked = 0;
@@ -147,6 +161,7 @@ namespace TTMPillboxGunTestLocal
 		float SwerveSign = 1.0f;
 		int32 MaxBolts = 0;
 		TSet<uint16> FragsLogged;
+		TMap<uint16, double> FragsFirstSeen;
 
 		static TUniquePtr<FGunTestRun>& Active() { static TUniquePtr<FGunTestRun> Run; return Run; }
 
@@ -259,11 +274,18 @@ namespace TTMPillboxGunTestLocal
 		}
 
 		/** GUNFRAG lines for every split this machine knows (once per serial): the fragments at bust + 0.5 / 1 / 2 s. */
-		void LogFragments(const UAsteroidFieldComponent& Field)
+		void LogFragments(const UAsteroidFieldComponent& Field, double Now)
 		{
 			for (const FAsteroidBust& Bust : Field.GetNetState().Busts)
 			{
 				if (Bust.Kind != EAsteroidBustKind::Split || FragsLogged.Contains(Bust.Serial))
+				{
+					continue;
+				}
+				// Half a second after this machine first has the record: the field's own tick has rebuilt the fragments
+				// with the split numbers in use by then (a late joiner's first copy comes before this test sets them)
+				const double& FirstSeen = FragsFirstSeen.FindOrAdd(Bust.Serial, Now);
+				if (Now - FirstSeen < 0.5)
 				{
 					continue;
 				}
@@ -393,13 +415,13 @@ namespace TTMPillboxGunTestLocal
 			{
 				return true;
 			}
-			LogFragments(*Field);
-			MaxBolts = FMath::Max(MaxBolts, Gun->GetDrawnBoltCount());
 			if (Role != TEXT("gunbot"))
 			{
 				// Every machine alike (the fragments are built on each from this); set each tick, over any tuning load
-				Field->PillboxSplitSpeedMs = GunTestSplitSpeedMs;
+				Field->PillboxSplitSpeedMs = TestSplitSpeedMs;
 			}
+			LogFragments(*Field, Now);
+			MaxBolts = FMath::Max(MaxBolts, Gun->GetDrawnBoltCount());
 			if (Now < WaitUntil)
 			{
 				return true;
@@ -431,6 +453,56 @@ namespace TTMPillboxGunTestLocal
 			Exec(W, TEXT("VitalsGod on"));
 			Exec(W, Seed >= 0 ? *FString::Printf(TEXT("NavField on seed %d"), Seed) : TEXT("NavField on"));
 			Exec(W, TEXT("MissionStart Cargo"));
+		}
+
+		/** The solo server checks: the newest NavRock once this machine has it (true), else false (and gives up after 10 s). */
+		bool PickUnitRock(const UAsteroidFieldComponent& Field, double Now)
+		{
+			if (UnitRock != INDEX_NONE)
+			{
+				return true;
+			}
+			const int32 Newest = NewestDebugRock(Field);
+			const FAsteroidRock* Rock = Newest != INDEX_NONE ? Field.FindRock(Newest) : nullptr;
+			if (Rock && !Field.FindBust(Newest) && Rock->BaseServerTime > LastTargetBase + 0.01)
+			{
+				UnitRock = Newest;
+				LastTargetBase = Rock->BaseServerTime;
+				return true;
+			}
+			if (Now - PhaseStart > 10.0)
+			{
+				Check(false, TEXT("server checks: the NavRock never came"));
+				Go(EGunPhase::AimedSpawn, Now);
+			}
+			return false;
+		}
+
+		/** The server's ship pose now (the rewind ring's newest). */
+		static bool ServerPose(const UShipNavComponent* Nav, double ServerTime, FAsteroidShipPose& OutPose)
+		{
+			double PoseTime = 0.0;
+			return Nav && Nav->GetRewoundPose(ServerTime, OutPose.Position, OutPose.Rotation, OutPose.Velocity, PoseTime);
+		}
+
+		/** A bolt hit applied on the server directly (no aim, no flight): the rock where it is now. */
+		static bool DirectHit(UAsteroidFieldComponent& Field, const UPillboxGunComponent& Gun, int32 RockIndex, const FAsteroidShipPose& Pose, double ServerTime,
+			EAsteroidBustKind& OutKind, bool& bOutSave)
+		{
+			bOutSave = false;
+			const FAsteroidRock* Rock = Field.FindRock(RockIndex);
+			if (!Rock)
+			{
+				return false;
+			}
+			const FVector At = Rock->GetPositionAt(ServerTime);
+			FAsteroidShotHit Hit;
+			Hit.bHit = true;
+			Hit.RockIndex = RockIndex;
+			Hit.ContactServerTime = ServerTime;
+			Hit.TrueDistanceM = static_cast<float>((At - Pose.Position).Size());
+			Hit.BoltDirNav = (At - Pose.Position).GetSafeNormal();
+			return Field.ServerApplyBoltHit(Hit, Pose, ServerTime, Gun.MediumHits, OutKind, bOutSave);
 		}
 
 		/** Spawns a NavRock of Size and goes to Approach. */
@@ -537,7 +609,12 @@ namespace TTMPillboxGunTestLocal
 				Check(!Gun.IsArmed() && Result == EPillboxFireResult::Safe,
 					FString::Printf(TEXT("SAFE on the ground: armed %s, the trigger gives %d (Safe = %d)"), Gun.IsArmed() ? TEXT("YES") : TEXT("no"),
 						static_cast<int32>(Result), static_cast<int32>(EPillboxFireResult::Safe)));
-				const EPillboxShotRefusal Refusal = Forge(PC, Gun, Gun.TakeLocalSeqForTest(), ServerTime - 0.05, 0.0f, 10.0f);
+				// Three copies (2 % loss must not lose the only one)
+				EPillboxShotRefusal Refusal = EPillboxShotRefusal::None;
+				for (int32 Copy = 0; Copy < 3; ++Copy)
+				{
+					Refusal = Forge(PC, Gun, Gun.TakeLocalSeqForTest(), ServerTime - 0.05, 0.0f, 10.0f);
+				}
 				if (bServer)
 				{
 					Check(Refusal == EPillboxShotRefusal::Safe, FString::Printf(TEXT("SAFE on the ground: a direct shot refused (%d)"), static_cast<int32>(Refusal)));
@@ -752,9 +829,186 @@ namespace TTMPillboxGunTestLocal
 				SettleS = GunTestSettleSeconds;
 				AimedFired = 0;
 				AimedBusts = 0;
-				Go(EGunPhase::AimedSpawn, Now, 1.0);
+				// Solo (the server's own gunner): the deterministic server checks first
+				Go(bSolo ? EGunPhase::UnitSplitSpawn : EGunPhase::AimedSpawn, Now, 1.0);
 				return true;
 			}
+
+			// ---- Solo server checks, deterministic (bolt hits applied directly on the server) ----
+			case EGunPhase::UnitSplitSpawn:
+				// A split with both fragments on the parent's course (no split speed, no offset): both due to hit
+				TestSplitSpeedMs = 0.0f;
+				SavedFragmentOffsetM = Field.PillboxFragmentOffsetM;
+				Field.PillboxFragmentOffsetM = 0.0f;
+				Field.PillboxSplitSpeedMs = 0.0f;
+				Exec(W, TEXT("NavRock medium 0 0 4"));
+				UnitRock = INDEX_NONE;
+				Go(EGunPhase::UnitSplit, Now, 1.0);
+				return true;
+			case EGunPhase::UnitSplit:
+			{
+				if (!PickUnitRock(Field, Now))
+				{
+					return true;
+				}
+				FAsteroidShipPose Pose;
+				if (!ServerPose(Nav, ServerTime, Pose))
+				{
+					return true;
+				}
+				// Once the NavRock is on its final collision course (re-aimed about 1.5 s out): under 150 m
+				const FAsteroidRock* Medium = Field.FindRock(UnitRock);
+				if (Medium && (Medium->GetPositionAt(ServerTime) - Pose.Position).Size() > 150.0 && Now - PhaseStart < 10.0)
+				{
+					return true;
+				}
+				const int32 SavedMark = Net.RocksSaved;
+				EAsteroidBustKind Kind = EAsteroidBustKind::Shatter;
+				bool bSave = false;
+				bool bSplit = false;
+				for (int32 Bolt = 0; Bolt < FMath::Max(Gun.MediumHits, 1) && !bSplit; ++Bolt)
+				{
+					bSplit = DirectHit(Field, Gun, UnitRock, Pose, ServerTime, Kind, bSave);
+				}
+				const FAsteroidBust* Split = Field.FindBust(UnitRock);
+				const int32 FragA = AsteroidField::FragmentIndex(UnitRock, 0);
+				const int32 FragB = AsteroidField::FragmentIndex(UnitRock, 1);
+				Check(bSplit && Split && Split->Kind == EAsteroidBustKind::Split && Split->FragmentsDue == 2 && !Split->bSave,
+					FString::Printf(TEXT("save rule: a split threat with both fragments on course: %d due, %s (want 2 due, not a SAVE)"),
+						Split ? Split->FragmentsDue : -1, Split && Split->bSave ? TEXT("a SAVE") : TEXT("no SAVE")));
+				bool bSaveA = false;
+				bool bSaveB = false;
+				const bool bBustA = DirectHit(Field, Gun, FragA, Pose, ServerTime, Kind, bSaveA);
+				const int32 SavedAfterA = Net.RocksSaved;
+				const bool bBustB = DirectHit(Field, Gun, FragB, Pose, ServerTime, Kind, bSaveB);
+				Check(bBustA && !bSaveA && SavedAfterA == SavedMark, FString::Printf(TEXT("save rule: the first due fragment #%d busted, no SAVE yet (%s, saved %d -> %d)"),
+					FragA, bBustA ? (bSaveA ? TEXT("a SAVE") : TEXT("no SAVE")) : TEXT("NOT BUSTED"), SavedMark, SavedAfterA));
+				Check(bBustB && bSaveB && Net.RocksSaved == SavedMark + 1,
+					FString::Printf(TEXT("save rule: the last due fragment #%d completes the one SAVE (%s, saved %d -> %d)"), FragB,
+						bBustB ? (bSaveB ? TEXT("a SAVE") : TEXT("NO SAVE")) : TEXT("NOT BUSTED"), SavedMark, Net.RocksSaved));
+				TestSplitSpeedMs = GunTestSplitSpeedMs;
+				Field.PillboxFragmentOffsetM = SavedFragmentOffsetM;
+				Go(EGunPhase::UnitCapSpawn, Now, 1.0);
+				return true;
+			}
+			case EGunPhase::UnitCapSpawn:
+				// The bust cap reached (the test cap: the list as it is): a rock on course stays whole and solid
+				Field.DebugBustCapForTest = Net.Busts.Num();
+				Exec(W, TEXT("NavRock small 0 0 3"));
+				UnitRock = INDEX_NONE;
+				Go(EGunPhase::UnitCapFind, Now, 1.0);
+				return true;
+			case EGunPhase::UnitCapFind:
+			{
+				if (!PickUnitRock(Field, Now))
+				{
+					return true;
+				}
+				FAsteroidShipPose Pose;
+				if (!ServerPose(Nav, ServerTime, Pose))
+				{
+					return true;
+				}
+				EAsteroidBustKind Kind = EAsteroidBustKind::Shatter;
+				bool bSave = false;
+				const int32 BustsBefore = Net.Busts.Num();
+				const bool bBust = DirectHit(Field, Gun, UnitRock, Pose, ServerTime, Kind, bSave);
+				FVector Pos;
+				FQuat Rot;
+				bool bVisible = false;
+				Field.EvaluateRock(UnitRock, ServerTime + 0.5, Pos, Rot, bVisible);
+				TArray<FAsteroidRadarContact> Contacts;
+				Field.GetRadarContacts(Contacts);
+				const int32 CapRock = UnitRock;
+				const bool bOnRadar = Contacts.ContainsByPredicate([CapRock](const FAsteroidRadarContact& C) { return C.RockIndex == CapRock; });
+				Check(!bBust && !Field.FindBust(UnitRock) && Net.Busts.Num() == BustsBefore && bVisible && bOnRadar,
+					FString::Printf(TEXT("bust cap: at the cap (%d) the bolt doesn't bust #%d (%s), it stays drawn (%s) and on radar (%s)"), BustsBefore, UnitRock,
+						bBust ? TEXT("BUSTED") : TEXT("whole"), bVisible ? TEXT("yes") : TEXT("NO"), bOnRadar ? TEXT("yes") : TEXT("NO")));
+				UnitHitsMark = Net.HitsLight + Net.HitsHeavy + Net.Glancing;
+				UnitBoltHitsMark = Field.GetServerBoltHits(UnitRock);
+				Go(EGunPhase::UnitCapWait, Now);
+				return true;
+			}
+			case EGunPhase::UnitCapWait:
+			{
+				const int32 Hits = Net.HitsLight + Net.HitsHeavy + Net.Glancing;
+				if (Hits == UnitHitsMark && Now - PhaseStart < 8.0)
+				{
+					return true;
+				}
+				Check(Hits > UnitHitsMark, FString::Printf(TEXT("bust cap: the whole rock #%d still hits the hull (hits %d -> %d)"), UnitRock, UnitHitsMark, Hits));
+				Field.DebugBustCapForTest = -1;
+				// It touched the hull: a bolt on it now counts nothing (the cap is off again)
+				FAsteroidShipPose Pose;
+				EAsteroidBustKind Kind = EAsteroidBustKind::Shatter;
+				bool bSave = false;
+				const bool bPose = ServerPose(Nav, ServerTime, Pose);
+				const bool bBust = bPose && DirectHit(Field, Gun, UnitRock, Pose, ServerTime, Kind, bSave);
+				Check(bPose && !bBust && !Field.FindBust(UnitRock) && Field.GetServerBoltHits(UnitRock) == UnitBoltHitsMark,
+					FString::Printf(TEXT("spent rock: a bolt on #%d after it hit the hull counts nothing (%s, bolt hits %d -> %d)"), UnitRock,
+						bBust ? TEXT("BUSTED") : TEXT("not busted"), UnitBoltHitsMark, Field.GetServerBoltHits(UnitRock)));
+				Go(EGunPhase::UnitSparkSpawn, Now, 1.0);
+				return true;
+			}
+			case EGunPhase::UnitSparkSpawn:
+				SpawnRock(W, TEXT("small"), EGunPhase::UnitSparkSkip, Now, true);
+				SavedRewindMaxSeconds = Gun.RewindMaxSeconds;
+				SavedStaleSlackSeconds = Gun.StaleSlackSeconds;
+				UnitSkippedMark = Gun.GetSkippedSparkCount();
+				UnitPredictedMark = Gun.GetPredictedHits();
+				UnitShotFiredMark = Gun.GetShotFiredEventCount();
+				UnitStaleMark = Gun.GetStats().Refused[static_cast<int32>(EPillboxShotRefusal::Stale)];
+				return true;
+			case EGunPhase::UnitSparkSkip:
+			{
+				// A shot too old to count (the window shrunk below this machine's render delay): a bolt, no spark, refused
+				Gun.RewindMaxSeconds = 0.0f;
+				Gun.StaleSlackSeconds = -1.0f;
+				const bool bFired = ApproachAndFire(W, PC, Gun, Field, Now);
+				Gun.RewindMaxSeconds = SavedRewindMaxSeconds;
+				Gun.StaleSlackSeconds = SavedStaleSlackSeconds;
+				if (bFired)
+				{
+					const int32 Stale = Gun.GetStats().Refused[static_cast<int32>(EPillboxShotRefusal::Stale)];
+					Check(Gun.GetSkippedSparkCount() == UnitSkippedMark + 1 && Gun.GetPredictedHits() == UnitPredictedMark
+						&& Gun.GetShotFiredEventCount() == UnitShotFiredMark + 1 && Stale == UnitStaleMark + 1 && !Field.FindBust(Target),
+						FString::Printf(TEXT("old shot: a shot too old to count flies (bolt events +%d), no spark (skipped +%d, predicted hits +%d), refused stale (+%d)"),
+							Gun.GetShotFiredEventCount() - UnitShotFiredMark, Gun.GetSkippedSparkCount() - UnitSkippedMark,
+							Gun.GetPredictedHits() - UnitPredictedMark, Stale - UnitStaleMark));
+					UnitPredictedMark = Gun.GetPredictedHits();
+					Go(EGunPhase::UnitSparkAgain, Now);
+				}
+				else if (Now - PhaseStart > 30.0)
+				{
+					Check(false, TEXT("old shot: no shot in 30 s"));
+					Go(EGunPhase::AimedSpawn, Now);
+				}
+				return true;
+			}
+			case EGunPhase::UnitSparkAgain:
+				// The same rock with the window back: the spark and the bust
+				if (ApproachAndFire(W, PC, Gun, Field, Now))
+				{
+					Go(EGunPhase::UnitSparkResult, Now);
+				}
+				else if (Now - PhaseStart > 5.0)
+				{
+					Check(false, TEXT("old shot: no second shot in 5 s"));
+					Go(EGunPhase::AimedSpawn, Now);
+				}
+				return true;
+			case EGunPhase::UnitSparkResult:
+				if (!Field.FindBust(Target) && Now - PhaseStart < 2.0)
+				{
+					return true;
+				}
+				Check(Gun.GetPredictedHits() == UnitPredictedMark + 1 && Field.FindBust(Target) != nullptr,
+					FString::Printf(TEXT("old shot: with the window back the next shot sparks (predicted hits +%d) and busts #%d (%s)"),
+						Gun.GetPredictedHits() - UnitPredictedMark, Target, Field.FindBust(Target) ? TEXT("busted") : TEXT("NOT busted")));
+				BustedBefore = Net.RocksBusted;
+				SavedBefore = Net.RocksSaved;
+				Go(EGunPhase::AimedSpawn, Now, 1.0);
+				return true;
 
 			// ---- 10 aimed shots at still small NavRocks ----
 			case EGunPhase::AimedSpawn:
@@ -1056,7 +1310,8 @@ namespace TTMPillboxGunTestLocal
 				const FVector Sky = Gun.TurretAimToWorld(30.0f, 40.0f);
 				PC.SetControlRotation(Sky.Rotation());
 				Gun.LocalTryFire(&PC, Sky);
-				if (bSolo && Now - PhaseStart > 1.0 && Net.RocksBusted > 0)
+				// The restart comes mid-lock (the held trigger overheats): the steam must end with it
+				if (bSolo && Now - PhaseStart > 1.0 && Net.RocksBusted > 0 && Gun.IsOverheated())
 				{
 					Exec(W, TEXT("MissionStart Cargo"));
 				}
@@ -1072,6 +1327,9 @@ namespace TTMPillboxGunTestLocal
 				return true;
 			}
 			case EGunPhase::RestartWait:
+				Check(!Gun.IsOverheatShown() && !Gun.IsOverheated() && Gun.GetOverheatEventCount() % 2 == 0,
+					FString::Printf(TEXT("restart mid-lock: the overheat shown here ends with it (%s, %d OnOverheat in all)"),
+						Gun.IsOverheatShown() ? TEXT("STILL SHOWN") : TEXT("not shown"), Gun.GetOverheatEventCount()));
 				Check(Turret.GetGunner() != Me && Net.RocksBusted == 0 && Net.RocksSaved == 0 && Net.Busts.Num() == 0 && Gun.GetHeat01() < 0.01f && !Gun.IsArmed(),
 					FString::Printf(TEXT("restart mid-fire: off the gun, run counters %d / %d, busts %d, heat %.2f, %s"), Net.RocksBusted, Net.RocksSaved,
 						Net.Busts.Num(), Gun.GetHeat01(), Gun.IsArmed() ? TEXT("ARMED") : TEXT("SAFE")));
@@ -1292,7 +1550,8 @@ namespace TTMPillboxGunTestLocal
 				return true;
 			case EGunPhase::ForceOnMan:
 				// The client mans again and holds the trigger: restart under it
-				if (Gunner && Gunner != Me && S.Taken > TakenMark + 2)
+				// Mid-lock (the client's held trigger overheats the server's gun)
+				if (Gunner && Gunner != Me && S.Taken > TakenMark + 2 && Gun.IsOverheated())
 				{
 					Exec(W, TEXT("MissionStart Cargo"));
 					Go(EGunPhase::RestartWait, Now, 2.0);
