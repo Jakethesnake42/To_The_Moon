@@ -306,6 +306,24 @@ Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "d
   field** (2,2,1,0,2,3,2,1,1,3); AUTO + PillboxBot **0.8** (1,1,1,0,0,1,2,1,1,0); 1.8 busts and 1.5 saves a field;
   2.1 % of the field's 86 rocks busted; 0 s overheated. On target (about 2.0 and 1.0), and the 0.71 pilot alone still
   beats AUTO + a gunner, so heat, bolt speed and range stay at the spec values.
+- [Claude, 30 Dec 2026] Remeasured after the review fixes, with the split-save rule and the values loaded from
+  `DT_Milestone5_Rewards`, seeds 1-10. AUTO alone: **1.7** hits a field (2,2,1,0,2,3,2,1,1,3). AUTO + PillboxBot:
+  **0.8** (1,1,1,0,0,1,2,1,1,0). With the bot: 2.0 busts and 1.5 saves a field (20 and 15 over the ten), 2.3 % of the
+  86 rocks busted, 4 s overheated over the ten (one field). No field split a threat with fragments still due, so the
+  rule changed no count there. Still on target: no tuning.
+- Shot ages at the server (2P, 2 % loss above 0): 131 ms average at 0, 356 at 100 ms each way, 556 at 200 ms; max 568;
+  none clamped at the 0.65 s rewind.
+- The pending split SAVE (the last fragment due completes it) is checked deterministically in `pillbox_gun_headless.sh
+  solo`, which applies the bolt hits on the server directly: a live gunner rarely has time for both fragments, because
+  the split comes 60-160 m out. The same solo run checks the bust cap (a whole, drawn, on-radar rock that still hits),
+  a rock that already hit the hull not counting, the skipped spark on a shot too old to count, and a restart mid-lock.
+- A machine builds the fragments again whenever its split numbers change, so a late joiner whose first copy came
+  before the server's tuning still draws the same paths.
+- Review round 2 lows: a gunner who stops being local shows the replicated overheat state again (restart case checked
+  in gun solo and 2P), and each bust event carries its own run totals (`RunBusted` / `RunSaved` on the bust), so two
+  busts queued for the same frame still play the first-bust bark once. Full regression on the final build passed:
+  gun solo, 2P at 0 / 100 / 200 ms, late at 100 ms; fx solo and 2P at 100 ms; field solo and 2P; pillbox P1 2p, aim,
+  late (0 and 100 ms), phases, collide, wrap, use, usep.
 
 **P2 build calls, gameplay-coder's part [Claude, 30 Dec 2026]:**
 - **Trigger:** hold LMB or the gamepad's right trigger (the raw keys, as P1) and the gun paces the bolts (5 a second).
@@ -392,9 +410,16 @@ Setup: place the turret (`Tools/Tests/flight/place_pillbox.py`), then `ttm.Upgra
 
 ## P2 playtest checklist (reviewer-qa, 30 Dec 2026)
 
-Use once the trigger is wired; until then only PillboxBot and the debug `Pillbox fire` can shoot. Setup as for P1. Results line, record counters, heat dial and SAVE cue are gameplay-coder's part and are checked when they exist.
+Setup as for P1. `PillboxStatus` prints the gun, counters, record and tuning on the machine you type it on.
 
 **Solo**
+- [ ] The dial needle rises with fire and falls while cooling; SAFE lamp on the ground, HOT lamp through the lock; the panel line agrees.
+- [ ] A SAVE shows "SAVE!", a sting and the bark once. The results card shows "Rocks busted: N (M saves)" matching `PillboxStatus`; after banking, the record grows by the same numbers once.
+- [ ] Two fields in one run: the counts add up. Restart, abort and go to another map: the next run starts from 0 and the record does not grow twice.
+- [ ] Load a company saved before this change: it loads, with 0 rocks saved.
+- [ ] Hold the trigger while dropping out, blacking out and alt-tabbing: firing stops and does not carry on when you come back.
+- [ ] Spacewalk: walk out through the hold door and back, black out outside, be rescued, die and spectate, and go straight from a spacewalk to the gun: the brightness never stays or doubles.
+- [ ] Packaged build (no `Data/` folder): `Pillbox tuning` is not available there, so check fire rate and lock time by eye against the CSV.
 - [ ] Hold the trigger through an AUTO field: about 5 bolts/s from alternating barrels; a small rock shatters in one hit, a medium splits on the third, a large only chips.
 - [ ] Fire until overheat (15 bolts): 4 s lock, one hiss at the start, then it restarts at 40 %.
 - [ ] Tap the trigger as fast as you can: every bolt you see counts (no silently refused shots).
@@ -415,4 +440,7 @@ Use once the trigger is wired; until then only PillboxBot and the debug `Pillbox
 - [ ] Bot and a full field, `Pillbox fire` spam, then restart the mission: counts back to 0, no old fragments, the first bust of the new run shows on the client.
 - [ ] Disconnect the gunner mid-burst and mid-overheat; another player sits: fires at once, heat as the server has it.
 - [ ] Bust while the field is ending (ship passing the last rocks) and while leaving Flight: no rocks or fragments left hanging on either machine.
-- [ ] `ttm.Upgrade.Force pillbox off` while firing; black out while firing; travel to another map with bolts in the air.
+- [ ] `ttm.Upgrade.Force pillbox off` while firing and while steaming: no flash, steam or sound stays behind. Black out while firing; travel to another map with bolts in the air.
+- [ ] As a client, restart the mission during an overheat, then overheat again: note whether the steam, hiss and bark play (known issue).
+- [ ] `PillboxHeat 100` then `PillboxHeat 0` with a client gunner: the trigger comes back.
+- [ ] Split a rock that is about to hit: SAVE only if both fragments miss; else it comes when the last dangerous fragment is busted.

@@ -1033,6 +1033,7 @@ Code: `Damage/AirLeakComponent`, `Physics/RepairPhysicsComponent`, `Physics/Carg
 ## EVA: airlock, suit, tether, rails, floating (milestone 4F, stage F6a)
 Status: **Built (C++ only), not compiled by the reviewer, not placed, not PIE tested. Reviewed by reading only (17 Dec 2026).** Plan: `Docs/EVA_Plan.md` ("The airlock room", "The suit", "Moving outside", "F6a build split and interface", "Review and playtest checklist F6a"). Art: `Docs/Art/EVA_Brief.md`. Nothing here is level-placed yet: editor-operator places the airlock, two lockers/reels, the clip points, the rails and the exterior hull.
 
+- **Exposure outside (Built, needs playtest; 30 Dec 2026):** while your own player is outside in space, up and not on the Rock-Buster, your view takes the gunner's fixed exposure (EV100 -1.25, bloom 0.15), blended over 0.8 s. A blackout, rescue, teleport inside or new pawn drops it at once. Local only. `EVA/EvaSpaceExposure`; `ttm.Eva.SpaceEV` and `ttm.EvaExposureTest` (not in Shipping).
 - **Suit:** hold Use 5 s on the suit locker to put on a suit, 3 s to take it off. Two suits per locker (`SuitsPerLocker`). Walk x0.8 (there is no sprint to remove), a helmet view on the HUD (a soft glass edge, a blurred neck ring and two glints; the cream band and rivets of the first version are gone, "Helmet view v3"), a steady white chest lamp, a red backpack beacon that blinks only while adrift. The wrist strip above the tool strip shows `TETHER 12/25 m | PUFFS 4/6 | LOCKED | BRACED`, turns red in the line's last 12 percent or when adrift. Server owns `bSuited`; a wearer who leaves gives the suit back (`EndPlay`). Suit off unclips.
 - **Airlock room:** inner wheel door (hold Use 2 s to seal, 2 s to unseal), CYCLE panel (5 s out, 5 s in), outer hatch. Refusals, all on the server and re-checked when the press lands: not in Flight (per nav mode, with a [Ship] line), inner door open, any unsuited person in the room, any person in the room not clipped on, a clipped line running past the hatch when closing, someone in the hatchway when closing, someone in the doorway when sealing. Unsealing needs air (the hatch shut). The safe cycle is free. An adrift (unclipped) person does not block the hatch from closing.
 - **Tether:** hold Use 1 s on the D-ring clip point (needs a suit and a free line; one spacewalker per reel). 25 m line (`TetherLengthCm`), a maximum-length limit inside the movement (with a 30 percent yo-yo), measured via the hatch when the person is outside. The reel (hold side): hold Use on the crank to reel in at 150 cm/s (several crankers count together; a braced spacewalker jams it), LOCK lever holds the length out now. Self-reel: hold R, 60 cm/s. A cosmetic cable is drawn client-side from the D-ring to the back.
@@ -1553,23 +1554,26 @@ Code: `Source/ToTheMoon/Flight/PillboxTurret`, `PillboxGunnerSeat`, `PillboxSeat
 
 ### The gun (stage P2)
 
-Status: **Planned for players; the server side is built, needs playtest.** On branch `claude/pillbox-p2` (f9a2a3c to 6fcbfa4). The gun works on the server and can be fired by PillboxBot and the debug command; the player's trigger, heat dial, SAVE cue, results line, sounds and company record counters are still being wired by gameplay-coder. Reviewed by reading only (30 Dec 2026); not built or run by the reviewer. Spec: `Docs/RewardLoop_Plan.md` section 12 "P2: the gun"; build calls and checklist in `Docs/Pillbox_Plan.md`.
+Status: **Built, needs playtest.** On branch `claude/pillbox-p2` (up to b2447c6). Reviewed by reading only (30 Dec 2026); not built or run by the reviewer. Still not reachable in normal play (`UPG_Pillbox` is `InShop 0`). Spec: `Docs/RewardLoop_Plan.md` section 12 "P2: the gun"; build calls and checklist in `Docs/Pillbox_Plan.md`.
 
-Behaviour and numbers (defaults on `UPillboxGunComponent`, mirrored by the `Pillbox.*` rows of `Data/Milestone5_Rewards.csv`; nothing reads the rows yet):
+Controls: hold LMB or the right trigger to fire. On SAFE or overheated the trigger gives one dry click per pull. The panel reads `ARMED | HEAT %`, `OVERHEATED s` or `SAFE (arms in space flight)`; the dial needle follows the heat, SAFE and HOT lamps show the state.
+
+What is seen and heard: zap and muzzle flash per bolt, the gunner's predicted spark, steam, hiss, ding and a cockpit bark on overheat, chip and bust sounds (2D, everyone), and on a SAVE a sting, a bark and "SAVE!" over the gunner's sight. The results card shows "Rocks busted: N (M saves)"; the company record counts `RocksBusted` and `RocksSaved` when the run is banked (no money).
+
+Behaviour and numbers (the `Pillbox.*` rows of `Data/Milestone5_Rewards.csv`, read through `DT_Milestone5_Rewards`; run `Tools/Data/import_rewards.py` after changing the CSV, or the old table still wins. The code's defaults hold the same values):
 - 5 bolts/s from alternating barrels, 600 m/s, range 450 m, aim help rock radius + 1.5 m.
 - Heat 7 % a bolt, cools 35 %/s after 0.5 s; full heat locks the gun 4 s, then 40 %.
 - Small rocks shatter in one hit; a medium splits into two smalls on the third; a large only chips. Junk can't be shot, nor can a rock that already touched the hull.
-- SAVE: the busted rock would have hit within 20 s if the ship flew straight on.
+- SAVE: the busted rock would have hit within 20 s if the ship flew straight on. Once per threat: splitting a threat counts only if neither fragment will still hit, otherwise busting the last fragment due to hit counts it.
 - Armed only in space during Ascent, Flight, or Docking until latched; SAFE otherwise.
 
-Co-op: the gunner predicts heat, bolt and spark; `ServerPillboxFire` (unreliable) sends a sequence, the shot time and the aim. The server checks seat, SAFE, heat, sequence, rate (5.5/s, burst 3), age (rewound at most 0.65 s, refused past 0.95 s) and aim (within 30 deg of the last aim sent), then tests the shot against the ship's rewound pose. Bust records replicate in the field state (up to 96); fragments are rebuilt from them on every machine; late joiners get them without old effects.
+Co-op: the gunner predicts heat, bolt and spark; `ServerPillboxFire` (unreliable) sends a sequence, the shot time and the aim. The server checks seat, SAFE, heat, sequence, rate (5.5/s, burst 3), age (rewound at most 0.65 s, refused past 0.95 s) and aim (within 30 deg of the last aim sent), then tests the shot against the ship's rewound pose. Bust records replicate in the field state (up to 96; past that a rock is only chipped and stays whole); fragments are rebuilt from them on every machine; late joiners get them without old effects. Every machine loads the tuning and takes the server's copy if its own differs.
 
-Code: `Source/ToTheMoon/Flight/PillboxGun`, `PillboxTurret`, `PillboxGunTest`, `ShipNavComponent` (`GetRewoundPose`); `Hazards/AsteroidField*` (`TraceShot`, `ServerApplyBoltHit`, busts and fragments); `ToTheMoonPlayerController` (`ServerPillboxFire`). Debug (not in Shipping): `Pillbox bot|gun|fire`, `ttm.PillboxGunTest`, `ttm.Field.KeepDebugRocks`, `Tools/Tests/flight/pillbox_gun_headless.sh`.
+Code: `Source/ToTheMoon/Flight/PillboxGun`, `PillboxGunFeedback`, `PillboxFxTest`, `Company/RewardsTuning`, `PillboxTurret`, `PillboxGunTest`, `ShipNavComponent` (`GetRewoundPose`); `Hazards/AsteroidField*` (`TraceShot`, `ServerApplyBoltHit`, busts and fragments); `ToTheMoonPlayerController` (`ServerPillboxFire`). Debug (not in Shipping): `Pillbox bot|gun|fire|heat|tuning`, `PillboxHeat <0-100>`, `PillboxStatus`, `ttm.Pillbox.HoldTrigger`, `ttm.PillboxGunTest`, `ttm.PillboxFxTest`, `ttm.Field.KeepDebugRocks`, `Tools/Tests/flight/pillbox_gun_headless.sh`, `pillbox_fx_headless.sh`.
 
 Known issues (review by reading, 30 Dec 2026, open):
-- On a listen server the host does not see or hear a client gunner's shots.
-- A client gunner's overheat can flicker on and off for about a round trip when the lock ends.
-- The host gunner gets each overheat start and end twice.
-- Fast tapping can predict bolts the server refuses.
-- A split counts as a SAVE even if a fragment still hits.
-- Past 96 busts in one field, busted rocks stay drawn and on the radar.
+- A client gunner who leaves the seat in the middle of some overheats (a restart, or a lock only this machine predicted) can miss the next overheat's steam, hiss and bark. The HOT lamp and panel stay right.
+- At a ping near 800 ms or more, shots are too old to count; bolts still fly.
+- The server stops a busted rock slightly before the bolt visibly reaches it.
+
+The six findings of the first P2 review (host bolts, overheat flicker, double events, tapping, split saves, the 96 cap) are fixed in fb3cd1b by reading.
