@@ -92,16 +92,39 @@ def _tick(dt):
             st['big'] += 1 if abs(dy) > 10.0 else 0
             st['minp'] = min(st['minp'], p); st['maxp'] = max(st['maxp'], p)
         st['y'], st['t'] = y, now
+        st['hist'].append((now, y))
+        while len(st['hist']) > 2 and now - st['hist'][1][0] >= 0.1:
+            st['hist'].pop(0)
+        if now - st['hist'][0][0] >= 0.1:
+            t0, y0 = st['hist'][0]
+            st['win'] = max(st['win'], abs((y - y0 + 540.0) % 360.0 - 180.0) / (now - t0))
     if now - S['t0'] > S['secs']:
         unreal.unregister_slate_post_tick_callback(S['h']); S['h'] = None
         for who in S['m']:
             st = S['st'][who]
-            log('W %s %s frames %d top %.0f deg/s, steps >10 deg %d, wraps %d, pitch %.1f..%.1f, end yaw %.1f' % (
-                S['tag'], who, st['n'], st['max'], st['big'], st['wraps'], st['minp'], st['maxp'], st['y'] or -1))
+            log('W %s %s frames %d top %.0f deg/s (0.1 s window %.0f), steps >10 deg %d, wraps %d, pitch %.1f..%.1f, end yaw %.1f' % (
+                S['tag'], who, st['n'], st['max'], st['win'], st['big'], st['wraps'], st['minp'], st['maxp'], st['y'] or -1))
 
 def watch(tag, secs=5.0):
     if S.get('h'):
         unreal.unregister_slate_post_tick_callback(S['h'])
     S.update({'tag': tag, 'secs': secs, 't0': time.time(), 'm': sorted(d.pcs()),
-              'st': {w: {'y': None, 't': 0, 'max': 0.0, 'n': 0, 'big': 0, 'wraps': 0, 'minp': 999.0, 'maxp': -999.0} for w in d.pcs()}})
+              'st': {w: {'y': None, 't': 0, 'max': 0.0, 'n': 0, 'big': 0, 'wraps': 0, 'minp': 999.0, 'maxp': -999.0, 'hist': [], 'win': 0.0} for w in d.pcs()}})
     S['h'] = unreal.register_slate_post_tick_callback(_tick)
+
+# ---- frame time (the whole PIE process: every window renders each frame) ----
+F = getattr(builtins, '_pbf', None) or {}
+builtins._pbf = F
+
+def _ftick(dt):
+    F['d'].append(dt)
+    if time.time() - F['t0'] > F['secs']:
+        unreal.unregister_slate_post_tick_callback(F['h']); F['h'] = None
+        v = sorted(F['d']); n = len(v)
+        log('FT %s frames %d avg %.2f ms p50 %.2f p95 %.2f max %.2f' % (F['tag'], n, 1000 * sum(v) / n, 1000 * v[n // 2], 1000 * v[int(n * 0.95)], 1000 * v[-1]))
+
+def frametime(tag, secs=5.0):
+    if F.get('h'):
+        unreal.unregister_slate_post_tick_callback(F['h'])
+    F.update({'tag': tag, 'secs': secs, 't0': time.time(), 'd': []})
+    F['h'] = unreal.register_slate_post_tick_callback(_ftick)

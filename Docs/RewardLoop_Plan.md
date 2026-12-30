@@ -1410,6 +1410,26 @@ the ship, so one seated host gives the same values (the 2P aim replication is te
 - **Stop rule: not triggered** on these numbers. M4: no crosser outruns the 120 deg/s bubble inside 50 m-450 m. M3: a
   small rock at 300 m is about 10.6 px in radius here, far over 3 px; confirm at the real FOV.
 
+**P1 results, PIE (editor-operator, 30 Dec 2026).** 2-player listen-server PIE on Lvl_PassengerRun, head d7aa0c2,
+`ttm.Upgrade.Force pillbox on`, three Cruise fields (`NavField on`, `NavFieldGod on`), gunner seated facing the nose.
+- **M3 at the real FOV:** the live camera FOV is 90 deg on both machines, the gunner's view included (`MROCK` px= is
+  normalised to 1080 rows at that FOV). Medians over three field passes: small 7.0 / 10.6 / 21.3 px radius at
+  450 / 300 / 150 m (n = 17-18), medium 18.8 / 28.2 / 56.6 px (n = 13), large 46.9 / 70.6 / 142 px (n = 4).
+  This matches the headless numbers within 0.2 px. Small rocks show against the starfield in the gunner shots
+  (`Saved/Shots/S123/pbx2_*`). Whether one is noticeable at 300 m while scanning is still a human call, with M7.
+  `MFIELD` on two full fields: blind_share 0.75 (6 of 8 crossers dip into the blind zone), unshootable 2 and 0,
+  over120 0.
+- **M6, PA field call to a seated gunner** (`Tools/Tests/flight/pb_m6.sh`: a real Space out of the seat, a walk on
+  the PIE bridge, the cord by a real Use trace):
+  - From the pilot seat: 9.3 s. That includes about 4 s of script lag before the walk began. Without it, the leave,
+    walk and cord take about 5 s.
+  - From the hold: 5.7 s. The route goes round the crates and between the seats. About 0.8 s of it is script
+    reaction.
+  - The first crosser event came 9.0 to 11.4 s after the PA, in three fields. A crew member in the hold or the
+    pilot seat reaches the gun before the first crosser, with 3 to 5 s to spare at human reaction times.
+- **M7:** not run (needs a human).
+- **Stop rule: still not triggered.**
+
 #### P2: the gun
 
 **What the player sees and does:**

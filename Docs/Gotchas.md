@@ -656,3 +656,16 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 - **The engine's `Crouch(true)` leaves `bIsCrouched` false when the capsule's half height already equals the crouched one (pillbox seat, 30 Dec 2026).** The gunner seat's half height (40) is the crew's crouched half height, so a shrunk capsule cannot be told from a lying-down one by its height: compare the radius too (seated r30, crew r34). A test that forces a proxy's lie-down must set `bIsCrouched` itself, as `OnRep_IsCrouched` would.
 - **A seat's own Use target must skip the line-of-sight trace when the eye sits inside geometry (pillbox gunner, 30 Dec 2026).** `HasUseLineOfSight` traced from the gunner's eye, inside the collar and dome, to the seat and hit the turret, so E never dropped the gunner out. Your own seat is always in sight.
 - **`-abslog=` with a relative path writes under `Engine/Binaries/Win64/`, not the project (headless runs, 30 Dec 2026).** Give OUT= an absolute path to the test scripts.
+- **`ttm.Upgrade.Force` only reaches the worlds that exist when you run it (editor-operator, 30 Dec 2026).** A PIE client
+  that joins or reconnects later shows the upgrade as not owned: the cap and hatch are visible and the turret parts are
+  hidden. Run the Force again after a late join. Real ownership comes from the company and isn't affected.
+- **`p.go('<who>','FD_PilotSeat')` puts the pawn inside the console at (38,-2702) (editor-operator, 30 Dec 2026).** The
+  seat logs "No free stand-up spot ... goes back where they sat down from", so a scripted Space-out of the seat
+  leaves the pawn stuck. Put the pawn on the floor at (-20,-2610,133) before using the seat
+  (`Tools/Tests/flight/pb_m6.sh`).
+- **Don't use `f6e.put` (a teleport plus zero velocity) on a spacewalker in Cruise without `EvaHold`.** The walker is
+  left behind the moving ship: EvaStatus then reads "outside no, tether 2029/32 m" and the run is spoiled. Start a
+  new mission to recover. For pillbox checks against the dome, use the headless `pillbox_headless.sh collide wrap`.
+- **Editor Python can't spawn actors into a PIE world.** `GameplayStatics` has no deferred spawn in Python. For a free
+  camera view, borrow an existing actor as the view target and put it back afterwards (`Tools/Tests/flight/pb_cam.py`
+  moves HC_Cam_5_DOCK). Hide it first, or its mesh shows as a ring round the shot.
